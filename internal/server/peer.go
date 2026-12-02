@@ -137,6 +137,12 @@ func (s *Server) peerOf(w http.ResponseWriter, r *http.Request) (*peer.Node, str
 // 会被浏览器的 CSP 拦掉外部 http 媒体源。
 func (s *Server) peerRedirect(w http.ResponseWriter, r *http.Request, node *peer.Node, resourcePath string) {
 	token := strings.TrimSpace(s.o.Cfg.AuthToken)
+	// relay=1：即使对端是 https 也由本机中转。浏览器直连失败（证书不被信任、
+	// 端口被挡、WAF 拦 Range/查询串）时前端会自动带这个参数重试一次。
+	if r.URL.Query().Get("relay") == "1" {
+		s.proxyPeer(w, r, node, resourcePath)
+		return
+	}
 	if strings.HasPrefix(node.Config.URL, "https://") {
 		http.Redirect(w, r, s.o.Peers.URL(node.Config.URL, token, resourcePath), http.StatusFound)
 		return
@@ -338,4 +344,22 @@ func (s *Server) swarmInfo() map[string]any {
 		"self":    s.nodeName(),
 		"nodes":   nodes,
 	}
+}
+
+// handlePeerProbe 是本机专用的「这对端到底能不能放歌」体检：先看快照在不在，
+// 再照浏览器/反代会走的路径真取 1KB 音频。哪一段断了（连不上 / 令牌不对 /
+// 拒绝 Range / 403）在设置页一眼可见，不用猜。
+func (s *Server) handlePeerProbe(w http.ResponseWriter, r *http.Request) {
+	if s.o.Peers == nil {
+		writeJSON(w, http.StatusOK, map[string]any{"peers": []any{}})
+		return
+	}
+	list := s.o.Peers.Probe(r.Context())
+	local := isLocal(r)
+	for i := range list {
+		if !local {
+			list[i].URL = "" // 对端地址属于侦察情报，远程访问时不回传
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"peers": list})
 }

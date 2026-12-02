@@ -28,6 +28,17 @@ func newFakeNode(t *testing.T, token, id, name string, share bool, items []media
 	t.Helper()
 	n := &fakeNode{token: token, id: id, name: name, share: share, items: items, gossip: gossip}
 	n.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/media/") {
+			if r.Header.Get("Range") == "" {
+				w.WriteHeader(http.StatusOK)
+				_, _ = w.Write(make([]byte, 2048))
+				return
+			}
+			w.Header().Set("Content-Type", "audio/mpeg")
+			w.WriteHeader(http.StatusPartialContent)
+			_, _ = w.Write(make([]byte, 1024))
+			return
+		}
 		if r.URL.Path != "/api/peer/snapshot" {
 			http.NotFound(w, r)
 			return
@@ -301,5 +312,51 @@ func TestURLKeepsTokenAndQuery(t *testing.T) {
 	got = p.URL("https://home.example.com", "", "/media/abc")
 	if got != "https://home.example.com/media/abc" {
 		t.Fatalf("无令牌时不该加参数: %q", got)
+	}
+}
+
+func TestProbeChecksSnapshotAndStream(t *testing.T) {
+	home := newFakeNode(t, "s3cret", "aaaa000011112222", "家中", true,
+		[]media.Entry{{ID: "aaa111", Title: "能放", Size: 2048}})
+	defer home.srv.Close()
+
+	p := New("户外", "s3cret")
+	p.SetPeers([]config.Peer{{Name: "家中", URL: home.srv.URL}})
+
+	res := p.Probe(context.Background())
+	if len(res) != 1 {
+		t.Fatalf("应检查 1 台对端，实际 %d", len(res))
+	}
+	r := res[0]
+	if !r.SnapshotOK || !r.Online || r.Items != 1 {
+		t.Fatalf("快照这一段应通过: %+v", r)
+	}
+	if !r.MediaOK || r.MediaCode != http.StatusPartialContent || r.MediaBytes != 1024 || r.MediaType != "audio/mpeg" {
+		t.Fatalf("取流这一段应通过并被识别: %+v", r)
+	}
+}
+
+func TestProbeReportsWrongToken(t *testing.T) {
+	home := newFakeNode(t, "other", "aaaa000011112222", "家中", true, nil)
+	defer home.srv.Close()
+
+	p := New("户外", "s3cret")
+	p.SetPeers([]config.Peer{{Name: "家中", URL: home.srv.URL}})
+	r := p.Probe(context.Background())[0]
+	if r.SnapshotOK || r.Online || !strings.Contains(r.Error, "令牌") {
+		t.Fatalf("令牌不一致应在快照这一步报出来: %+v", r)
+	}
+}
+
+func TestProbeReportsShareOff(t *testing.T) {
+	home := newFakeNode(t, "s3cret", "aaaa000011112222", "家中", false,
+		[]media.Entry{{ID: "aaa111", Title: "藏起来", Size: 1}})
+	defer home.srv.Close()
+
+	p := New("户外", "s3cret")
+	p.SetPeers([]config.Peer{{Name: "家中", URL: home.srv.URL}})
+	r := p.Probe(context.Background())[0]
+	if !r.SnapshotOK || r.Items != 0 || !strings.Contains(r.MediaError, "共享") {
+		t.Fatalf("关共享应说明是没歌可取: %+v", r)
 	}
 }

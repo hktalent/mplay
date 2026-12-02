@@ -619,12 +619,16 @@
       mediaId: e.id,
       kind: e.kind === 'video' ? 'video' : 'audio',
       url: withToken('/media/' + encodeURIComponent(e.id)),
+      // 对端条目：直连（https 302）若失败，用这个地址让本机中转一次
+      relayUrl: e.peer ? withToken('/media/' + encodeURIComponent(e.id) + '?relay=1') : '',
       title: e.title || e.name,
       artist: e.artist || '',
       album: e.album || '',
       duration: e.duration || 0,
       cover: e.hasCover ? withToken('/cover/' + encodeURIComponent(e.id)) : '',
-      source: 'library'
+      source: 'library',
+      peer: e.peer || '',
+      peerName: e.peer || ''
     };
   }
 
@@ -2253,6 +2257,34 @@
       });
     });
 
+    // 对端体检：列表拿得到吗？第一首真能取到 1KB 吗？断了断在哪一段。
+    if ($('btn-probe-peers')) {
+      $('btn-probe-peers').addEventListener('click', function () {
+        const btn = this;
+        btn.disabled = true;
+        btn.textContent = T('检查中…');
+        api('/api/peer/probe').then(function (d) {
+          const list = d.peers || [];
+          if (!list.length) { toast(T('还没有配置对端')); return; }
+          const lines = list.map(function (p) {
+            const head = p.name + '：';
+            if (!p.snapshotOk) return head + T('连不上（') + (p.error || '') + '）';
+            let msg = T('列表 ') + p.items + T(' 首');
+            if (p.mediaOk) msg += T('，取流正常（') + p.mediaCode + ' · ' + p.mediaBytes + T(' 字节') + (p.mediaType ? ' · ' + p.mediaType : '') + '）';
+            else msg += T('，但取流失败：') + (p.mediaError || '');
+            return head + msg;
+          });
+          if ($('peers-hint')) $('peers-hint').textContent = lines.join('；');
+          toast(T('检查完成，结果见下方说明'), false);
+        }).catch(function (e) {
+          toast(e.message, true);
+        }).then(function () {
+          btn.disabled = false;
+          btn.textContent = T('检查对端能不能放歌');
+        });
+      });
+    }
+
     $('btn-save-sources').addEventListener('click', function () {
       let arr;
       const raw = $('in-sources').value.trim();
@@ -2476,6 +2508,19 @@
     });
     player.on('ended', handleTrackEnded);
     player.on('error', function (msg) {
+      // 别人的歌：先按「浏览器直连那台机器」播；直连不通（证书、端口、WAF）
+      // 就自动改走本机中转一次，而不是留一句看不懂的播放失败。
+      const cur = S.current;
+      if (cur && cur.relayUrl && !cur.relayed) {
+        const at = (player.el && player.el.currentTime) || 0;
+        const next = Object.assign({}, cur, { url: cur.relayUrl, relayed: true });
+        if (S.queue && S.queue[S.qi] && S.queue[S.qi].mediaId === cur.mediaId) S.queue[S.qi] = next;
+        S.current = next;
+        toast(T('直连「') + (cur.peerName || cur.peer || '') + T('」没成功，已改由本机中转'));
+        player.load(next, true);
+        if (at > 0.2) setTimeout(function () { player.seekTo(at); }, 400);
+        return;
+      }
       const box = $('stage-msg');
       box.innerHTML = '<span>' + esc(msg || T('播放失败')) + '</span>';
       const retry = document.createElement('button');

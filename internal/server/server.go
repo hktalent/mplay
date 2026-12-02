@@ -92,6 +92,7 @@ func New(o Options) *Server {
 	s.mux.HandleFunc("POST /api/pick/folder", s.handlePickFolder)
 	s.mux.HandleFunc("POST /api/open", s.handleOpen)
 	s.mux.HandleFunc("GET /api/peer/snapshot", s.handlePeerSnapshot)
+	s.mux.HandleFunc("GET /api/peer/probe", s.handlePeerProbe)
 	s.mux.HandleFunc("GET /api/stats", s.handleStats)
 	s.mux.HandleFunc("GET /api/cache/status", s.handleCacheStatus)
 	s.mux.HandleFunc("POST /api/cache/run", s.handleCacheRun)

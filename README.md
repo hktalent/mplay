@@ -100,6 +100,8 @@ Or in the UI: Settings → **Across instances (same access token)** → one `nam
 4. Covers, `/api/track/<id>`, lyrics and lyric search follow the same split: covers redirect, the rest proxy. Track metadata is answered **from the peer snapshot**, never by replaying the peer's `/api/track`, so an absolute path from the peer cannot leak to a public browser.
 5. Peer offline → its rows stay visible but greyed with `⚠`, and clicking one shows "「家中」is offline and there is no local copy" instead of a mysterious playback failure. The last snapshot is kept, so the list does not blink empty.
 
+**When a direct connection fails**: a peer's song is normally fetched by the browser straight from that machine (an `https` 302, so this box spends no bandwidth). If the browser cannot play it (untrusted certificate, peer only on a private network, a WAF eating the query string), the page retries once with `?relay=1` and the current machine relays the stream, saying "relaying through this machine instead". **Check whether peers can stream** in Settings walks both steps — can the snapshot be pulled, does the first track return 1 KB — and prints where it broke.
+
 **Deliberate limits**: peers come only from configuration plus the one-hop list a peer announces about itself; announced addresses must be http/https, link-local (169.254/fe80) and 0.0.0.0 are dropped, at most 32 are kept, they expire after 10 minutes without being re-announced, and they are never re-announced (so a chain cannot grow without bound); the library is a union, not a mirror (nothing is downloaded or cached locally); lyric *files* and covers are not cached on the public side; a peer must set a token, otherwise it rejects the request by design (see the security model).
 
 ## Fuzzy search (v1.6)

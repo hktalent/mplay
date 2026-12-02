@@ -7,6 +7,14 @@
   const M = (global.MPPlay = global.MPPlay || {});
 
   function clamp(v, min, max) { return Math.max(min, Math.min(max, v)); }
+
+  // 文案翻译：i18n 把 T 挂在 window.MPI 上，播放引擎在它之前/之后加载都能用。
+  // 之前这里直接写 T(...)，而 T 在这个作用域里根本不存在——任何播放错误都会
+  // 先抛 ReferenceError，'error' 事件发不出去，界面既不报错也不重试。
+  const T = function (s) {
+    const i18n = global.MPI;
+    return i18n && i18n.T ? i18n.T(s) : s;
+  };
   const fmt = M.lyrics ? M.lyrics.fmtTime : function (s) { return String(s); };
 
   function Player(videoEl) {
@@ -56,7 +64,10 @@
     el.addEventListener('playing', function () { self.emit('waiting', false); });
     el.addEventListener('canplay', function () { self.emit('waiting', false); });
     el.addEventListener('error', function () {
-      self.emit('error', self.errorText());
+      // errorText 只负责措辞，不能因为取文案失败就把整个事件吞掉。
+      let msg = '';
+      try { msg = self.errorText(); } catch (e) { msg = 'playback failed'; }
+      self.emit('error', msg);
     });
     el.addEventListener('click', function () {
       if (self.isVideo) self.toggle();

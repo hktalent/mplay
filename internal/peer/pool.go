@@ -26,6 +26,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/url"
@@ -527,4 +528,92 @@ func (p *Pool) URL(base string, token string, resourcePath string) string {
 // SortByTitle 只是给测试和调试用的稳定排序，正式排序在 server 层做。
 func SortByTitle(items []media.Entry) {
 	sort.SliceStable(items, func(i, j int) bool { return items[i].Title < items[j].Title })
+}
+
+// Probe 是对端的播放链路体检结果：快照能不能拉、第一首歌能不能取到 1KB。
+type Probe struct {
+	Name       string `json:"name"`
+	URL        string `json:"url"`
+	Online     bool   `json:"online"`
+	SnapshotOK bool   `json:"snapshotOk"`
+	Error      string `json:"error,omitempty"`
+	Items      int    `json:"items"`
+	MediaOK    bool   `json:"mediaOk"`
+	MediaCode  int    `json:"mediaCode,omitempty"`
+	MediaBytes int    `json:"mediaBytes,omitempty"`
+	MediaType  string `json:"mediaType,omitempty"`
+	MediaError string `json:"mediaError,omitempty"`
+	ElapsedMS  int64  `json:"elapsedMs,omitempty"`
+}
+
+// Probe 逐个对端检查「列表拿得到吗、歌放得出来吗」。串行跑，避免把对端打满。
+func (p *Pool) Probe(ctx context.Context) []Probe {
+	p.mu.RLock()
+	list := make([]*Node, 0, len(p.nodes)+len(p.discovered))
+	list = append(list, p.nodes...)
+	list = append(list, p.discovered...)
+	token := p.token
+	p.mu.RUnlock()
+
+	out := make([]Probe, 0, len(list))
+	for _, n := range list {
+		start := time.Now()
+		pr := Probe{Name: n.Config.Name, URL: n.Config.URL}
+		snap, err := p.fetch(ctx, n.Config.URL, token)
+		pr.ElapsedMS = time.Since(start).Milliseconds()
+		if err != nil {
+			pr.Error = err.Error()
+			out = append(out, pr)
+			continue
+		}
+		pr.SnapshotOK = true
+		pr.Online = true
+		pr.Items = len(snap.Items)
+		if pr.Name == "" && snap.Node != "" {
+			pr.Name = snap.Node
+		}
+		if len(snap.Items) == 0 {
+			pr.MediaError = "对端没有可取的曲目（可能关掉了共享）"
+			out = append(out, pr)
+			continue
+		}
+		// 真取 1KB：走的就是浏览器/反代那条路（Range + 令牌查询参数）
+		if err := p.probeMedia(ctx, n.Config.URL, token, snap.Items[0].ID, &pr); err != nil {
+			pr.MediaError = err.Error()
+		}
+		out = append(out, pr)
+	}
+	return out
+}
+
+func (p *Pool) probeMedia(ctx context.Context, base, token, id string, pr *Probe) error {
+	u := base + "/media/" + url.PathEscape(id)
+	if token != "" {
+		u += "?token=" + url.QueryEscape(token)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Range", "bytes=0-1023")
+	resp, err := p.http.Do(req)
+	if err != nil {
+		return fmt.Errorf("取流失败：%v", err)
+	}
+	defer resp.Body.Close()
+	pr.MediaCode = resp.StatusCode
+	pr.MediaType = resp.Header.Get("Content-Type")
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+	pr.MediaBytes = len(body)
+	switch {
+	case resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden:
+		return fmt.Errorf("对端拒绝取流（%d）：多半是令牌不一致", resp.StatusCode)
+	case resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusPartialContent:
+		return fmt.Errorf("对端返回 %d", resp.StatusCode)
+	}
+	if len(body) == 0 {
+		return fmt.Errorf("取到 0 字节")
+	}
+	pr.MediaOK = true
+	return nil
 }
