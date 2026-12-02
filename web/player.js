@@ -736,6 +736,9 @@
     else if (this.style === 'led') this.drawLED(g, w, h, P, levels);
     else if (this.style === 'waterfall') this.drawWaterfall(g, w, h, P, levels);
     else if (this.style === 'speaker') this.drawSpeaker(g, w, h, P, levels, timeData);
+    else if (this.style === 'vu') this.drawVU(g, w, h, P, levels, timeData);
+    else if (this.style === 'lissajous') this.drawLissajous(g, w, h, P, timeData, levels);
+    else if (this.style === 'ripples') this.drawRipples(g, w, h, P, levels, timeData);
     else this.drawRadar(g, w, h, P, levels);
 
     // CRT 扫描线 + 暗角，来自 phosphor 的玻璃质感
@@ -1026,6 +1029,150 @@
     g.globalAlpha = 1;
   };
 
+  // VU 指针表：从 Phosphor 的模拟 VU 迁移，左/右各一只，指针带阻尼。
+  Phosphor.prototype.drawVU = function (g, w, h, P, levels, timeData) {
+    const lv = levels || [];
+    let rmsL = 0, rmsR = 0, nL = 0, nR = 0;
+    if (timeData && timeData.length) {
+      const half = Math.floor(timeData.length / 2);
+      for (let i = 0; i < half; i += 4) {
+        const a = (timeData[i] - 128) / 128, b = (timeData[half + i] - 128) / 128;
+        rmsL += a * a; rmsR += b * b; nL++; nR++;
+      }
+    }
+    if (!nL) {
+      rmsL = Math.min(1, (lv[0] || 0) / 255 * 1.3);
+      rmsR = Math.min(1, (lv[2] || lv[1] || 0) / 255 * 1.3);
+      nL = nR = 1;
+    }
+    const db = function (ms, n) {
+      const d = 10 * Math.log10(Math.max(ms / Math.max(1, n), 1e-8));
+      return Math.max(0, Math.min(1, (d + 34) / 34)); // -34dB…0dB
+    };
+    const target = [db(rmsL, nL), db(rmsR, nR)];
+    this.vu = this.vu || [0, 0];
+    // 封面固定在中间，VU 放到左右两侧空白区，别被专辑图吃掉。
+    const boxes = [
+      { cx: w * 0.15, dir: -1 }, { cx: w * 0.85, dir: 1 }
+    ];
+    const R = Math.max(24, Math.min(w * 0.125, h * 0.42));
+    g.save();
+    g.strokeStyle = P.dim;
+    g.lineWidth = 1;
+    g.font = '600 10px system-ui, -apple-system, sans-serif';
+    for (let m = 0; m < 2; m++) {
+      const b = boxes[m];
+      this.vu[m] += (target[m] - this.vu[m]) * 0.16;
+      const a0 = Math.PI * 1.08, a1 = Math.PI * 1.92;
+      g.globalAlpha = 0.9;
+      g.beginPath(); g.arc(b.cx, h * 0.62, R, a0, a1); g.stroke();
+      g.beginPath(); g.arc(b.cx, h * 0.62, R * 0.78, a0, a1); g.stroke();
+      for (let k = 0; k <= 5; k++) {
+        const a = a0 + (a1 - a0) * k / 5;
+        const r0 = R * (k % 2 ? 0.9 : 0.82);
+        g.beginPath();
+        g.moveTo(b.cx + Math.cos(a) * r0, h * 0.62 + Math.sin(a) * r0);
+        g.lineTo(b.cx + Math.cos(a) * (R * 0.95), h * 0.62 + Math.sin(a) * (R * 0.95));
+        g.stroke();
+      }
+      const ang = a0 + (a1 - a0) * this.vu[m];
+      g.strokeStyle = P.bright;
+      g.lineWidth = 2;
+      g.shadowColor = P.main; g.shadowBlur = 10;
+      g.beginPath();
+      g.moveTo(b.cx, h * 0.62);
+      g.lineTo(b.cx + Math.cos(ang) * R * 0.86, h * 0.62 + Math.sin(ang) * R * 0.86);
+      g.stroke();
+      g.shadowBlur = 0;
+      g.fillStyle = P.bright;
+      g.beginPath(); g.arc(b.cx, h * 0.62, 4, 0, Math.PI * 2); g.fill();
+      g.fillStyle = P.main;
+      g.fillText(m ? 'R' : 'L', b.cx - 5, h * 0.82);
+    }
+    g.restore();
+  };
+
+  // 李萨如：X 用当前波形，Y 用延迟 1/8 周期的波形，画出相位关系。
+  Phosphor.prototype.drawLissajous = function (g, w, h, P, timeData, levels) {
+    const n = 420, delay = 512;
+    let base = [];
+    if (timeData && timeData.length > delay + n) {
+      for (let i = 0; i < n; i++) {
+        base.push([(timeData[i] - 128) / 128, (timeData[i + delay] - 128) / 128]);
+      }
+      // 示波器自动增益：安静段也把图形撑满，否则只剩中间一个小点。
+      let peak = 0.02;
+      base.forEach(function (p) { peak = Math.max(peak, Math.abs(p[0]), Math.abs(p[1])); });
+      base = base.map(function (p) { return [p[0] / peak, p[1] / peak]; });
+    } else {
+      const lv = levels || [];
+      const p = performance.now() / 700;
+      for (let i = 0; i < n; i++) {
+        const a = i / n * Math.PI * 2;
+        const amp = 0.72 + Math.min(1, (lv[2] || 0) / 255) * 0.25;
+        base.push([Math.sin(a * 3 + p) * amp, Math.sin(a * 2 + p * 0.7) * amp]);
+      }
+    }
+    // 左右两块示波屏，避开中间的专辑封面。
+    const screens = [{ cx: w * 0.16, flip: 1 }, { cx: w * 0.84, flip: -1 }];
+    const R = Math.max(28, Math.min(w * 0.12, h * 0.34));
+    screens.forEach(function (sc) {
+      const cy = h / 2;
+      g.save();
+      g.globalAlpha = 0.32; g.strokeStyle = P.dim;
+      g.beginPath();
+      g.moveTo(sc.cx - R - 6, cy); g.lineTo(sc.cx + R + 6, cy);
+      g.moveTo(sc.cx, cy - R - 6); g.lineTo(sc.cx, cy + R + 6); g.stroke();
+      g.globalAlpha = 1;
+      g.lineWidth = 1.3;
+      g.strokeStyle = P.main;
+      g.shadowColor = P.main;
+      g.shadowBlur = 9;
+      g.beginPath();
+      base.forEach(function (p, i) {
+        const x = sc.cx + p[0] * R;
+        const y = cy + p[1] * R * sc.flip;
+        if (i === 0) g.moveTo(x, y); else g.lineTo(x, y);
+      });
+      g.stroke();
+      g.strokeStyle = P.bright;
+      g.globalAlpha = 0.8;
+      g.lineWidth = 0.6;
+      g.stroke();
+      g.restore();
+    });
+  };
+
+  // 涟漪：低频脉冲向外扩散的同心圆，响应整段响度。
+  Phosphor.prototype.drawRipples = function (g, w, h, P, levels, timeData) {
+    const lv = levels || [];
+    let bass = 0;
+    for (let i = 0; i < 6 && i < lv.length; i++) bass += lv[i] || 0;
+    bass = Math.min(1, bass / 6 / 255 * 1.8);
+    this.ripplePhase = (this.ripplePhase || 0) + 0.014 + bass * 0.028;
+    // 左右各一个波源，避免整幅涟漪的中心被封面挡住。
+    const cy = h / 2;
+    const maxR = Math.max(26, Math.min(w * 0.2, h * 0.5));
+    const centers = [w * 0.16, w * 0.84];
+    g.save();
+    centers.forEach(function (cx, ci) {
+      for (let k = 0; k < 7; k++) {
+        const p = (this.ripplePhase + k / 7 + ci * 0.12) % 1;
+        const r = maxR * p;
+        g.globalAlpha = (1 - p) * (0.32 + bass * 0.6);
+        g.strokeStyle = k % 2 ? P.bright : P.main;
+        g.lineWidth = 1 + (1 - p) * 2.5;
+        g.beginPath(); g.arc(cx, cy, Math.max(2, r), 0, Math.PI * 2); g.stroke();
+      }
+    }, this);
+    g.globalAlpha = 0.25 + bass * 0.5;
+    g.fillStyle = P.main;
+    centers.forEach(function (cx) {
+      g.beginPath(); g.arc(cx, cy, maxR * 0.06 + bass * 10, 0, Math.PI * 2); g.fill();
+    });
+    g.restore();
+  };
+
   Phosphor.prototype.drawRadar = function (g, w, h, P, levels) {
     const cx = w / 2, cy = h / 2, R = Math.min(w, h) * 0.98;
     const lv = levels || [];
@@ -1095,7 +1242,8 @@
     if (main) {
       let r;
       if (style === 'neon') r = new Neon(main, VIZ_N);
-      else if (style === 'scope' || style === 'led' || style === 'waterfall' || style === 'radar' || style === 'speaker') r = new Phosphor(main, VIZ_N, style);
+      else if (style === 'scope' || style === 'led' || style === 'waterfall' || style === 'radar' || style === 'speaker' ||
+        style === 'vu' || style === 'lissajous' || style === 'ripples') r = new Phosphor(main, VIZ_N, style);
       else r = new Bars(main, VIZ_N, style);
       if (r.setColor) r.setColor(this.color || 'amber');
       this.bars.push(r);

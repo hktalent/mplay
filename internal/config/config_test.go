@@ -49,3 +49,19 @@ func TestSaveConcurrent(t *testing.T) {
 		t.Fatalf("临时文件残留: %v", leftovers)
 	}
 }
+
+// 歌词相关能力默认全开：LRCLIB、酷狗兜底、网易云片段搜索、扫描后自动缓存、
+// 共享、写同名 .lrc；只有限流较严的网易云歌词源默认关闭。
+func TestDefaultLyricSwitches(t *testing.T) {
+	cfg := Default()
+	if !cfg.EnableLRCLIB || !cfg.EnableKugou || !cfg.EnableNeteaseLyric {
+		t.Fatalf("在线歌词默认开关不对: %+v", cfg)
+	}
+	if !cfg.AutoCacheLyrics || !cfg.WriteSidecar || !cfg.Share {
+		t.Fatalf("缓存/写 lrc/共享应默认开启: auto=%v sidecar=%v share=%v",
+			cfg.AutoCacheLyrics, cfg.WriteSidecar, cfg.Share)
+	}
+	if cfg.EnableNeteaseSource {
+		t.Fatal("网易云歌词源限流严，应默认关闭")
+	}
+}

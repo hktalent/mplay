@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 )
@@ -108,5 +109,97 @@ func TestRequestScanCoalesces(t *testing.T) {
 	waitScanningDone(t, lib, 30*time.Second)
 	if got := lib.Stats()["audio"]; got != 2 {
 		t.Fatalf("合并扫描后 audio=%v 期望 2", got)
+	}
+}
+
+// v2.2.2：未变化的文件在第二次扫描时直接复用旧 Entry，不重新读标签；
+// 新增文件立刻出现、删除文件立刻消失，并通过 scan-done 事件报告数量。
+func TestIncrementalScanReusesAndReportsChanges(t *testing.T) {
+	dir := makeAudioDir(t, 2)
+	lib := NewLibrary(t.TempDir(), func() []string { return []string{dir} })
+
+	var mu sync.Mutex
+	var done []ScanEvent
+	lib.OnScanEvent = func(ev ScanEvent) {
+		if ev.Type != "scan-done" {
+			return
+		}
+		mu.Lock()
+		done = append(done, ev)
+		mu.Unlock()
+	}
+
+	if err := lib.Scan(context.Background()); err != nil {
+		t.Fatalf("首次扫描失败: %v", err)
+	}
+	before := lib.List()
+	if len(before) != 2 {
+		t.Fatalf("首次扫描 audio=%d 期望 2", len(before))
+	}
+	firstByPath := map[string]*Entry{}
+	for _, e := range before {
+		firstByPath[e.Path] = &e
+	}
+
+	// 原样再扫：应全部命中复用分支，skipped=2、added=0。
+	if err := lib.Scan(context.Background()); err != nil {
+		t.Fatalf("第二次扫描失败: %v", err)
+	}
+	after := lib.List()
+	if len(after) != 2 {
+		t.Fatalf("第二次扫描 audio=%d 期望 2", len(after))
+	}
+	for _, e := range after {
+		if old := firstByPath[e.Path]; old == nil || old.ID != e.ID || old.ModTime != e.ModTime {
+			t.Fatalf("未变化文件没有复用旧 Entry: %+v", e)
+		}
+	}
+	mu.Lock()
+	last := done[len(done)-1]
+	mu.Unlock()
+	if last.Skipped != 2 || last.Added != 0 || last.Removed != 0 {
+		t.Fatalf("第二次 scan-done 计数不对: %+v", last)
+	}
+
+	// 新增一个文件。
+	newPath := filepath.Join(dir, "song09999.mp3")
+	hdr := []byte("ID3\x03\x00\x00\x00\x00\x00\x00" + string(make([]byte, 40)))
+	if err := os.WriteFile(newPath, hdr, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := lib.Scan(context.Background()); err != nil {
+		t.Fatalf("新增后扫描失败: %v", err)
+	}
+	if got := len(lib.List()); got != 3 {
+		t.Fatalf("新增后 audio=%d 期望 3", got)
+	}
+	mu.Lock()
+	last = done[len(done)-1]
+	mu.Unlock()
+	if last.Added != 1 || last.Removed != 0 {
+		t.Fatalf("新增 scan-done 计数不对: %+v", last)
+	}
+
+	// 删除一个文件，列表必须同步移除。
+	if err := os.Remove(newPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := lib.Scan(context.Background()); err != nil {
+		t.Fatalf("删除后扫描失败: %v", err)
+	}
+	list := lib.List()
+	if len(list) != 2 {
+		t.Fatalf("删除后 audio=%d 期望 2", len(list))
+	}
+	for _, e := range list {
+		if e.Path == newPath {
+			t.Fatalf("已删除文件仍在列表里: %s", e.Path)
+		}
+	}
+	mu.Lock()
+	last = done[len(done)-1]
+	mu.Unlock()
+	if last.Removed != 1 {
+		t.Fatalf("删除 scan-done 计数不对: %+v", last)
 	}
 }

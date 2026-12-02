@@ -121,6 +121,9 @@ func Default() *Config {
 		Language:            "en",
 		Sources:             []Source{},
 		AutoCacheLyrics:     true,
+		// 远端歌词拉到后写一份同名 .lrc（只在不存在的歌词文件上写，绝不覆盖）。
+		// 文件不会被写坏；想保持目录干净可以关掉。
+		WriteSidecar: true,
 		// 默认就共享：装两台以上的人不用再想「要不要开」，歌词/歌名本来就
 		// 是朋友之间互相看的东西；不乐意在设置里关掉即可。
 		Share: true,

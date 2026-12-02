@@ -64,6 +64,9 @@ type Server struct {
 	preKick chan struct{}
 	preStop chan struct{}
 
+	// 曲库实时事件（v2.2.2）：扫描增删文件后通过 WebSocket 推给前端
+	events *eventHub
+
 	// 播放列表（v1.9.0）：缓存在曲库缓存目录下的 playlists.json
 	play *playlists.Store
 	// 在听人数（v1.9.0）：客户端心跳，TTL 45 秒
@@ -95,6 +98,7 @@ func New(o Options) *Server {
 		preKick:   make(chan struct{}, 1),
 		preStop:   make(chan struct{}),
 		listeners: NewListeners(),
+		events:    newEventHub(),
 		peerHTTP:  newPeerHTTPClient(),
 	}
 	// 播放列表挂在缓存目录里：跟曲库索引同一个地方，备份/迁移只要搬一个目录。
@@ -122,6 +126,7 @@ func New(o Options) *Server {
 	s.mux.HandleFunc("POST /api/config", s.handlePostConfig)
 	s.mux.HandleFunc("GET /api/library", s.handleLibrary)
 	s.mux.HandleFunc("POST /api/library/scan", s.handleScan)
+	s.mux.HandleFunc("GET /api/events", s.handleEvents)
 	s.mux.HandleFunc("GET /api/track/{id}", s.handleTrack)
 	s.mux.HandleFunc("POST /api/track/{id}/identify", s.handleIdentifyTrack)
 	s.mux.HandleFunc("POST /api/library/identify", s.handleIdentifyLibrary)
@@ -176,6 +181,9 @@ func New(o Options) *Server {
 	go s.precacheWorker()
 	if o.Lib != nil {
 		o.Lib.OnScanned = s.KickPrecache // 每次扫描完成后自动补歌词
+		o.Lib.OnScanEvent = func(ev media.ScanEvent) {
+			s.events.broadcast("library-scan", ev)
+		}
 	}
 	s.KickPrecache() // 启动后先排一轮：已经扫描完毕的曲库可以立刻开始补歌词
 

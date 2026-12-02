@@ -17,6 +17,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/fsnotify/fsnotify"
 )
 
 // Sidecar 是媒体文件旁边同名的歌词/字幕文件。
@@ -110,18 +112,43 @@ type Library struct {
 	// 失败被跳过。曲库明明有文件却搜不到时，这两个数字就是分界线。
 	lastFound   int
 	lastSkipped int
+	lastAdded   int
+	lastRemoved int
+	lastChanged int
 	scanMu      sync.Mutex
 
 	// OnScanned 在每次扫描结束后被调用（server 用它启动后台歌词缓存）。
 	OnScanned func()
+	// OnScanEvent 在扫描开始/结束以及文件增删时被调用，server 用它推 WebSocket。
+	OnScanEvent func(ScanEvent)
 
 	// scanQueue 是「待扫描」信号（容量 1）：连续多次改媒体目录时只排一次，
 	// 但保证最后一次改动一定会被扫到，不会被「扫描进行中」直接丢掉。
 	scanQueue chan struct{}
+
+	watchMu    sync.Mutex
+	watcher    *fsnotify.Watcher
+	watchRoots string
 }
 
 // ErrScanBusy 表示已有扫描在跑。
 var ErrScanBusy = errors.New("扫描正在进行中")
+
+// ScanEvent 是一次曲库扫描的增量快照。前端只需要知道“变了什么”，
+// 再按自己的分页参数重新拉一次列表，不把整库条目塞进 WebSocket。
+type ScanEvent struct {
+	Type     string `json:"type"` // scan-start / scan-done
+	At       int64  `json:"at"`
+	Scanning bool   `json:"scanning"`
+	Total    int    `json:"total"`
+	Added    int    `json:"added"`
+	Removed  int    `json:"removed"`
+	Changed  int    `json:"changed"`
+	Found    int    `json:"found"`
+	Skipped  int    `json:"skipped"`
+	Roots    int    `json:"roots"`
+	Error    string `json:"error,omitempty"`
+}
 
 type libraryCache struct {
 	Version   int      `json:"version"`
@@ -141,6 +168,7 @@ func NewLibrary(cacheDir string, dirs func() []string) *Library {
 	}
 	l.loadCache()
 	go l.scanWorker()
+	go l.ensureWatch(l.dirs())
 	return l
 }
 
@@ -299,19 +327,36 @@ func (l *Library) Scan(ctx context.Context) error {
 	defer l.scanMu.Unlock()
 
 	roots := l.dirs()
+	sendStart := func() {
+		if hook := l.OnScanEvent; hook != nil {
+			hook(ScanEvent{Type: "scan-start", At: time.Now().UnixMilli(), Scanning: true, Roots: len(roots)})
+		}
+	}
 	if len(roots) == 0 {
+		sendStart()
 		l.mu.Lock()
 		l.entries = map[string]*Entry{}
 		l.byPath = map[string]*Entry{}
 		l.dirFiles = map[string][]string{}
 		l.scanned = time.Now()
 		l.errMsg = ""
+		l.lastFound, l.lastSkipped, l.lastAdded, l.lastRemoved, l.lastChanged = 0, 0, 0, 0, 0
 		l.mu.Unlock()
 		_ = l.SaveIndex()
+		l.emitDone(0, 0, 0, 0, 0, 0, "")
+		if hook := l.OnScanned; hook != nil {
+			hook()
+		}
 		return nil
 	}
+	sendStart()
 
-	files := make([]string, 0, 4096)
+	type scanFile struct {
+		path  string
+		size  int64
+		mtime int64
+	}
+	files := make([]scanFile, 0, 4096)
 	dirFiles := map[string][]string{}
 	for _, root := range roots {
 		root = filepath.Clean(root)
@@ -343,18 +388,55 @@ func (l *Library) Scan(ctx context.Context) error {
 				return nil
 			}
 			ext := strings.ToLower(filepath.Ext(path))
-			if audioExts[ext] || videoExts[ext] || lyricExts[ext] || subExts[ext] {
+			if lyricExts[ext] || subExts[ext] {
 				dirFiles[filepath.Dir(path)] = append(dirFiles[filepath.Dir(path)], path)
 			}
-			if audioExts[ext] || videoExts[ext] {
-				files = append(files, path)
+			if !audioExts[ext] && !videoExts[ext] {
+				return nil
 			}
+			info, err := d.Info()
+			if err != nil {
+				return nil
+			}
+			files = append(files, scanFile{path: path, size: info.Size(), mtime: info.ModTime().UnixNano()})
 			return nil
 		})
 		if err != nil && ctx.Err() == nil {
 			l.setErr(err.Error())
 		}
 	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
+	// 目录里歌词/字幕文件的集合。只有它变了才需要重建这个目录下音频的 sidecar；
+	// 否则未变化的音频直接复用旧 Entry，不再 stat、不再找同名歌词。
+	lyricSig := func(paths []string) string {
+		var b strings.Builder
+		for _, p := range paths {
+			ext := strings.ToLower(filepath.Ext(p))
+			if lyricExts[ext] || subExts[ext] {
+				b.WriteString(p)
+				b.WriteByte('\n')
+			}
+		}
+		return b.String()
+	}
+	newDirSig := make(map[string]string, len(dirFiles))
+	for dir, paths := range dirFiles {
+		newDirSig[dir] = lyricSig(paths)
+	}
+
+	oldByPath := map[string]*Entry{}
+	oldDirSig := map[string]string{}
+	l.mu.RLock()
+	for p, e := range l.byPath {
+		oldByPath[p] = e
+	}
+	for dir, paths := range l.dirFiles {
+		oldDirSig[dir] = lyricSig(paths)
+	}
+	l.mu.RUnlock()
 
 	workers := runtime.NumCPU()
 	if workers < 2 {
@@ -363,49 +445,72 @@ func (l *Library) Scan(ctx context.Context) error {
 	if workers > 8 {
 		workers = 8
 	}
-	type job struct{ path string }
-	jobs := make(chan string, workers*2)
-	out := make(chan *Entry, workers*2)
-
-	old := map[string]*Entry{}
-	l.mu.RLock()
-	for p, e := range l.byPath {
-		old[p] = e
+	type job struct {
+		path string
+		prev *Entry
+		sib  []string
 	}
-	l.mu.RUnlock()
+	type result struct{ entry *Entry }
+	jobs := make(chan job, workers*2)
+	out := make(chan result, workers*2)
 
 	var wg sync.WaitGroup
 	for i := 0; i < workers; i++ {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			for path := range jobs {
-				if e := buildEntrySafely(path, old[path], dirFiles[filepath.Dir(path)], l.cacheDir); e != nil {
-					out <- e
+			for j := range jobs {
+				if e := buildEntrySafely(j.path, j.prev, j.sib, l.cacheDir); e != nil {
+					out <- result{entry: e}
 				}
 			}
 		}()
 	}
-	go func() {
-		defer close(jobs)
-		for _, p := range files {
-			select {
-			case <-ctx.Done():
-				return
-			case jobs <- p:
-			}
+
+	newEntries := make(map[string]*Entry, len(files))
+	newByPath := make(map[string]*Entry, len(files))
+	added, changed, reused := 0, 0, 0
+	var todo []job
+	for _, f := range files {
+		prev := oldByPath[f.path]
+		if prev != nil && prev.Size == f.size && prev.ModTime == f.mtime &&
+			oldDirSig[filepath.Dir(f.path)] == newDirSig[filepath.Dir(f.path)] {
+			// 文件与目录里的歌词集合都没变：直接复用，跳过标签解析。
+			newEntries[prev.ID] = prev
+			newByPath[prev.Path] = prev
+			reused++
+			continue
 		}
+		if prev == nil {
+			added++
+		} else {
+			changed++
+		}
+		todo = append(todo, job{path: f.path, prev: prev, sib: dirFiles[filepath.Dir(f.path)]})
+	}
+	// 发送 job 必须与接收结果并发，否则 worker 在 out 写满后会阻塞，主协程又卡在 jobs。
+	go func() {
+		for _, j := range todo {
+			jobs <- j
+		}
+		close(jobs)
 	}()
 	go func() {
 		wg.Wait()
 		close(out)
 	}()
-
-	newEntries := make(map[string]*Entry, len(files))
-	newByPath := make(map[string]*Entry, len(files))
-	for e := range out {
-		newEntries[e.ID] = e
-		newByPath[e.Path] = e
+	for r := range out {
+		if r.entry == nil {
+			continue
+		}
+		newEntries[r.entry.ID] = r.entry
+		newByPath[r.entry.Path] = r.entry
+	}
+	removed := 0
+	for p := range oldByPath {
+		if _, ok := newByPath[p]; !ok {
+			removed++
+		}
 	}
 
 	l.mu.Lock()
@@ -414,15 +519,32 @@ func (l *Library) Scan(ctx context.Context) error {
 	l.dirFiles = dirFiles
 	l.scanned = time.Now()
 	l.errMsg = ""
+	skipped := reused
 	l.lastFound = len(files)
-	l.lastSkipped = len(files) - len(newEntries)
+	l.lastSkipped = skipped
+	l.lastAdded = added
+	l.lastRemoved = removed
+	l.lastChanged = changed
+	errMsg := l.errMsg
 	l.mu.Unlock()
+	l.emitDone(added, removed, changed, len(files), skipped, len(newByPath), errMsg)
 	err := l.SaveIndex()
 	// 扫描结束通知上层（server 据此启动后台歌词缓存）；放在锁外，避免回调里再读库时死锁。
 	if hook := l.OnScanned; hook != nil {
 		hook()
 	}
+	l.ensureWatch(roots)
 	return err
+}
+
+func (l *Library) emitDone(added, removed, changed, found, skipped, total int, errMsg string) {
+	if hook := l.OnScanEvent; hook != nil {
+		hook(ScanEvent{
+			Type: "scan-done", At: time.Now().UnixMilli(), Scanning: false,
+			Total: total, Added: added, Removed: removed, Changed: changed,
+			Found: found, Skipped: skipped, Roots: len(l.dirs()), Error: errMsg,
+		})
+	}
 }
 
 // buildEntrySafely 保证单个文件解析失败只丢这一个条目，不影响整次扫描。
@@ -751,6 +873,9 @@ func (l *Library) Stats() map[string]any {
 		"scannedAt":      l.scanned.Unix(),
 		"scanFound":      l.lastFound,
 		"scanSkipped":    l.lastSkipped,
+		"scanAdded":      l.lastAdded,
+		"scanRemoved":    l.lastRemoved,
+		"scanChanged":    l.lastChanged,
 		"scanning":       l.scanning.Load(),
 		"error":          l.errMsg,
 	}

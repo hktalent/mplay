@@ -49,6 +49,7 @@
     desktop: false,
     lib: {
       authErr: false, items: [], total: 0, stats: null, roots: [], pageSize: 300, loadingMore: false },
+    ws: null, wsOpen: false, wsRetry: 0, wsTimer: null, scanWaiters: [],
     filter: 'all',
     sort: LS.get('sort', 'title'),
     q: '',
@@ -279,6 +280,77 @@
       throw err;
     }
     return data;
+  }
+
+  /* ── 曲库实时事件（v2.2.2）───────────────────────
+     扫描增删文件后服务端主动推 WebSocket；前端只拉一次当前分页，
+     不再靠「点完等 3 分钟」的轮询。断线自动重连，作为轮询的升级路径。 */
+  function waitForScan(timeoutMs, sinceMs) {
+    return new Promise(function (resolve) {
+      const item = { done: false, timer: 0, since: sinceMs || 0, resolve: function (ev) {
+        if (item.done) return;
+        item.done = true;
+        clearTimeout(item.timer);
+        resolve(ev || null);
+      } };
+      item.timer = setTimeout(function () { item.resolve(null); }, timeoutMs || 30000);
+      S.scanWaiters.push(item);
+    });
+  }
+
+  function applyScanDone(ev) {
+    if (!ev) return;
+    const changed = (ev.added || 0) + (ev.removed || 0) + (ev.changed || 0);
+    // 只唤醒「发起时间不早于本次扫描」的等待者。否则点击重新扫描时，
+    // 可能被点击前已在跑、刚好结束的旧扫描提前唤醒。
+    let matched = 0;
+    const keep = [];
+    S.scanWaiters.forEach(function (w) {
+      if (w.since && (ev.at || 0) < w.since) { keep.push(w); return; }
+      matched++;
+      w.resolve(ev);
+    });
+    S.scanWaiters = keep;
+    if (ev.error) toast(T('扫描出错：') + ev.error, true);
+    if (!changed) return;
+    if (!matched && S.view === 'library') loadLibrary().catch(function () {});
+    if (!matched && S.view === 'playlists' && window.MPList) {
+      try { window.MPList.render(); } catch (e) {}
+    }
+    if (!matched) {
+      toast(T('曲库已更新：新增 ') + (ev.added || 0) + T('，移除 ') + (ev.removed || 0));
+    }
+  }
+
+  function connectEvents() {
+    if (!window.WebSocket || S.ws) return;
+    const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+    let url = proto + '//' + location.host + '/api/events';
+    if (S.token) url += '?token=' + encodeURIComponent(S.token);
+    let ws;
+    try { ws = new WebSocket(url); } catch (e) { return; }
+    S.ws = ws;
+    ws.onopen = function () {
+      S.wsOpen = true;
+      S.wsRetry = 0;
+    };
+    ws.onmessage = function (m) {
+      let msg;
+      try { msg = JSON.parse(m.data); } catch (e) { return; }
+      if (!msg || !msg.payload) return;
+      if (msg.type === 'library-scan') {
+        if (msg.payload.type === 'scan-done') applyScanDone(msg.payload);
+      }
+    };
+    ws.onclose = function () {
+      S.wsOpen = false;
+      S.ws = null;
+      if (S.wsTimer) return;
+      const delay = Math.min(15000, 800 + S.wsRetry * 1200);
+      S.wsRetry++;
+      S.wsTimer = setTimeout(function () { S.wsTimer = null; connectEvents(); }, delay);
+    };
+    ws.onerror = function () { try { ws.close(); } catch (e) {} };
   }
 
   /* ── 布局：头尾固定，正文留位 ──────────────────────── */
@@ -966,6 +1038,24 @@
       g.fillStyle = played ? 'rgba(255,138,64,0.95)' : 'rgba(255,255,255,0.22)';
       g.fillRect(i * bw, mid - bh / 2, Math.max(1, bw - 1), bh);
     }
+  }
+
+  function bindSeekHint() {
+    const wrap = document.querySelector('.seek-wrap');
+    const hint = $('seek-hint');
+    if (!wrap || !hint) return;
+    const paint = function (ev) {
+      const dur = (player.el && player.el.duration) || 0;
+      if (!dur) { hint.hidden = true; return; }
+      const box = wrap.getBoundingClientRect();
+      const x = Math.max(0, Math.min(box.width, ev.clientX - box.left));
+      hint.hidden = false;
+      hint.textContent = fmtTime(x / Math.max(1, box.width) * dur);
+      hint.style.left = x + 'px';
+    };
+    wrap.addEventListener('pointermove', paint);
+    wrap.addEventListener('pointerdown', paint);
+    wrap.addEventListener('pointerleave', function () { hint.hidden = true; });
   }
 
   async function loadSeekWave() {
@@ -2538,9 +2628,32 @@
     const btn = $('btn-rescan');
     if (btn) btn.disabled = true;
     try {
+      const startedAt = Date.now();
+      const wait = S.wsOpen ? waitForScan(60000, startedAt) : null;
       await api('/api/library/scan', { method: 'POST' });
       toast(T('正在重新扫描…'));
-      // 最多等 3 分钟：一次全量扫描（含标签解析）在机械盘 / 大曲库上会久一些。
+      if (wait) {
+        const ev = await wait;
+        if (!ev) { toast(T('扫描还没结束，稍后会自动刷新')); return; }
+        const added = ev.added || 0;
+        if (added > 0) {
+          S.sort = 'newest';
+          LS.set('sort', S.sort);
+          const sel = $('lib-sort');
+          if (sel) sel.value = S.sort;
+        }
+        await loadLibrary();
+        const ms = Math.round((ev.at || Date.now()) - startedAt);
+        let msg = added > 0
+          ? (T('扫描完成：新增 ') + added + T(' 条，已切到「最近添加」'))
+          : T('扫描完成，没有发现新文件');
+        if (ev.removed > 0) msg += T('，移除 ') + ev.removed + T(' 条');
+        msg += T('（用时 ') + ms + T(' 毫秒）');
+        if (ev.skipped > 0) msg += T('（找到 ') + ev.found + T(' 个文件，') + ev.skipped + T(' 个未变化直接复用）');
+        toast(msg);
+        return;
+      }
+      // 没有 WebSocket（老浏览器/反代禁用 upgrade）时退回轮询。
       const deadline = Date.now() + 180000;
       let scanning = true;
       while (Date.now() < deadline) {
@@ -2563,7 +2676,7 @@
             let msg = added > 0
               ? (T('扫描完成：新增 ') + added + T(' 条，已切到「最近添加」'))
               : T('扫描完成，没有发现新文件');
-            if (skipped > 0) msg += T('（找到 ') + found + T(' 个文件，') + skipped + T(' 个解析失败已跳过）');
+            if (skipped > 0) msg += T('（找到 ') + found + T(' 个文件，') + skipped + T(' 个未变化直接复用）');
             toast(msg);
             return;
           }
@@ -2680,6 +2793,7 @@
     }
 
     $('btn-rescan').addEventListener('click', function () { runRescan(); });
+    bindSeekHint();
 
     // 打开本地文件夹：
     //  - 有系统目录选择框（本机桌面/本机浏览器）：选目录 → 加进 mediaDirs → 立即扫描
@@ -2753,7 +2867,7 @@
     // 频谱双击：循环切换样式（霓虹 → 竖条 → 镜像 → 圆点 → 三段）
     const cycleViz = function (ev) {
       ev.preventDefault();
-      const list = ['neon', 'scope', 'led', 'waterfall', 'radar', 'speaker', 'bars', 'mirror', 'dots', 'bands3'];
+      const list = ['neon', 'scope', 'led', 'waterfall', 'radar', 'vu', 'lissajous', 'ripples', 'speaker', 'bars', 'mirror', 'dots', 'bands3'];
       const i = list.indexOf(S.vizStyle);
       const next = list[(i + 1) % list.length];
       setVizStyle(next);
@@ -3616,6 +3730,7 @@
     if (!deepPlay(r.params)) {
       try { restoreSession(); } catch (e) { /* 旧数据损坏就当没有 */ }
     }
+    connectEvents();
   }
 
   if (document.readyState === 'loading') {

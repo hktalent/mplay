@@ -96,7 +96,7 @@ The UI ships **English by default**, with Simplified Chinese available as an alt
 - **Switch**: Settings → Language → `English` / `简体中文`. The choice is stored in `localStorage` and written to the server config (`language`), so other browsers and devices follow it.
 - **Link override**: `?lang=en` / `?lang=zh` wins over the stored choice — handy for sharing a Chinese or English entry link.
 - **Config field**: `language` = `en` (default) or `zh-CN`; `POST /api/config {"language":"zh-CN"}` flips it server-side.
-- **How it works**: `web/i18n.js` holds a 565-entry phrase table keyed by the Chinese source text; `T()` replaces the longest matching phrase when the language is English, `MPI.localizeDOM()` translates the static markup in `index.html` once at boot. Content (titles, artists, lyrics, file paths) is never translated — only interface copy.
+- **How it works**: `web/i18n.js` holds a 691-entry phrase table keyed by the Chinese source text; `T()` replaces the longest matching phrase when the language is English, `MPI.localizeDOM()` translates the static markup in `index.html` once at boot. Content (titles, artists, lyrics, file paths) is never translated — only interface copy.
 - **Server messages**: API errors are Chinese on the wire and pass through the same phrase table, so toasts and empty states come out English too.
 
 ## Across instances (v1.7.0)
@@ -252,7 +252,7 @@ Lyric-related settings:
 | `enableNeteaseSource` | false | NetEase source toggle (easily 405-rate-limited per IP, off by default) |
 | `language` | `en` | UI language: `en` or `zh-CN` |
 | `autoCacheLyrics` | true | Cache lyrics in the background after a scan |
-| `writeSidecar` | false | Write a same-name `.lrc` next to the media file on a hit (by default only the cache is written, your folders are untouched) |
+| `writeSidecar` | true | Write a same-name `.lrc` next to the media file on a hit; only when the file does not exist, never overwriting your lyrics |
 
 ## HTTP API (the frontend is its first client)
 
@@ -389,7 +389,7 @@ The toolbar also has two supplementary filters: `Instrumental` = `filter=instrum
 - **Volume always there**: the slider sits on the same row as the progress bar, followed by the mute button and percentage; `M` mutes, `↑/↓` step 5%, double-clicking the slider resets to 80%. Even at 390px it is not hidden — only the slider narrows to 88px and the percentage text disappears.
 - **Current lyric line**: a fixed row above the progress bar showing the line being sung plus its translation; intro/interlude shows `♪ 前奏 / 间奏…`, instrumental shows the conclusion, no lyrics shows "no lyrics". On the library page the mini bar uses that line in place of the artist name.
 - **Minimized (mini bar)**: floats at the bottom once you leave the player page; volume, previous/play/next, plus a 12-bar mini spectrum (sharing the same spectrum data as the player page, no extra analysis); skipping from the mini bar does not jump back to the player page. At 390px the full button set stays, only the spectrum is dropped and the slider narrows.
-- **Audio visualization**: a spectrum strip between the player area and the player bar (48 bars, low frequencies get more bins, peaks decay smoothly), with the cover/type/background glow breathing gently during playback. The real spectrum comes from WebAudio `AnalyserNode`; to avoid sacrificing playback compatibility, **the main playback element is not bound into WebAudio** (a cross-origin source would be muted if bound), instead a hidden `<audio>` pulls the same stream for analysis with gain 0 (no second audible copy). So the local library yields a real spectrum, while cross-origin online sources / browsers without WebAudio / 5 consecutive seconds without signal fall back to a decorative animation (still following play/pause). The strip is hidden during video playback. Reloading the page resumes the last queue, track and position; a 10th “Dual speakers” style moves both woofer cones with the bass.
+- **Audio visualization**: 13 cover-background styles (neon / scope / LED / waterfall / radar / VU meters / Lissajous / ripples / dual speakers / bars / mirror / dots / three bands); a spectrum strip between the player area and the player bar (48 bars, low frequencies get more bins, peaks decay smoothly), with the cover/type/background glow breathing gently during playback. The real spectrum comes from WebAudio `AnalyserNode`; to avoid sacrificing playback compatibility, **the main playback element is not bound into WebAudio** (a cross-origin source would be muted if bound), instead a hidden `<audio>` pulls the same stream for analysis with gain 0 (no second audible copy). So the local library yields a real spectrum, while cross-origin online sources / browsers without WebAudio / 5 consecutive seconds without signal fall back to a decorative animation (still following play/pause). The strip is hidden during video playback. Reloading the page resumes the last queue, track and position; the “Dual speakers” style moves both woofer cones with the bass, and v2.2.2 adds VU meters, Lissajous and ripples. The library is watched with fsnotify: added or removed files refresh the list within about a second, and an unchanged incremental rescan measured 3 ms.
 
 ## Volume to 500%, neon spectrum, and a real DSP chain (v2.1.0)
 
