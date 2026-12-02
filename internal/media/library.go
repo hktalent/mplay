@@ -55,6 +55,12 @@ type Entry struct {
 	Synced   bool   `json:"synced"`
 	CueCount int    `json:"cueCount,omitempty"`
 	Bitrate  int    `json:"bitrate,omitempty"`
+
+	// 跨实例（v1.7.0）：Peer 非空表示这一条来自另一台 mplay，ID 形如 p0-ab12cd34ef56，
+	// 前半截是本进程里对端的下标。PeerOnline 只在合并列表里出现，用来说明
+	// 现在能不能真的放（对端掉线时界面要变灰而不是点了没反应）。
+	Peer       string `json:"peer,omitempty"`
+	PeerOnline *bool  `json:"peerOnline,omitempty"`
 }
 
 // noLyricNote 是界面里“确认没有歌词”的固定说法。

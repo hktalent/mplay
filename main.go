@@ -29,11 +29,12 @@ import (
 	"github.com/hktalent/mplay/internal/lyrics"
 	"github.com/hktalent/mplay/internal/media"
 	"github.com/hktalent/mplay/internal/music"
+	"github.com/hktalent/mplay/internal/peer"
 	"github.com/hktalent/mplay/internal/server"
 )
 
 // version 可在构建时用 -ldflags "-X main.version=..." 覆盖。
-var version = "1.6.2"
+var version = "1.7.0"
 
 type stringList []string
 
@@ -103,6 +104,18 @@ func main() {
 	subs := lyrics.NewSubtitleClient(cfg.OSAPIKey, cfg.OSUsername, cfg.OSPassword, cacheDir)
 	searcher := music.New(cfg)
 
+	// 跨实例：同令牌的其他 mplay 实例（v1.7.0）。本机名没配就用主机名。
+	nodeName := strings.TrimSpace(cfg.NodeName)
+	if nodeName == "" {
+		if h, err := os.Hostname(); err == nil {
+			nodeName = h
+		} else {
+			nodeName = "mplay"
+		}
+	}
+	peers := peer.New(nodeName, strings.TrimSpace(cfg.AuthToken))
+	peers.SetPeers(cfg.Peers)
+
 	opts := server.Options{
 		Cfg:     cfg,
 		Lib:     lib,
@@ -112,6 +125,7 @@ func main() {
 		Web:     webFS,
 		Version: version,
 		Desktop: *desktopMode || config.IsDesktop(),
+		Peers:   peers,
 	}
 	// 老版本把酷狗返回的「纯音乐，请欣赏」当成歌词存了下来，启动时先清一遍，
 	// 免得界面里挂着假歌词、统计也虚高。
@@ -135,6 +149,8 @@ func main() {
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	// 对端曲库后台刷新：启动先拉一遍，之后每 45 秒一次；ctx 结束自动停。
+	peers.Start(ctx, 45*time.Second)
 	defer stop()
 
 	if !*noScan {
@@ -157,6 +173,9 @@ func main() {
 
 	url := desktop.LoopbackURL(actualAddr)
 	log.Printf("[mplay] v%s 已启动：%s", version, url)
+	if n := len(cfg.Peers); n > 0 {
+		log.Printf("[mplay] 跨实例：%d 台同令牌对端（本机名 %s）", n, nodeName)
+	}
 	log.Printf("[mplay] 配置: %s", cfg.Path())
 	log.Printf("[mplay] 缓存: %s", cacheDir)
 	// 安全提醒：非回环监听 + 没令牌 = 局域网上任何人都能改配置、下载曲库。

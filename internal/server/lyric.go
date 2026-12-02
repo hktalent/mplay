@@ -17,6 +17,13 @@ import (
 // handleLyric 是「给这首歌配一份歌词」的主入口，按优先级逐个尝试：
 // 同名歌词/字幕 → 文件内嵌歌词 → 本地缓存 → LRCLIB →（视频）字幕库。
 func (s *Server) handleLyric(w http.ResponseWriter, r *http.Request) {
+	if node, id, remote := s.peerOf(w, r); remote {
+		if node == nil {
+			return
+		}
+		s.handlePeerLyric(w, r, node, id)
+		return
+	}
 	e, ok := s.o.Lib.Get(r.PathValue("id"))
 	if !ok {
 		writeJSON(w, http.StatusNotFound, map[string]any{"error": "曲目不存在"})
@@ -299,6 +306,17 @@ func (s *Server) writeSidecar(e media.Entry, doc *lyrics.Doc) {
 
 // handleLyricCandidates 返回 LRCLIB 的候选歌词，让用户手动挑一份更准的。
 func (s *Server) handleLyricCandidates(w http.ResponseWriter, r *http.Request) {
+	if node, id, remote := s.peerOf(w, r); remote {
+		if node == nil {
+			return
+		}
+		path := "/api/lyric/" + id + "/candidates"
+		if q := r.URL.RawQuery; q != "" {
+			path += "?" + q
+		}
+		s.proxyPeer(w, r, node, path)
+		return
+	}
 	e, ok := s.o.Lib.Get(r.PathValue("id"))
 	if !ok {
 		writeJSON(w, http.StatusNotFound, map[string]any{"error": "曲目不存在"})
@@ -327,6 +345,17 @@ func (s *Server) handleLyricCandidates(w http.ResponseWriter, r *http.Request) {
 
 // handleLyricUpload 接收用户手动导入的歌词/字幕（原始文本，扩展名走 query）。
 func (s *Server) handleLyricUpload(w http.ResponseWriter, r *http.Request) {
+	if node, id, remote := s.peerOf(w, r); remote {
+		if node == nil {
+			return
+		}
+		path := "/api/lyric/" + id
+		if q := r.URL.RawQuery; q != "" {
+			path += "?" + q
+		}
+		s.proxyPeerBody(w, r, node, path)
+		return
+	}
 	e, ok := s.o.Lib.Get(r.PathValue("id"))
 	if !ok {
 		writeJSON(w, http.StatusNotFound, map[string]any{"error": "曲目不存在"})

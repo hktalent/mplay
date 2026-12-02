@@ -394,6 +394,7 @@
     S.lib.total = data.total || 0;
     S.lib.stats = data.stats || {};
     S.lib.roots = data.roots || [];
+    S.lib.peers = data.peers || [];
     S.lib.loadingMore = false;
     renderLibrary();
     renderSettingsDirs();
@@ -446,7 +447,8 @@
       T('<span>显示 ') + items.length + ' / ' + (localQ ? all.length : S.lib.total) + '</span>' +
       (localQ ? T('<span>当前列表内模糊筛选</span>') : '') +
       (S.q ? '<button class="chip is-on" id="lib-q-clear" type="button">' + T('全库搜索：') + esc(S.q) + ' ✕</button>' : '') +
-      (S.lib.roots && S.lib.roots.length ? '<span>' + esc(S.lib.roots.join(' · ')) + '</span>' : T('<span>未配置媒体目录</span>'));
+      (S.lib.roots && S.lib.roots.length ? '<span>' + esc(S.lib.roots.join(' · ')) + '</span>' : T('<span>未配置媒体目录</span>')) +
+      peerChips(S.lib.peers);
     const clearQ = $('lib-q-clear');
     if (clearQ) clearQ.addEventListener('click', function () { resetLibSearch(); });
 
@@ -493,11 +495,33 @@
     return T('<span class="badge remote">在线词</span>');
   }
 
+  // 跨实例条目的状态标签：来源名 + 在线/离线
+  function peerBadge(e) {
+    if (!e.peer) return '';
+    const off = e.peerOnline === false;
+    const tip = off ? T('「') + esc(e.peer) + T('」当前离线，这首暂时放不了') : T('来自「') + esc(e.peer) + T('」，点播放会直接从那台机器取流');
+    return '<span class="badge peer' + (off ? ' off' : '') + '" title="' + tip + '">' +
+      (off ? '⚠ ' : '⇄ ') + esc(e.peer) + '</span>';
+  }
+
+  function peerChips(list) {
+    if (!list || !list.length) return '';
+    return list.map(function (p) {
+      const off = !p.online;
+      const label = off
+        ? T('对端 ') + esc(p.name) + T(' 离线')
+        : T('对端 ') + esc(p.name) + T(' 在线 · ') + (p.count || 0) + T(' 首');
+      const tip = off ? T(p.error || T('连不上，列表里它的歌暂时放不了')) : ('v' + (p.version || '?'));
+      return '<span class="chip peer-chip' + (off ? ' off' : '') + '" title="' + esc(tip) + '">' + label + '</span>';
+    }).join('');
+  }
+
   function trackRow(e) {
     const row = document.createElement('div');
     row.className = 'track-row';
     row.dataset.id = e.id;
     if (S.current && S.current.mediaId === e.id) row.classList.add('is-playing');
+    if (e.peer && e.peerOnline === false) row.classList.add('is-remote-offline');
 
     const thumb = document.createElement('div');
     thumb.className = 'thumb';
@@ -526,7 +550,7 @@
     title.appendChild(document.createTextNode(e.title || e.name));
     const badgeWrap = document.createElement('span');
     badgeWrap.className = 'badge-wrap';
-    badgeWrap.innerHTML = lyricBadge(e);
+    badgeWrap.innerHTML = peerBadge(e) + lyricBadge(e);
     title.appendChild(badgeWrap);
     const sub = document.createElement('div');
     sub.className = 'track-sub';
@@ -584,6 +608,11 @@
     const items = S.lib.items;
     const idx = items.findIndex(function (x) { return x.id === id; });
     if (idx < 0) return;
+    const hit = items[idx];
+    if (hit.peer && hit.peerOnline === false) {
+      toast(T('「') + hit.peer + T('」当前离线，这首在本地没有副本，等它上线再放'), true);
+      return;
+    }
     const queue = items.map(itemFromEntry);
     playItem(queue[idx], queue, idx, seekTo);
   }
@@ -1454,6 +1483,25 @@
     if ($('in-token') && !$('in-token').dataset.touched) {
       $('in-token').placeholder = c.authRequired ? T('已设置，留空保持不变') : T('留空表示不校验');
     }
+    if ($('in-peers') && !$('in-peers').dataset.touched) {
+      $('in-peers').value = (c.peers || []).map(function (p) { return p.name + '=' + p.url; }).join('\n');
+    }
+    if ($('in-node-name') && !$('in-node-name').dataset.touched) {
+      $('in-node-name').value = c.nodeName || '';
+    }
+    if ($('tag-peers')) {
+      const list = c.peers || [];
+      const on = list.filter(function (p) { return p.online; }).length;
+      $('tag-peers').textContent = !list.length ? T('未配置') : (on + ' / ' + list.length + T(' 在线'));
+    }
+    if ($('peers-hint')) {
+      const list = c.peers || [];
+      $('peers-hint').textContent = !list.length
+        ? T('没配也可以正常用，只是列表只有本机曲库。')
+        : list.map(function (p) {
+            return p.name + ' · ' + (p.online ? (T('在线 ') + p.count + T(' 首')) : (T('离线：') + T(p.error || T('连不上'))));
+          }).join('；');
+    }
     set('sw-autocache', c.autoCacheLyrics !== false);
     if ($('tag-cache')) $('tag-cache').textContent = c.autoCacheLyrics === false ? T('已关闭') : T('自动');
     set('sw-ai', c.aiIdentify);
@@ -2105,7 +2153,8 @@
     toggle('sw-ai', 'aiIdentify');
     toggle('sw-ai-audio', 'aiUploadAudio');
 
-    ['in-os-key', 'in-jamendo', 'in-sources', 'in-token', 'in-ai-base', 'in-ai-model', 'in-ai-key'].forEach(function (id) {
+    ['in-os-key', 'in-jamendo', 'in-sources', 'in-token', 'in-ai-base', 'in-ai-model', 'in-ai-key',
+      'in-peers', 'in-node-name'].forEach(function (id) {
       const el = $(id);
       if (el) el.addEventListener('input', function () { this.dataset.touched = '1'; });
     });
@@ -2119,6 +2168,31 @@
       dirs.push(v);
       $('dir-input').value = '';
       saveDirs(dirs);
+    });
+
+    $('btn-save-peers').addEventListener('click', function () {
+      const btn = this;
+      const lines = $('in-peers').value.split('\n');
+      const peers = [];
+      for (let i = 0; i < lines.length; i++) {
+        const line = lines[i].trim();
+        if (!line) continue;
+        let name = '';
+        let url = line;
+        const eq = line.indexOf('=');
+        if (eq > 0) { name = line.slice(0, eq).trim(); url = line.slice(eq + 1).trim(); }
+        if (!url) continue;
+        peers.push({ name: name, url: url });
+      }
+      btn.disabled = true;
+      patchConfig({ peers: peers, nodeName: $('in-node-name').value.trim() }, function (err) {
+        btn.disabled = false;
+        if (err) return;
+        $('in-peers').dataset.touched = '';
+        $('in-node-name').dataset.touched = '';
+        toast(peers.length ? T('已保存，正在刷新对端曲库') : T('已清空对端'));
+        loadLibrary().catch(function () {});
+      });
     });
 
     $('btn-save-sources').addEventListener('click', function () {

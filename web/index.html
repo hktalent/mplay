@@ -282,6 +282,26 @@
         <p class="tiny">添加后会立即在后台扫描。也可以点「打开本地文件夹」直接选一个目录（会自动加到这里并扫描）。</p>
       </section>
 
+      <section class="card" id="card-peers">
+        <header class="card-head">
+          <h2>跨实例（同一枚访问令牌）</h2>
+          <span class="tag" id="tag-peers"></span>
+        </header>
+        <p class="card-desc">把家里那台 mplay 的地址写进来，两台的曲库就合成一份：本地没有的歌点播放时直接从家里取流（https 地址是浏览器直连，家里只有内网 http 时由这台反代）。对端必须设置<b>同一枚访问令牌</b>，否则会被拒绝。</p>
+        <div class="field-row">
+          <label for="in-peers">对端地址，一行一个：名称=地址</label>
+          <textarea id="in-peers" rows="3" spellcheck="false" placeholder="家中=https://home.example.com:8737"></textarea>
+        </div>
+        <div class="field-row">
+          <label for="in-node-name">本机名称（别的实例里显示这个名字）</label>
+          <input id="in-node-name" type="text" spellcheck="false" placeholder="公网">
+        </div>
+        <div class="row end">
+          <button class="btn" id="btn-save-peers" type="button">保存并立即刷新</button>
+        </div>
+        <p class="tiny" id="peers-hint"></p>
+      </section>
+
       <section class="card">
         <header class="card-head"><h2>歌词与字幕</h2></header>
         <div class="switch-row">

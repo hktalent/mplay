@@ -20,6 +20,7 @@ import (
 	"github.com/hktalent/mplay/internal/media"
 	"github.com/hktalent/mplay/internal/music"
 	"github.com/hktalent/mplay/internal/netguard"
+	"github.com/hktalent/mplay/internal/peer"
 )
 
 // Options 是服务端依赖，由 main 装配。
@@ -32,6 +33,8 @@ type Options struct {
 	Web     fs.FS
 	Version string
 	Desktop bool
+	// Peers 是同令牌的其他实例（v1.7.0）；nil 表示不启用跨实例。
+	Peers *peer.Pool
 }
 
 // Server 是 HTTP 层：一个 mux 同时服务静态资源、API 与媒体流。
@@ -88,6 +91,7 @@ func New(o Options) *Server {
 	s.mux.HandleFunc("GET /api/sources", s.handleSources)
 	s.mux.HandleFunc("POST /api/pick/folder", s.handlePickFolder)
 	s.mux.HandleFunc("POST /api/open", s.handleOpen)
+	s.mux.HandleFunc("GET /api/peer/snapshot", s.handlePeerSnapshot)
 	s.mux.HandleFunc("GET /api/stats", s.handleStats)
 	s.mux.HandleFunc("GET /api/cache/status", s.handleCacheStatus)
 	s.mux.HandleFunc("POST /api/cache/run", s.handleCacheRun)

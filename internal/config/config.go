@@ -28,6 +28,13 @@ type Source struct {
 	Note    string            `json:"note,omitempty"`
 }
 
+// Peer 是另一台跑着 mplay 的机器（同一枚访问令牌就是一伙的）。
+// 只在配置里显式写出来的地址才会被请求，不接受任何自动发现。
+type Peer struct {
+	Name string `json:"name"` // 界面上的来源标签，例如「家中」
+	URL  string `json:"url"`  // 基地址，例如 https://home.example.com:8737
+}
+
 // Config 是全部可配置项。
 type Config struct {
 	Addr         string   `json:"addr"`
@@ -66,6 +73,12 @@ type Config struct {
 
 	// AuthToken 非空时，/api 与 /media 都要求带 token（公开部署时防止曲库裸奔）。
 	AuthToken string `json:"authToken,omitempty"`
+
+	// NodeName 是本机在别的实例里的显示名（默认取主机名）。
+	NodeName string `json:"nodeName,omitempty"`
+
+	// Peers 是同令牌的其他 mplay 实例：本地没有的歌可以直接从它们那边播。
+	Peers []Peer `json:"peers,omitempty"`
 
 	path string
 
@@ -238,6 +251,49 @@ func (c *Config) normalizeLocked() {
 	if c.Sources == nil {
 		c.Sources = []Source{}
 	}
+	c.normalizePeersLocked()
+}
+
+// normalizePeersLocked 清洗对端：只收 http/https 绝对地址，去掉末尾斜杠，
+// 地址去重（同一个家被写两遍时不要显示两行、播两次）。
+func (c *Config) normalizePeersLocked() {
+	out := make([]Peer, 0, len(c.Peers))
+	seen := map[string]bool{}
+	for i, p := range c.Peers {
+		u := strings.TrimSpace(p.URL)
+		if u == "" {
+			continue
+		}
+		if !strings.HasPrefix(u, "http://") && !strings.HasPrefix(u, "https://") {
+			u = "https://" + u
+		}
+		u = strings.TrimRight(u, "/")
+		if seen[u] {
+			continue
+		}
+		seen[u] = true
+		name := strings.TrimSpace(p.Name)
+		if name == "" {
+			name = fmt.Sprintf("peer%d", i+1)
+			if h := hostOf(u); h != "" {
+				name = h
+			}
+		}
+		out = append(out, Peer{Name: name, URL: u})
+	}
+	if out == nil {
+		out = []Peer{}
+	}
+	c.Peers = out
+}
+
+// hostOf 取 URL 里的主机名，给没写名字的对端兜个标签。
+func hostOf(u string) string {
+	s := strings.TrimPrefix(strings.TrimPrefix(u, "https://"), "http://")
+	if i := strings.IndexByte(s, '/'); i >= 0 {
+		s = s[:i]
+	}
+	return s
 }
 
 // ExpandHome 把 ~ 展开成用户主目录。
@@ -273,6 +329,25 @@ func (c *Config) ApplyEnv() {
 	}
 	if v := os.Getenv("MPLAY_TOKEN"); v != "" {
 		c.AuthToken = v
+	}
+	if v := os.Getenv("MPLAY_NODE_NAME"); v != "" {
+		c.NodeName = v
+	}
+	// MPLAY_PEERS：逗号分隔，每项 name=url 或只写 url
+	if v := os.Getenv("MPLAY_PEERS"); v != "" {
+		var add []Peer
+		for _, part := range strings.Split(v, ",") {
+			part = strings.TrimSpace(part)
+			if part == "" {
+				continue
+			}
+			name, u := "", part
+			if i := strings.IndexByte(part, '='); i > 0 && !strings.Contains(part[:i], "://") {
+				name, u = strings.TrimSpace(part[:i]), strings.TrimSpace(part[i+1:])
+			}
+			add = append(add, Peer{Name: name, URL: u})
+		}
+		c.Peers = append(c.Peers, add...)
 	}
 	c.Normalize()
 }

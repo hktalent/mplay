@@ -387,6 +387,13 @@ h1 { margin: 0; font-size: clamp(24px, 2.4vw, 30px); letter-spacing: -0.02em; fo
 .badge.lyric { color: var(--accent2); border-color: rgba(61, 220, 187, 0.35); background: rgba(61, 220, 187, 0.08); }
 .badge.remote { color: var(--accent); border-color: rgba(255, 154, 77, 0.35); background: var(--accent-soft); }
 .badge.none { color: var(--dim); }
+/* 跨实例（v1.7.0）：这条歌在另一台机器上 */
+.badge.peer { color: #8ab4ff; border-color: rgba(138, 180, 255, 0.35); background: rgba(138, 180, 255, 0.08); }
+.badge.peer.off { color: var(--dim); border-color: var(--line); background: transparent; }
+.track-row.is-remote-offline .track-title { opacity: 0.62; }
+.track-row.is-remote-offline .thumb { opacity: 0.55; }
+.stats-line .peer-chip { color: #8ab4ff; border-color: rgba(138, 180, 255, 0.35); }
+.stats-line .peer-chip.off { color: var(--dim); border-color: var(--line); }
 .track-side { display: flex; align-items: center; gap: 12px; }
 .track-dur { color: var(--dim); font-size: 12px; font-variant-numeric: tabular-nums; }
 .play-btn {

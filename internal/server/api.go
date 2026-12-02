@@ -78,6 +78,9 @@ func (s *Server) publicConfig(local bool) map[string]any {
 		"aiConfigured":        strings.TrimSpace(cfg.AIAPIKey) != "",
 		"sources":             sources,
 		"authRequired":        cfg.AuthToken != "",
+		"nodeName":            s.nodeName(),
+		"peerCount":           len(cfg.Peers),
+		"peers":               s.peerInfos(local),
 		"desktop":             s.o.Desktop,
 		"canPickFolder":       local && desktop.CanPickFolder(),
 		"platform":            config.Platform(),
@@ -113,6 +116,8 @@ type configPatch struct {
 	AIUploadAudio       *bool            `json:"aiUploadAudio"`
 	Sources             *[]config.Source `json:"sources"`
 	AuthToken           *string          `json:"authToken"`
+	NodeName            *string          `json:"nodeName"`
+	Peers               *[]config.Peer   `json:"peers"`
 }
 
 func (s *Server) handlePostConfig(w http.ResponseWriter, r *http.Request) {
@@ -227,6 +232,12 @@ func (s *Server) handlePostConfig(w http.ResponseWriter, r *http.Request) {
 	if p.AIUploadAudio != nil {
 		cfg.AIUploadAudio = *p.AIUploadAudio
 	}
+	if p.NodeName != nil {
+		cfg.NodeName = strings.TrimSpace(*p.NodeName)
+	}
+	if p.Peers != nil {
+		cfg.Peers = *p.Peers
+	}
 	if p.AIAPIKey != nil {
 		// 前端留空表示「保持原样」，避免每次改开关就把 key 清掉
 		if v := strings.TrimSpace(*p.AIAPIKey); v != "" {
@@ -237,6 +248,15 @@ func (s *Server) handlePostConfig(w http.ResponseWriter, r *http.Request) {
 	if err := cfg.Save(); err != nil {
 		errJSON(w, http.StatusInternalServerError, err, "配置文件写入失败")
 		return
+	}
+	// 令牌/对端/本机名的改动要让远端池立刻生效，不然要等下一轮刷新。
+	if s.o.Peers != nil {
+		s.o.Peers.SetPeers(cfg.Peers)
+		s.o.Peers.SetToken(cfg.AuthToken)
+		if strings.TrimSpace(cfg.NodeName) != "" {
+			s.o.Peers.SetSelf(cfg.NodeName)
+		}
+		s.o.Peers.Refresh(r.Context())
 	}
 	if dirsChanged {
 		// 必须走 RequestScan：连续移除多个目录时，前一次扫描可能还没结束，
@@ -267,7 +287,12 @@ func (s *Server) handleLibrary(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	items := s.o.Lib.List()
+	// 本地曲库 + 同令牌对端的曲库（同一首歌只留本地那条，见 mergePeerEntries）。
+	items := s.mergePeerEntries(s.o.Lib.List())
+	stats := s.o.Lib.Stats()
+	if len(s.o.Cfg.Peers) > 0 {
+		stats = mergedStats(stats, items)
+	}
 	// 查询命中的相关度：q 非空时按分数排，空查询每项都是 1，排序退回到 sortBy。
 	type hit struct {
 		e media.Entry
@@ -347,8 +372,9 @@ func (s *Server) handleLibrary(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"items": out,
 		"total": total,
-		"stats": s.o.Lib.Stats(),
+		"stats": stats,
 		"roots": roots,
+		"peers": s.peerInfos(local),
 	})
 }
 
@@ -363,6 +389,13 @@ func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleTrack(w http.ResponseWriter, r *http.Request) {
+	if node, id, remote := s.peerOf(w, r); remote {
+		if node == nil {
+			return
+		}
+		s.handlePeerTrack(w, r, node, id)
+		return
+	}
 	e, ok := s.o.Lib.Get(r.PathValue("id"))
 	if !ok {
 		writeJSON(w, http.StatusNotFound, map[string]any{"error": "曲目不存在"})
@@ -372,6 +405,13 @@ func (s *Server) handleTrack(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleDuration(w http.ResponseWriter, r *http.Request) {
+	if node, id, remote := s.peerOf(w, r); remote {
+		if node == nil {
+			return
+		}
+		s.proxyPeer(w, r, node, "/api/track/"+id+"/duration")
+		return
+	}
 	var body struct {
 		Duration float64 `json:"duration"`
 	}
@@ -398,6 +438,13 @@ func contentTypes() map[string]string {
 }
 
 func (s *Server) handleMedia(w http.ResponseWriter, r *http.Request) {
+	if node, id, remote := s.peerOf(w, r); remote {
+		if node == nil {
+			return
+		}
+		s.handlePeerMedia(w, r, node, id)
+		return
+	}
 	e, ok := s.o.Lib.Get(r.PathValue("id"))
 	if !ok {
 		writeJSON(w, http.StatusNotFound, map[string]any{"error": "曲目不存在"})
@@ -429,6 +476,13 @@ func (s *Server) handleMedia(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleCover(w http.ResponseWriter, r *http.Request) {
+	if node, id, remote := s.peerOf(w, r); remote {
+		if node == nil {
+			return
+		}
+		s.handlePeerCover(w, r, node, id)
+		return
+	}
 	e, ok := s.o.Lib.Get(r.PathValue("id"))
 	if !ok {
 		http.NotFound(w, r)

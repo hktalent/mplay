@@ -179,6 +179,16 @@ func minFloat(a, b float64) float64 {
 
 // handleIdentifyTrack 处理单曲识别：POST /api/track/{id}/identify
 func (s *Server) handleIdentifyTrack(w http.ResponseWriter, r *http.Request) {
+	if node, _, remote := s.peerOf(w, r); remote {
+		if node == nil {
+			return
+		}
+		writeJSON(w, http.StatusBadRequest, map[string]any{
+			"error": "这首歌在「" + node.Config.Name + "」那台机器上，请到那台的界面里识别",
+			"peer":  node.Config.Name,
+		})
+		return
+	}
 	var b identifyBody
 	_ = decodeBody(r, &b)
 	e, ok := s.o.Lib.Get(r.PathValue("id"))
