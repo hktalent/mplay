@@ -71,6 +71,18 @@ svg {
 #ico-play path, #mini-ico path { fill: none; stroke: currentColor; stroke-width: 2; }
 .ico svg { width: 22px; height: 22px; }
 
+/* 循环模式按钮：off 变暗、one 挂个「1」小角标，一眼能看出当前模式 */
+.ico.rp, .ico.mini-rp { position: relative; }
+.ico.rp.is-one, .ico.mini-rp[data-mode="one"] { color: var(--accent); border-color: rgba(255, 154, 77, 0.4); background: var(--accent-soft); }
+.ico.rp.is-off, .ico.mini-rp[data-mode="off"] { color: var(--dim); opacity: 0.72; }
+.ico .rp-one {
+  display: none;
+  position: absolute; right: 4px; bottom: 3px;
+  font-size: 9.5px; font-weight: 700; line-height: 1;
+  color: var(--accent);
+}
+.ico.rp.is-one .rp-one, .ico.mini-rp[data-mode="one"] .rp-one { display: block; color: inherit; }
+
 /* ── 顶栏（固定） ───────────────────────────────────── */
 .topbar {
   position: fixed;

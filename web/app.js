@@ -53,6 +53,7 @@
     sort: LS.get('sort', 'title'),
     q: '',
     localQ: '',
+    repeat: LS.get('repeat', 'all'),
     queue: [],
     qi: -1,
     current: null,
@@ -869,6 +870,7 @@
   }
 
   function renderMini() {
+    syncRepeatMini();
     const mini = $('mini');
     const item = S.current;
     const visible = !!(item && S.view !== 'player');
@@ -893,6 +895,62 @@
     if (i >= S.queue.length) i = 0;
     if (i < 0) i = S.queue.length - 1;
     playItem(S.queue[i], S.queue, i, undefined, { keepView: !!keepView });
+  }
+
+  /* ── 循环模式 ───────────────────────────────────────
+     all = 列表循环（播完最后一首回到第一首）
+     one = 单曲循环（同一首反复，手动点下一首仍会跳）
+     off = 顺序播放（播完最后一首停下，不再回头）
+     手动上一首/下一首不受模式影响，跟主流播放器一致。 */
+  const REPEAT_MODES = ['all', 'one', 'off'];
+  const REPEAT_LABEL = { all: '列表循环', one: '单曲循环', off: '顺序播放' };
+
+  function setRepeat(mode) {
+    S.repeat = REPEAT_MODES.indexOf(mode) >= 0 ? mode : 'all';
+    LS.set('repeat', S.repeat);
+    applyRepeatUI();
+    syncRepeatMini();
+    toast(T(REPEAT_LABEL[S.repeat]));
+  }
+
+  function cycleRepeat() {
+    const i = REPEAT_MODES.indexOf(S.repeat);
+    setRepeat(REPEAT_MODES[(i + 1) % REPEAT_MODES.length]);
+  }
+
+  function applyRepeatUI() {
+    const btn = $('btn-repeat');
+    if (!btn) return;
+    btn.dataset.mode = S.repeat;
+    btn.classList.toggle('is-one', S.repeat === 'one');
+    btn.classList.toggle('is-off', S.repeat === 'off');
+    btn.setAttribute('aria-label', T(REPEAT_LABEL[S.repeat]));
+    btn.title = T('循环模式（R）：列表循环 / 单曲循环 / 顺序播放');
+  }
+
+  // 一首播完：单曲循环原地重播，顺序播放到队尾就停，列表循环照旧往下走。
+  function handleTrackEnded() {
+    if (S.repeat === 'one' && S.current) {
+      try { player.seekTo(0); } catch (e) { player.el.currentTime = 0; }
+      player.play();
+      return;
+    }
+    if (S.repeat === 'off' && S.qi >= S.queue.length - 1) {
+      // 停在最后一首的末尾，不再跳回第一首
+      $('stage').classList.remove('is-playing');
+      return;
+    }
+    next(1, true);
+  }
+
+  // 迷你条也用同一套图标：在按钮上加个小角标表示单曲循环
+  function syncRepeatMini() {
+    const btn = $('mini-repeat');
+    if (!btn) return;
+    btn.dataset.mode = S.repeat;
+    btn.classList.toggle('is-off', S.repeat === 'off');
+    btn.setAttribute('aria-label', T(REPEAT_LABEL[S.repeat]));
+    btn.title = T('循环模式（R）：列表循环 / 单曲循环 / 顺序播放');
   }
 
   /* ── 在线搜索 ─────────────────────────────────────── */
@@ -1906,6 +1964,11 @@
     }
     $('btn-prev').addEventListener('click', function () { next(-1); });
     $('btn-next').addEventListener('click', function () { next(1); });
+    const rp = $('btn-repeat');
+    if (rp) rp.addEventListener('click', cycleRepeat);
+    const rpMini = $('mini-repeat');
+    if (rpMini) rpMini.addEventListener('click', function (ev) { ev.stopPropagation(); cycleRepeat(); });
+    applyRepeatUI();
     $('mini-next').addEventListener('click', function (ev) { ev.stopPropagation(); next(1, true); });
     // 迷你条上的播放/暂停图标由 setPlayIcon 统一处理
     $('btn-back10').addEventListener('click', function () { player.nudge(-10); });
@@ -2228,6 +2291,9 @@
         ev.preventDefault();
         player.toggleMute();
         syncVolumeUI();
+      } else if (ev.key === 'r' || ev.key === 'R') {
+        ev.preventDefault();
+        cycleRepeat();
       } else if (ev.key === '/') { ev.preventDefault(); $('q').focus(); }
     });
 
@@ -2276,7 +2342,7 @@
       if (playing && S.blockedShown) { S.blockedShown = false; }
       $('stage-msg').hidden = true;
     });
-    player.on('ended', function () { next(1, true); });
+    player.on('ended', handleTrackEnded);
     player.on('error', function (msg) {
       const box = $('stage-msg');
       box.innerHTML = '<span>' + esc(msg || T('播放失败')) + '</span>';

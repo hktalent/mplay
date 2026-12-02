@@ -190,6 +190,10 @@
             <button class="ico" id="btn-next" type="button" aria-label="下一首" title="下一首">
               <svg viewBox="0 0 24 24"><path d="M17 5v14M4 6v12l11-6z"/></svg>
             </button>
+            <button class="ico rp" id="btn-repeat" type="button" aria-label="循环模式" title="循环模式（R）：列表循环 / 单曲循环 / 顺序播放">
+              <svg viewBox="0 0 24 24" class="rp-ico"><path d="M17 3l3 3-3 3"/><path d="M20 6H8a4 4 0 0 0-4 4v1"/><path d="M7 21l-3-3 3-3"/><path d="M4 18h12a4 4 0 0 0 4-4v-1"/></svg>
+              <span class="rp-one" aria-hidden="true">1</span>
+            </button>
             <span class="btn-gap"></span>
             <select id="rate" class="select tiny" aria-label="播放速度">
               <option value="0.75">0.75×</option>
@@ -409,6 +413,10 @@
     <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9h4l5-4v14l-5-4H4z"/><path d="M17 8a6 6 0 0 1 0 8"/></svg>
     <input type="range" id="mini-volume" min="0" max="100" value="80" aria-label="音量" title="音量">
   </div>
+  <button class="ico mini-rp" id="mini-repeat" type="button" aria-label="循环模式" title="循环模式（R）">
+    <svg viewBox="0 0 24 24" class="rp-ico"><path d="M17 3l3 3-3 3"/><path d="M20 6H8a4 4 0 0 0-4 4v1"/><path d="M7 21l-3-3 3-3"/><path d="M4 18h12a4 4 0 0 0 4-4v-1"/></svg>
+    <span class="rp-one" aria-hidden="true">1</span>
+  </button>
   <button class="ico" id="mini-prev" type="button" aria-label="上一首" title="上一首">
     <svg viewBox="0 0 24 24"><path d="M7 5v14M20 6v12L9 12z"/></svg>
   </button>
@@ -439,7 +447,7 @@
   </div>
 </div>
 
-<script src="/footer.js?v=20261123b"></script>
+<script src="/footer.js?v=20261127b"></script>
 <script src="/i18n.js"></script>
 <script src="/lyrics.js"></script>
 <script src="/player.js"></script>
