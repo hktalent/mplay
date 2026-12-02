@@ -96,8 +96,9 @@
       '<p class="tiny">' + esc(T('频谱上双击也能循环切换样式')) + '</p>' +
       '</div>' +
 
-      '<div class="row end fx-actions"><button class="btn ghost" id="fx-reset" type="button">' + esc(T('恢复默认')) +
-      '</button><button class="btn" id="fx-done" type="button">' + esc(T('完成')) + '</button></div>' +
+      '<div class="row end fx-actions"><span class="tiny fx-live">' +
+      esc(T('所有修改即时生效，并永久保存在当前浏览器')) +
+      '</span><button class="btn ghost" id="fx-reset" type="button">' + esc(T('恢复默认')) + '</button></div>' +
       '</div>';
 
     B.openModal(T('音效与频谱'), html);
@@ -196,8 +197,8 @@
       MPFX.open();
     });
 
-    const done = $('fx-done');
-    if (done) done.addEventListener('click', function () { B.closeModal(); clearInterval(MPFX._timer); });
+    // v2.2.3：不再有“完成”按钮。滑杆/开关改动即写 localStorage 并立刻作用于播放，
+    // 关闭面板（右上角 × / Esc）不会丢任何设置。
   }
 
   MPFX.label = function (style) { return STYLE_LABEL[style] || style; };

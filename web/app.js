@@ -48,7 +48,10 @@
     config: null,
     desktop: false,
     lib: {
-      authErr: false, items: [], total: 0, stats: null, roots: [], pageSize: 300, loadingMore: false },
+      authErr: false, items: [], total: 0, stats: null, roots: [], pageSize: 300, loadingMore: false,
+      chats: {}, watch: null },
+    // v2.2.3 同曲聊天状态：只跟随当前播放这首，心跳 15s，服务端 60s 过期
+    chat: { track: '', on: false, count: 0, self: false, timer: 0, lastToast: '' },
     ws: null, wsOpen: false, wsRetry: 0, wsTimer: null, scanWaiters: [],
     filter: 'all',
     sort: LS.get('sort', 'title'),
@@ -340,6 +343,17 @@
       if (!msg || !msg.payload) return;
       if (msg.type === 'library-scan') {
         if (msg.payload.type === 'scan-done') applyScanDone(msg.payload);
+      } else if (msg.type === 'hello') {
+        if (msg.payload.chats) {
+          S.lib.chats = msg.payload.chats;
+          paintChatRows('', -1);
+          if (S.chat.track) {
+            S.chat.count = S.lib.chats[S.chat.track] || 0;
+            paintChat();
+          }
+        }
+      } else if (msg.type === 'chat-state') {
+        applyChatState(msg.payload, true);
       }
     };
     ws.onclose = function () {
@@ -525,6 +539,8 @@
     S.lib.roots = data.roots || [];
     S.lib.peers = data.peers || [];
     S.lib.swarm = data.swarm || S.lib.swarm || null;
+    S.lib.chats = data.chats || S.lib.chats || {};
+    if (data.watch) { S.lib.watch = data.watch; paintWatchChip(data.watch); }
     S.lib.loadingMore = false;
     renderLibrary();
     renderSettingsDirs();
@@ -714,7 +730,7 @@
     title.appendChild(document.createTextNode(e.title || e.name));
     const badgeWrap = document.createElement('span');
     badgeWrap.className = 'badge-wrap';
-    badgeWrap.innerHTML = peerBadge(e) + lyricBadge(e);
+    badgeWrap.innerHTML = peerBadge(e) + lyricBadge(e) + chatRowBadge('id:' + e.id);
     title.appendChild(badgeWrap);
     const sub = document.createElement('div');
     sub.className = 'track-sub';
@@ -994,6 +1010,213 @@
     if (listenTrack) listenBeat(listenTrack, true);
   }
 
+  /* 曲库自动监测状态：监听由后端常驻，前端只显示是否就绪。
+     目录变化经 WebSocket 推到列表，不需要再手动点「重新扫描」。 */
+  function paintWatchChip(w) {
+    const el = $('watch-chip');
+    if (!el) return;
+    w = w || (S.lib && S.lib.watch) || (S.config && S.config.watch) || null;
+    if (!w) { el.hidden = true; return; }
+    el.hidden = false;
+    el.classList.toggle('is-off', !w.enabled);
+    if (w.enabled) {
+      el.textContent = T('自动监测') + ' · ' + (Number(w.directories) || Number(w.roots) || 0) +
+        ' ' + T('个目录');
+      el.title = T('曲库目录有增删改时自动刷新列表；当前去抖 ') +
+        (Number(w.debounceMs) || 900) + 'ms';
+    } else {
+      el.textContent = T('自动监测未就绪');
+      el.title = T('媒体目录暂不可监听；点「重新扫描」可先拉一遍完整曲库');
+    }
+  }
+
+  /* ── 同曲聊天状态（v2.2.3）──────────────────────────
+     状态属于“当前正在听的这一首”，不是账号在线状态：点击才开启，
+     15 秒心跳，服务端 60 秒无心跳自动过期。开启后打开聊天室，
+     同一首歌的其他听众通过 WebSocket 立刻看到人数。 */
+  function chatNormalize(s) {
+    return String(s == null ? '' : s).trim().toLowerCase().replace(/\s+/g, ' ');
+  }
+  function chatKeyOf(item) {
+    if (!item) return '';
+    if (item.mediaId) return 'id:' + item.mediaId;
+    const t = chatNormalize(item.title || item.name);
+    if (!t) return '';
+    return 't:' + t + '|' + chatNormalize(item.artist || '');
+  }
+  function chatCnId(item) {
+    if (!item) return '';
+    const raw = item.mediaId || item.title || item.name || item.key || '';
+    return String(raw).trim();
+  }
+  function chatUrl(item) {
+    return 'https://chat.51pwn.com/?cnId=' + encodeURIComponent(chatCnId(item)) +
+      '&atRd=true&stChat=1';
+  }
+  function chatRowBadge(id) {
+    const n = Number((S.lib.chats || {})[id] || 0);
+    return '<span class="badge chat" data-chat-id="' + esc(id) + '"' +
+      (n > 0 ? '' : ' hidden') + '>💬 ' + n + ' ' + T('人在聊') + '</span>';
+  }
+  function paintChatRows(track, count) {
+    const chats = S.lib.chats || {};
+    document.querySelectorAll('[data-chat-id]').forEach(function (el) {
+      const id = el.getAttribute('data-chat-id');
+      const n = (count >= 0 && id === track) ? count : Number(chats[id] || 0);
+      el.hidden = n <= 0;
+      el.textContent = n > 0 ? ('💬 ' + n + ' ' + T('人在聊')) : '';
+    });
+  }
+  function paintChat() {
+    const c = S.chat || {};
+    const n = Number(c.count || 0);
+    const chip = $('chat-chip'), txt = $('chat-chip-text'), off = $('chat-off');
+    if (chip) {
+      chip.hidden = !(c.on || n > 0);
+      chip.classList.toggle('is-on', !!c.on);
+    }
+    if (txt) {
+      txt.textContent = c.on
+        ? (n > 1 ? ('💬 ' + T('聊天已开启') + ' · ' + n + ' ' + T('人在聊')) : ('💬 ' + T('聊天已开启')))
+        : ('💬 ' + n + ' ' + T('人在聊'));
+    }
+    if (off) off.hidden = !c.on;
+    const btn = $('btn-chat');
+    if (btn) {
+      btn.classList.toggle('is-on', !!c.on);
+      btn.classList.toggle('has-chat', n > 0);
+      btn.title = c.on ? T('聊天已开启，点击再打开聊天室') : T('开启聊天：同曲的听众会看到');
+      btn.setAttribute('aria-label', btn.title);
+    }
+    const dot = $('chat-dot');
+    if (dot) {
+      dot.hidden = n <= 0;
+      dot.textContent = n > 99 ? '99+' : String(n);
+    }
+  }
+  function applyChatState(st, live) {
+    if (!st || !st.trackId) return;
+    const id = st.trackId, n = Number(st.count || 0);
+    if (n > 0) S.lib.chats[id] = n;
+    else delete S.lib.chats[id];
+    paintChatRows(id, n);
+    if (id !== S.chat.track) return;
+    const before = Number(S.chat.count || 0);
+    S.chat.count = n;
+    paintChat();
+    if (live && n > before && before === 0 && !S.chat.on && S.current) {
+      const title = S.current.title || S.current.name || chatCnId(S.current);
+      toast(T('有人开启了《') + title + T('》的聊天，点气泡加入'));
+      try {
+        if (window.MPPlay && window.MPPlay.blip) window.MPPlay.blip();
+      } catch (e) {}
+    }
+  }
+  function chatStatus(track) {
+    if (!track) return Promise.resolve(null);
+    return api('/api/chat?track=' + encodeURIComponent(track) +
+      '&cid=' + encodeURIComponent(S.listenCid))
+      .then(function (d) {
+        if (!d || d.trackId !== S.chat.track) return d;
+        S.chat.count = Number(d.count || 0);
+        S.chat.self = !!d.self;
+        if (d.self) {
+          S.chat.on = true;
+          startChatTimer();
+        }
+        paintChat();
+        return d;
+      }).catch(function () { return null; });
+  }
+  function chatSend(active, track) {
+    const id = track || S.chat.track;
+    if (!id) return Promise.resolve(null);
+    return api('/api/chat', {
+      method: 'POST',
+      body: { trackId: id, cid: S.listenCid, active: !!active }
+    }).then(function (d) {
+      if (d && d.trackId === S.chat.track) {
+        S.chat.count = Number(d.count || 0);
+        S.chat.self = !!d.self;
+        paintChat();
+      }
+      return d;
+    });
+  }
+  function startChatTimer() {
+    clearInterval(S.chat.timer);
+    S.chat.timer = setInterval(function () {
+      if (!S.chat.on || !S.chat.track) return;
+      chatSend(true, S.chat.track).catch(function () {});
+    }, 15000);
+  }
+  function chatStart() {
+    if (!S.current || !S.chat.track) {
+      toast(T('先播放一首歌，再开启聊天'), true);
+      return;
+    }
+    // 必须在点击栈里同步开窗，否则会被浏览器当成弹窗拦截
+    try { window.open(chatUrl(S.current), '_blank', 'noopener,noreferrer'); } catch (e) {}
+    if (S.chat.on) {
+      chatSend(true, S.chat.track).catch(function () {});
+      return;
+    }
+    S.chat.on = true;
+    paintChat();
+    startChatTimer();
+    chatSend(true, S.chat.track).then(function (d) {
+      if (!d) return;
+      toast(T('聊天已开启，同曲的听众会看到'));
+    }).catch(function (e) {
+      S.chat.on = false;
+      clearInterval(S.chat.timer);
+      S.chat.timer = 0;
+      paintChat();
+      toastErr(e);
+    });
+  }
+  function chatStop() {
+    if (!S.chat.on) return;
+    const id = S.chat.track;
+    S.chat.on = false;
+    clearInterval(S.chat.timer);
+    S.chat.timer = 0;
+    paintChat();
+    chatSend(false, id).catch(function () {});
+    toast(T('已结束这首歌的聊天状态'));
+  }
+  function chatTrackChanged(item) {
+    const key = chatKeyOf(item);
+    if (!key) return;
+    if (key === S.chat.track) {
+      S.chat.count = Number((S.lib.chats || {})[key] || S.chat.count || 0);
+      paintChat();
+      return;
+    }
+    const old = S.chat.track;
+    if (old && S.chat.on) chatSend(false, old).catch(function () {});
+    clearInterval(S.chat.timer);
+    S.chat.timer = 0;
+    S.chat.track = key;
+    S.chat.on = false;
+    S.chat.self = false;
+    S.chat.count = Number((S.lib.chats || {})[key] || 0);
+    paintChat();
+    chatStatus(key);
+  }
+  function chatUnload() {
+    if (!S.chat || !S.chat.on || !S.chat.track) return;
+    const headers = { 'Content-Type': 'application/json' };
+    if (S.token) headers['X-Mplay-Token'] = S.token;
+    try {
+      fetch('/api/chat', {
+        method: 'POST', keepalive: true, headers: headers,
+        body: JSON.stringify({ trackId: '', cid: S.listenCid, active: false })
+      });
+    } catch (e) {}
+    S.chat.on = false;
+  }
+
   /* ── 音效（v1.9.0）─────────────────────────────────
      EQ / 空间音效 / 频谱样式都存在本机；改完立刻作用到当前播放。 */
   function applyAudioSettings() {
@@ -1151,6 +1374,7 @@
     player.setRate(player._rate);
     applyAudioSettings();
     listenStart(item);
+    chatTrackChanged(item);
 
     $('lyric-source').textContent = T('歌词');
     $('lyric-count').textContent = '';
@@ -2192,6 +2416,7 @@
     }
     renderSettings();
     renderSettingsDirs();
+    paintWatchChip(S.config && S.config.watch);
   }
 
   /* ── 酷我爬虫（v2.1.1）──────────────────────────────
@@ -2793,6 +3018,12 @@
     }
 
     $('btn-rescan').addEventListener('click', function () { runRescan(); });
+    if ($('btn-chat')) $('btn-chat').addEventListener('click', function () { chatStart(); });
+    if ($('chat-chip')) $('chat-chip').addEventListener('click', function () { chatStart(); });
+    if ($('chat-off')) $('chat-off').addEventListener('click', function (ev) {
+      ev.stopPropagation();
+      chatStop();
+    });
     bindSeekHint();
 
     // 打开本地文件夹：
@@ -3608,8 +3839,8 @@
       renderLibrary();
     });
 
-    window.addEventListener('pagehide', function () { saveSession(true); });
-    window.addEventListener('beforeunload', function () { saveSession(true); });
+    window.addEventListener('pagehide', function () { saveSession(true); chatUnload(); });
+    window.addEventListener('beforeunload', function () { saveSession(true); chatUnload(); });
     window.addEventListener('resize', measureBars);
     if (window.ResizeObserver) {
       const ro = new ResizeObserver(measureBars);

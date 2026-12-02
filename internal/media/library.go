@@ -129,6 +129,7 @@ type Library struct {
 	watchMu    sync.Mutex
 	watcher    *fsnotify.Watcher
 	watchRoots string
+	watchDirs  int
 }
 
 // ErrScanBusy 表示已有扫描在跑。

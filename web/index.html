@@ -51,6 +51,7 @@
           <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h5l2 2h9v9H4z"/><path d="M4 7v-2h4l2 2"/></svg>
           打开本地文件夹
         </button>
+        <span class="watch-chip" id="watch-chip" hidden></span>
         <button class="btn ghost" id="btn-rescan" type="button">
           <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.4-5.7"/><path d="M20 4v5h-5"/></svg>
           重新扫描
@@ -247,7 +248,13 @@
             <div class="art-caption">
               <div class="art-title" id="art-title"></div>
               <div class="art-artist" id="art-artist"></div>
-              <div class="listen-chip" id="listen-chip" hidden></div>
+              <div class="art-chips">
+                <div class="listen-chip" id="listen-chip" hidden></div>
+                <button class="chat-chip" id="chat-chip" type="button" hidden>
+                  <span id="chat-chip-text">💬</span>
+                </button>
+                <button class="chat-off" id="chat-off" type="button" hidden>结束</button>
+              </div>
             </div>
           </div>
           <video id="video" playsinline webkit-playsinline hidden></video>
@@ -303,6 +310,10 @@
             </button>
             <button class="ico fav-ico" id="btn-fav" type="button" aria-label="收藏这首歌" title="收藏这首歌">
               <svg viewBox="0 0 24 24" id="ico-fav"><path d="M12 20s-7-4.4-7-9.4A4 4 0 0 1 12 6a4 4 0 0 1 7 4.6c0 5-7 9.4-7 9.4z"/></svg>
+            </button>
+            <button class="ico chat-ico" id="btn-chat" type="button" aria-label="开启这首歌的聊天" title="开启聊天：同曲的听众会看到">
+              <svg viewBox="0 0 24 24"><path d="M4 5h16v11H9l-5 4z"/><path d="M8 9h8M8 12h5"/></svg>
+              <span class="chat-dot" id="chat-dot" hidden></span>
             </button>
             <button class="ico" id="btn-download" type="button" aria-label="下载到曲库" title="下载到曲库（永久保存）" hidden>
               <svg viewBox="0 0 24 24"><path d="M12 4v10M8 11l4 4 4-4"/><path d="M5 18h14"/></svg>

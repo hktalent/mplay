@@ -50,6 +50,13 @@ func (s *Server) publicConfig(local bool) map[string]any {
 		cfgPath = cfg.Path()
 	}
 	mediaDirs := cfg.MediaDirs
+	watch := map[string]any{"enabled": false, "roots": 0, "directories": 0, "debounceMs": 900}
+	if s.o.Lib != nil {
+		watch = map[string]any{}
+		st := s.o.Lib.WatchStatus()
+		watch["enabled"], watch["roots"] = st.Enabled, st.Roots
+		watch["directories"], watch["debounceMs"] = st.Directories, st.DebounceMS
+	}
 	sources := cfg.Sources
 	if !local {
 		mediaDirs = baseNames(cfg.MediaDirs)
@@ -84,6 +91,7 @@ func (s *Server) publicConfig(local bool) map[string]any {
 		"nodeId":              s.nodeID(),
 		"share":               cfg.Share,
 		"swarm":               s.swarmInfo(),
+		"watch":               watch,
 		"peerCount":           len(cfg.Peers),
 		"peers":               s.peerInfos(local),
 		"desktop":             s.o.Desktop,
@@ -396,6 +404,8 @@ func (s *Server) handleLibrary(w http.ResponseWriter, r *http.Request) {
 		"total": total,
 		"stats": stats,
 		"roots": roots,
+		"chats": s.chatCounts(),
+		"watch": s.watchInfo(),
 		"peers": s.peerInfos(local),
 		"swarm": s.swarmInfo(),
 	})

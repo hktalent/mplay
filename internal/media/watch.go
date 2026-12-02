@@ -18,6 +18,14 @@ import (
 
 const watchDebounce = 900 * time.Millisecond
 
+// WatchStatus 给前端看的监听概况，不暴露绝对路径。
+type WatchStatus struct {
+	Enabled     bool `json:"enabled"`
+	Roots       int  `json:"roots"`
+	Directories int  `json:"directories"`
+	DebounceMS  int  `json:"debounceMs"`
+}
+
 // ensureWatch 只在媒体目录集合发生变化时重建 watcher；平时扫描结束后复用。
 func (l *Library) ensureWatch(roots []string) {
 	clean := make([]string, 0, len(roots))
@@ -45,13 +53,16 @@ func (l *Library) ensureWatch(roots []string) {
 		return
 	}
 	l.watcher, l.watchRoots = w, key
+	dirs := 0
 	for _, root := range clean {
-		l.addWatchTree(w, root)
+		dirs += l.addWatchTree(w, root)
 	}
+	l.watchDirs = dirs
 	go l.watchLoop(w)
 }
 
-func (l *Library) addWatchTree(w *fsnotify.Watcher, root string) {
+func (l *Library) addWatchTree(w *fsnotify.Watcher, root string) int {
+	added := 0
 	_ = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil || !d.IsDir() {
 			return nil
@@ -65,9 +76,29 @@ func (l *Library) addWatchTree(w *fsnotify.Watcher, root string) {
 		if filepath.Clean(path) == filepath.Clean(l.cacheDir) {
 			return fs.SkipDir
 		}
-		_ = w.Add(path)
+		if err := w.Add(path); err == nil {
+			added++
+		}
 		return nil
 	})
+	return added
+}
+
+// WatchStatus 返回当前自动监听是否就绪。监听本身在 NewLibrary 就启动，
+// 扫描结束后只会按媒体目录集合重建，不依赖用户点「重新扫描」。
+func (l *Library) WatchStatus() WatchStatus {
+	l.watchMu.Lock()
+	defer l.watchMu.Unlock()
+	roots := 0
+	if l.watchRoots != "" {
+		roots = len(strings.Split(l.watchRoots, "\x00"))
+	}
+	return WatchStatus{
+		Enabled:     l.watcher != nil && l.watchDirs > 0,
+		Roots:       roots,
+		Directories: l.watchDirs,
+		DebounceMS:  int(watchDebounce / time.Millisecond),
+	}
 }
 
 func (l *Library) watchLoop(w *fsnotify.Watcher) {

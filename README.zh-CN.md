@@ -262,6 +262,8 @@ CI 里 `urlbox` 是现场 `cargo build` 的（Linux 会装 webkit2gtk 依赖）�
 | GET/POST | `/api/config` | 配置读写（密钥只回布尔） |
 | GET | `/api/library?q=&kind=&filter=&sort=&limit=` | 曲库，`filter=lyric|nolyric|pending|instrumental`，`kind=audio|video`；条目里的 `noLyric` 表示「确认没有歌词（纯音乐）」 |
 | POST | `/api/library/scan` | 重新扫描 |
+| GET/POST | `/api/chat` | 同曲聊天状态：`GET ?track=&cid=` 返回 `{trackId,count,self}`；`POST {trackId,cid,active}` 开关并经 `/api/events` 广播 `chat-state` |
+| GET (WS) | `/api/events?token=` | WebSocket：`hello`、`library-scan`、`chat-state` |
 | POST | `/api/track/{id}/identify` | 单曲识别歌名（body `apply/audio/fetchLyrics`） |
 | POST | `/api/library/identify` | 批量识别未匹配曲目（body `limit/onlyMissing/apply`） |
 | POST | `/api/ai/check` | 探测 AI 端点是否可用 |
@@ -389,6 +391,9 @@ CI 里 `urlbox` 是现场 `cargo build` 的（Linux 会装 webkit2gtk 依赖）�
 - **音量常驻**：滑杆和进度条在同一行，右边依次是静音按钮与百分比数字，`M` 静音、`↑/↓` 每次 5%，双击滑杆回 80%。窄到 390px 也不隐藏，只把滑杆收窄到 88px、隐藏百分比文字。
 - **当前歌词条**：进度条上方固定一行，显示当前唱到的歌词与译文；前奏/间奏显示 `♪ 前奏 / 间奏…`，纯音乐显示结论，没歌词显示「没有歌词」。切到曲库页时，迷你播放条也用这句代替歌手名。
 - **最小化（迷你条）**：离开播放页时浮在底部，可调音量、上一首/播放/下一首，带 12 根竖条的小频谱（与播放页共用同一份频谱数据，不额外分析）；从迷你条切歌不会跳回播放页。窄到 390px 仍保留全套按钮，只把频谱隐掉、滑杆收窄。
+- **同曲聊天状态（v2.2.3）**：播放页气泡按钮 / 曲库行 `💬 N 人在聊`；点开后打开 `chat.51pwn.com/?cnId=<曲目 ID 或歌名>&atRd=true&stChat=1`，并通过 WebSocket 把「这首歌有人开了聊天」实时告知同一实例里正在听这首的其他人。状态只跟当前这首，15 秒心跳、60 秒过期，切歌或关页即清。
+- **自动监测（v2.2.3）**：曲库页头显示「自动监测 · N 个目录」，后端启动即监听媒体目录，增删改约 1 秒内自动刷新列表，不需要手动点「重新扫描」。
+- **音效即时保存（v2.2.3）**：音效与频谱面板取消「完成」按钮，任何滑杆/开关改动立即生效并写入浏览器 `localStorage`，关闭面板（× / Esc）不会丢设置。
 - **音频可视化（v2.2.0）**：封面背景层 13 种频谱（霓虹 / 示波器 / LED 峰值 / 瀑布 / 雷达 / VU 指针表 / 李萨如 / 涟漪 / 双音箱 / 竖条 / 镜像 / 圆点 / 三段），四色荧光可选；播放条下方叠加真实音频波形，已播段橙色高亮。真实频谱来自 WebAudio `AnalyserNode`；为了不牺牲播放兼容性，**不把主播放元素绑进 WebAudio**（跨域音源绑进去会被静音），而是用一只隐藏 `<audio>` 拉同一路流单独分析、输出增益 0（听不到第二次声音）。所以本地曲库是真实频谱，跨域在线音源 / 不支持 WebAudio / 连续 5 秒拿不到信号时自动退回装饰动画（节奏仍跟播放/暂停走）。视频播放时这条带子隐藏。刷新页面会从上次的队列、曲目与断点继续播放；新增「双音箱（一拖二）」样式，左右纸盆随低频节奏上下运动；v2.2.2 又加了 VU 指针表、李萨如与涟漪。曲库现在由 fsnotify 监听，增删文件约 1 秒内自动刷新列表，无需手动点扫描；未变化文件的增量扫描实测 3ms。
 
 ## 音量 500%、霓虹频谱与真正的 DSP 链（v2.1.0）

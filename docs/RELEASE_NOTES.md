@@ -1,3 +1,23 @@
+## v2.2.3 · 同曲聊天状态 / 自动监测可见 / 音效即时保存
+
+### 改了什么
+- **每首歌的聊天状态**：播放页新增气泡按钮，曲库行新增 `💬 N 人在聊` 徽标。点开后打开 `https://chat.51pwn.com/?cnId=<曲目 ID 或歌名>&atRd=true&stChat=1`，同时把「这首歌有人开了聊天」通过 WebSocket `chat-state` 推给同一实例里正在听这首的其他人；对方无需刷新即可看到人数与提示。
+- **状态只跟当前这首**：客户端 15 秒心跳，服务端 60 秒无心跳自动过期；切歌会清掉旧歌状态，关闭页面用 `keepalive fetch` 清空本客户端全部聊天状态。同一客户端同一时间只属于一首歌。
+- **聊天接口**：新增 `GET /api/chat?track=&cid=` 查询人数与 self，`POST /api/chat {trackId,cid,active}` 开关状态；`/api/library` 和 WebSocket `hello` 都带 `chats` 快照，供列表徽标初始化。
+- **自动监测可见**：曲库页头新增「自动监测 · N 个目录」状态，`/api/config` 与 `/api/library` 返回 `watch {enabled,roots,directories,debounceMs}`。监听仍在启动时建立，目录增删改约 1 秒内自动反映到列表，不需要先点「重新扫描」。
+- **音效面板去掉“完成”**：滑杆/开关改动即时写 `localStorage` 并立刻作用于当前播放，关闭面板（× / Esc）不会丢设置；底部改为明确提示“所有修改即时生效，并永久保存在当前浏览器”，仅保留「恢复默认」。
+- 版本号与文档更新到 2.2.3。
+
+### 验证
+- `go test ./...` 全绿；新增 `TestChatPresenceCountsAndSwitch`、`TestChatPresenceTTLAndHeartbeat`、`TestChatPresenceStopAll`、`TestWatchStatusReady`。
+- 真实 Chrome 双实例（独立 localStorage）：A 点聊天后 B 约 1 秒看到 `💬 1 人在聊` 与列表徽标；B 加入后 A 气泡角标变 2；A 结束后 B 回到「聊天已开启」单人在线；B 关闭页面后 `/api/library` 的 `chats` 归零。
+- 自动监测：新增文件 4→5 行、删除 5→4 行均在 8 秒内自动完成，未点扫描。
+- 音效：面板无 `#fx-done`，激励器改 61 后 `mplay.fx.exciter=61`，刷新重开仍为 61。
+
+### 已知限制
+- 聊天状态目前在同一 mplay 实例的客户端之间共享，不跨 P2P peer；跨机器同曲聊天需要后续把 `chat-state` 并入 peer 广播。
+- 聊天页本身由 `chat.51pwn.com` 提供；mplay 只负责拼参数、开窗与状态同步。
+
 ## v2.2.2 · 曲库实时刷新 / 增量扫描 / 三种新频谱
 
 ### 改了什么

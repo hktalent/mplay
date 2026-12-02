@@ -66,6 +66,8 @@ type Server struct {
 
 	// 曲库实时事件（v2.2.2）：扫描增删文件后通过 WebSocket 推给前端
 	events *eventHub
+	// 每首歌的聊天状态（v2.2.3）：同曲听众通过 WebSocket 互相看见
+	chat *ChatPresence
 
 	// 播放列表（v1.9.0）：缓存在曲库缓存目录下的 playlists.json
 	play *playlists.Store
@@ -99,6 +101,7 @@ func New(o Options) *Server {
 		preStop:   make(chan struct{}),
 		listeners: NewListeners(),
 		events:    newEventHub(),
+		chat:      NewChatPresence(),
 		peerHTTP:  newPeerHTTPClient(),
 	}
 	// 播放列表挂在缓存目录里：跟曲库索引同一个地方，备份/迁移只要搬一个目录。
@@ -127,6 +130,8 @@ func New(o Options) *Server {
 	s.mux.HandleFunc("GET /api/library", s.handleLibrary)
 	s.mux.HandleFunc("POST /api/library/scan", s.handleScan)
 	s.mux.HandleFunc("GET /api/events", s.handleEvents)
+	s.mux.HandleFunc("GET /api/chat", s.handleChatStatus)
+	s.mux.HandleFunc("POST /api/chat", s.handleChatSet)
 	s.mux.HandleFunc("GET /api/track/{id}", s.handleTrack)
 	s.mux.HandleFunc("POST /api/track/{id}/identify", s.handleIdentifyTrack)
 	s.mux.HandleFunc("POST /api/library/identify", s.handleIdentifyLibrary)
@@ -185,6 +190,7 @@ func New(o Options) *Server {
 			s.events.broadcast("library-scan", ev)
 		}
 	}
+	go s.chatSweeper()
 	s.KickPrecache() // 启动后先排一轮：已经扫描完毕的曲库可以立刻开始补歌词
 
 	return s

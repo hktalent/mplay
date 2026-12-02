@@ -85,6 +85,9 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 		payload["stats"] = s.o.Lib.Stats()
 		payload["scanning"] = s.o.Lib.Scanning()
 	}
+	if s.chat != nil {
+		payload["chats"] = s.chatCounts()
+	}
 	hello, _ := json.Marshal(map[string]any{"type": "hello", "payload": payload})
 	c.send <- hello
 	go c.writePump()
