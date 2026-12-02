@@ -255,6 +255,8 @@
     this.onSeek = this.opts.onSeek || null;
     this._rafPending = false;
     this._big = false;
+    // KTV 模式：逐字点亮。默认关闭，开起来是播放页那个「KTV」按钮。
+    this.ktv = false;
   }
 
   LyricView.prototype.clear = function () {
@@ -318,7 +320,96 @@
     }
     this.el.appendChild(frag);
     this.lines = Array.prototype.slice.call(this.el.querySelectorAll('.lyric-line'));
+    this._decorateKTV();
     return this.lines.length;
+  };
+
+  /* KTV 逐字：把每行拆成单字 span，并给每个字一个时间点。
+     有逐字时间（增强 LRC 的 <mm:ss.xx>）就用真的；没有就在整句时长里按字数
+     均分——唱起来仍然是一格一格走，不会整句一起亮。 */
+  LyricView.prototype._decorateKTV = function () {
+    const on = !!this.ktv;
+    this.el.classList.toggle('is-ktv', on);
+    const cues = this.doc && this.doc.cues;
+    if (!cues) return;
+    for (let i = 0; i < this.lines.length; i++) {
+      const row = this.lines[i];
+      const cue = cues[i];
+      if (!cue) continue;
+      row.classList.toggle('is-ktv', on);
+      // 换模式时重来一遍：先把上次的字拆掉，回到原始文本
+      if (row.dataset.ktv === '1') {
+        row.innerHTML = '';
+        if (cue.words && cue.words.length) {
+          for (const w of cue.words) {
+            const sp = document.createElement('span');
+            sp.className = 'w';
+            sp.dataset.t = String(w.t || 0);
+            sp.textContent = w.w;
+            row.appendChild(sp);
+          }
+        } else {
+          row.appendChild(document.createTextNode(cue.t || ''));
+        }
+        if (cue.tr) {
+          const tr = document.createElement('span');
+          tr.className = 'tr';
+          tr.textContent = cue.tr;
+          row.appendChild(tr);
+        }
+        row.dataset.ktv = '0';
+        row.dataset.chars = '';
+      }
+      if (!on) continue;
+
+      const trEl = row.querySelector('.tr');
+      const textParts = [];
+      if (cue.words && cue.words.length) {
+        cue.words.forEach(function (w) { textParts.push({ text: w.w, t: w.t || 0 }); });
+      } else {
+        textParts.push({ text: cue.t || '', t: cue.s || 0 });
+      }
+      const start = isFinite(cue.s) ? cue.s : 0;
+      const end = isFinite(cue.e) && cue.e > start ? cue.e : start + Math.max(2, textParts.reduce(function (n, p) { return n + Array.from(p.text).length; }, 0) * 0.28);
+      const all = [];
+      textParts.forEach(function (p, pi) {
+        const nextT = pi + 1 < textParts.length ? textParts[pi + 1].t : (isFinite(cue.e) && cue.e > start ? cue.e : end);
+        const chars = Array.from(p.text);
+        const span = Math.max(0.08, (nextT || end) - (p.t || start));
+        chars.forEach(function (ch, ci) {
+          const t = (p.t || start) + (span * ci) / Math.max(1, chars.length);
+          all.push({ ch: ch, t: t });
+        });
+      });
+      // 去掉纯空白产生的空 span，保持可读
+      row.innerHTML = '';
+      const times = [];
+      all.forEach(function (c) {
+        if (c.ch === '') return;
+        const sp = document.createElement('span');
+        sp.className = 'k';
+        sp.textContent = c.ch;
+        row.appendChild(sp);
+        times.push(c.t);
+      });
+      if (trEl) {
+        const tr = document.createElement('span');
+        tr.className = 'tr';
+        tr.textContent = trEl.textContent;
+        row.appendChild(tr);
+      }
+      row.dataset.ktv = '1';
+      row.dataset.chars = JSON.stringify(times);
+      row.dataset.startT = String(start);
+    }
+  };
+
+  LyricView.prototype.setKTV = function (on) {
+    this.ktv = !!on;
+    this._decorateKTV();
+    this.active = -1;
+    this.tick(this._lastTime || 0, true);
+    return this.ktv;
   };
 
   LyricView.prototype.setOffset = function (sec) {
@@ -367,6 +458,20 @@
     }
     const line = idx >= 0 ? this.lines[idx] : null;
     if (line) {
+      if (this.ktv && line.dataset.ktv === '1') {
+        let times = [];
+        try { times = JSON.parse(line.dataset.chars || '[]'); } catch (e) { times = []; }
+        const ks = line.querySelectorAll('.k');
+        const at = time + this.offset;
+        // i = 已经唱过的字数：一直往前走到「还没到点」的那个字
+        let i = 0;
+        for (; i < times.length && at >= times[i]; i++) { /* 继续点亮 */ }
+        for (let j = 0; j < ks.length; j++) {
+          ks[j].classList.toggle('is-sung', j < i);
+          // 正在唱的那一个字亮一点，像 KTV 里的「跑马灯」
+          ks[j].classList.toggle('is-now', j === i - 1 && at < (times[i] || Infinity));
+        }
+      }
       const ws = line.querySelectorAll('.w');
       if (ws.length) {
         for (let i = 0; i < ws.length; i++) {

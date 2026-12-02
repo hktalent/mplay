@@ -34,7 +34,7 @@ import (
 )
 
 // version 可在构建时用 -ldflags "-X main.version=..." 覆盖。
-var version = "1.8.3"
+var version = "1.9.0"
 
 type stringList []string
 

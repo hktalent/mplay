@@ -21,6 +21,7 @@ import (
 	"github.com/hktalent/mplay/internal/music"
 	"github.com/hktalent/mplay/internal/netguard"
 	"github.com/hktalent/mplay/internal/peer"
+	"github.com/hktalent/mplay/internal/playlists"
 )
 
 // Options 是服务端依赖，由 main 装配。
@@ -56,17 +57,31 @@ type Server struct {
 	pre     PrecacheStats
 	preKick chan struct{}
 	preStop chan struct{}
+
+	// 播放列表（v1.9.0）：缓存在曲库缓存目录下的 playlists.json
+	play *playlists.Store
+	// 在听人数（v1.9.0）：客户端心跳，TTL 45 秒
+	listeners *Listeners
 }
 
 // New 注册所有路由。
 func New(o Options) *Server {
 	s := &Server{
-		o:        o,
-		mux:      http.NewServeMux(),
-		start:    time.Now(),
-		snippets: lyrics.NewSnippetIndex(),
-		preKick:  make(chan struct{}, 1),
-		preStop:  make(chan struct{}),
+		o:         o,
+		mux:       http.NewServeMux(),
+		start:     time.Now(),
+		snippets:  lyrics.NewSnippetIndex(),
+		preKick:   make(chan struct{}, 1),
+		preStop:   make(chan struct{}),
+		listeners: NewListeners(),
+	}
+	// 播放列表挂在缓存目录里：跟曲库索引同一个地方，备份/迁移只要搬一个目录。
+	if o.Lib != nil {
+		if st, err := playlists.New(o.Lib.CacheDir()); err != nil {
+			log.Printf("[mplay] 播放列表加载失败（本次不会保存列表）: %v", err)
+		} else {
+			s.play = st
+		}
 	}
 
 	s.mux.HandleFunc("GET /api/health", s.handleHealth)
@@ -94,6 +109,19 @@ func New(o Options) *Server {
 	s.mux.HandleFunc("GET /api/peer/snapshot", s.handlePeerSnapshot)
 	s.mux.HandleFunc("GET /api/peer/probe", s.handlePeerProbe)
 	s.mux.HandleFunc("GET /api/stats", s.handleStats)
+	// 播放列表 + 导入
+	s.mux.HandleFunc("GET /api/playlists", s.handlePlaylists)
+	s.mux.HandleFunc("POST /api/playlists", s.handlePlaylistCreate)
+	s.mux.HandleFunc("POST /api/playlists/import", s.handlePlaylistImport)
+	s.mux.HandleFunc("GET /api/playlists/{id}", s.handlePlaylistGet)
+	s.mux.HandleFunc("POST /api/playlists/{id}", s.handlePlaylistUpdate)
+	s.mux.HandleFunc("DELETE /api/playlists/{id}", s.handlePlaylistDelete)
+	s.mux.HandleFunc("POST /api/playlists/{id}/tracks", s.handlePlaylistAddTracks)
+	s.mux.HandleFunc("DELETE /api/playlists/{id}/tracks/{track}", s.handlePlaylistRemoveTrack)
+	s.mux.HandleFunc("POST /api/playlists/{id}/move", s.handlePlaylistMove)
+	// 在听人数
+	s.mux.HandleFunc("POST /api/listen", s.handleListen)
+	s.mux.HandleFunc("GET /api/listeners", s.handleListeners)
 	s.mux.HandleFunc("GET /api/cache/status", s.handleCacheStatus)
 	s.mux.HandleFunc("POST /api/cache/run", s.handleCacheRun)
 	s.mux.HandleFunc("/", s.handleStatic)

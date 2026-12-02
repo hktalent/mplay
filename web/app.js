@@ -65,8 +65,21 @@
     lastQuery: '',
     seeking: false,
     files: [],
-    blockedShown: false
+    blockedShown: false,
+    // v1.9.0：曲库多选（拖拽 / 右键加列表用）与在听人数
+    picked: new Set(),
+    dragIds: [],
+    pickAnchor: '',
+    listenCid: LS.get('listenCid', ''),
+    ktv: LS.get('ktv', false),
+    eq: LS.get('eq', { low: 0, mid: 0, high: 0 }),
+    space: LS.get('space', 'off'),
+    vizStyle: LS.get('vizStyle', 'bars')
   };
+  if (!S.listenCid) {
+    S.listenCid = Math.random().toString(36).slice(2, 10);
+    LS.set('listenCid', S.listenCid);
+  }
 
   const player = new window.MPPlay.Player($('video'));
   player.setupViz($('viz'), $('mini-viz'));
@@ -275,7 +288,7 @@
   }
 
   /* ── 路由与视图 ───────────────────────────────────── */
-  const VIEWS = ['library', 'search', 'player', 'settings'];
+  const VIEWS = ['library', 'playlists', 'playlist', 'search', 'player', 'settings'];
   function parseHash() {
     const raw = (location.hash || '#/library').replace(/^#/, '');
     const qi = raw.indexOf('?');
@@ -298,6 +311,11 @@
     renderMini();
     if (!opts.keepScroll) window.scrollTo(0, 0);
     if (view === 'settings') renderSettings();
+    if (view === 'playlists' && window.MPList) window.MPList.render();
+    if (view === 'playlist' && window.MPList) {
+      const id = new URLSearchParams((location.hash.split('?')[1] || '')).get('id');
+      if (id) window.MPList.renderDetail(id);
+    }
   }
 
   function go(view, params) {
@@ -650,11 +668,42 @@
     row.appendChild(thumb);
     row.appendChild(meta);
     row.appendChild(side);
-    row.addEventListener('click', function () { playFromLibrary(e.id); });
+    // 拖拽：没被选中时只拖这一首，已选中时整批拖走
+    row.draggable = true;
+    row.addEventListener('dragstart', function (ev) {
+      const ids = S.picked.has(e.id) ? Array.from(S.picked) : [e.id];
+      S.dragIds = ids;
+      if (ev.dataTransfer) {
+        ev.dataTransfer.effectAllowed = 'copy';
+        try {
+          ev.dataTransfer.setData('application/x-mplay-ids', JSON.stringify(ids));
+          ev.dataTransfer.setData('text/plain', ids.join('\n'));
+        } catch (err) { /* 老浏览器 */ }
+      }
+      row.classList.add('is-dragging');
+      if (window.MPList) window.MPList.showDock();
+    });
+    row.addEventListener('dragend', function () {
+      row.classList.remove('is-dragging');
+      S.dragIds = [];
+      if (window.MPList) window.MPList.hideDock();
+    });
+    row.addEventListener('click', function (ev) {
+      // Ctrl/⌘ 点、Shift 点、以及「已经选了几首」之后的单击都算多选，
+      // 免得选到一半手滑变回播放。
+      if (ev.ctrlKey || ev.metaKey || ev.shiftKey || S.picked.size) {
+        if (ev.shiftKey && S.pickAnchor) togglePickRange(S.pickAnchor, e.id, ev.shiftKey);
+        else togglePick(e.id);
+        if (!S.pickAnchor) S.pickAnchor = e.id;
+        return;
+      }
+      playFromLibrary(e.id);
+    });
     row.addEventListener('contextmenu', function (ev) {
       ev.preventDefault();
       openTrackMenu(e.id);
     });
+    if (S.picked.has(e.id)) row.classList.add('is-picked');
     return row;
   }
 
@@ -690,6 +739,112 @@
     playItem(queue[idx], queue, idx, seekTo);
   }
 
+  /* ── 多选（v1.9.0）─────────────────────────────────
+     拖拽 / 右键加列表都基于这份选择。Ctrl(⌘)/Shift 点选，普通单击仍直接播放；
+     一旦有选中项，单击就变成切换选中，避免拖着拖着滑回播放页。 */
+  function togglePick(id) {
+    if (S.picked.has(id)) S.picked.delete(id); else S.picked.add(id);
+    syncPick();
+  }
+
+  function togglePickRange(fromId, toId, additive) {
+    const ids = S.lib.items.map(function (x) { return x.id; });
+    const a = ids.indexOf(fromId), b = ids.indexOf(toId);
+    if (a < 0 || b < 0) { togglePick(toId); return; }
+    const lo = Math.min(a, b), hi = Math.max(a, b);
+    if (!additive) S.picked.clear();
+    for (let i = lo; i <= hi; i++) S.picked.add(ids[i]);
+    syncPick();
+  }
+
+  function syncPick() {
+    const bar = $('pick-bar');
+    const n = S.picked.size;
+    $$('#lib-list .track-row').forEach(function (row) {
+      row.classList.toggle('is-picked', S.picked.has(row.dataset.id));
+    });
+    if (bar) bar.hidden = n === 0;
+    document.body.classList.toggle('pick-on', n > 0);
+    const cnt = $('pick-count');
+    if (cnt) cnt.textContent = T('已选 ') + n + T(' 首');
+  }
+
+  function clearPick() {
+    S.picked.clear();
+    S.pickAnchor = '';
+    syncPick();
+  }
+
+  function pickIDs() { return Array.from(S.picked); }
+
+  /* ── 在听人数（v1.9.0）──────────────────────────────
+     播放时每 15 秒报一次心跳，暂停/切歌立刻报停——人数是「现在正在听」的
+     设备数，不是播放次数。统计范围是这台实例。 */
+  let listenTimer = 0;
+  let listenTrack = '';
+
+  function paintListen(n) {
+    const el = $('listen-chip');
+    if (!el) return;
+    if (!S.current) { el.hidden = true; return; }
+    el.hidden = false;
+    el.textContent = n > 0
+      ? (n + T(' 人在听'))
+      : T('暂时只有你');
+    el.classList.toggle('is-solo', n <= 1);
+  }
+
+  function listenBeat(id, stop) {
+    if (!id) return;
+    api('/api/listen', { method: 'POST', body: { id: id, cid: S.listenCid, stop: !!stop } })
+      .then(function (d) { paintListen(d.count); })
+      .catch(function () {});
+  }
+
+  function listenStart(item) {
+    const id = item && item.mediaId;
+    if (!id) { listenStop(); paintListen(0); return; }
+    if (listenTrack && listenTrack !== id) listenBeat(listenTrack, true);
+    listenTrack = id;
+    listenBeat(id, false);
+    clearInterval(listenTimer);
+    listenTimer = setInterval(function () { if (listenTrack) listenBeat(listenTrack, false); }, 15000);
+  }
+
+  function listenStop() {
+    clearInterval(listenTimer);
+    listenTimer = 0;
+    if (listenTrack) listenBeat(listenTrack, true);
+  }
+
+  /* ── 音效（v1.9.0）─────────────────────────────────
+     EQ / 空间音效 / 频谱样式都存在本机；改完立刻作用到当前播放。 */
+  function applyAudioSettings() {
+    if (!player.setEQ) return;
+    player.setEQ(S.eq);
+    player.setSpace(S.space);
+    player.setVizStyle(S.vizStyle);
+  }
+
+  function paintEQ() {
+    ['low', 'mid', 'high'].forEach(function (k) {
+      const v = Number(S.eq[k]) || 0;
+      const r = $('eq-' + k);
+      const n = $('eq-' + k + '-num');
+      if (r) { r.value = String(v); r.style.setProperty('--p', ((v + 12) / 24 * 100) + '%'); }
+      if (n && String(n.value) !== String(v)) n.value = String(v);
+    });
+  }
+
+  function setEQBand(k, v) {
+    let n = Math.max(-12, Math.min(12, Number(v) || 0));
+    n = Math.round(n * 2) / 2;
+    S.eq = Object.assign({ low: 0, mid: 0, high: 0 }, S.eq, { [k]: n });
+    LS.set('eq', S.eq);
+    paintEQ();
+    player.setEQ(S.eq);
+  }
+
   /* ── 播放 ─────────────────────────────────────────── */
   // opts.keepView：从最小化条切歌时不要跳回播放页（在曲库/搜索页继续待着）
   function playItem(item, queue, index, seekTo, opts) {
@@ -713,6 +868,8 @@
     player.load(item, true);
     player.setVolume(player._volume);
     player.setRate(player._rate);
+    applyAudioSettings();
+    listenStart(item);
 
     $('lyric-source').textContent = T('歌词');
     $('lyric-count').textContent = '';
@@ -1839,6 +1996,10 @@
     if (!e) return;
     const rows = [];
     rows.push([T('播放'), function () { playFromLibrary(e.id); }]);
+    rows.push([T('添加到播放列表…'), function () {
+      const ids = S.picked.has(e.id) ? pickIDs() : [e.id];
+      window.MPList.pick(ids);
+    }]);
     rows.push([T('重新拉取歌词'), function () { playFromLibrary(e.id); setTimeout(function () { loadLyricFor(S.current, true, 0); }, 400); }]);
     if (S.desktop) rows.push([T('在文件夹中显示'), function () { api('/api/open', { method: 'POST', body: { id: e.id, action: 'reveal' } }).catch(function (x) { toast(x.message, true); }); }]);
     if (S.desktop) rows.push([T('用系统播放器打开'), function () { api('/api/open', { method: 'POST', body: { id: e.id, action: 'player' } }).catch(function (x) { toast(x.message, true); }); }]);
@@ -2278,6 +2439,111 @@
       const big = LV.toggleBig();
       this.textContent = big ? T('普通模式') : T('大字模式');
     });
+
+    // KTV 逐字模式：状态存本机，换歌不丢
+    const ktvBtn = $('btn-ktv');
+    if (ktvBtn) {
+      const syncKTV = function () {
+        const on = LV.setKTV(S.ktv);
+        ktvBtn.classList.toggle('is-on', on);
+        ktvBtn.textContent = on ? T('KTV 开') : 'KTV';
+      };
+      ktvBtn.addEventListener('click', function () {
+        S.ktv = !S.ktv;
+        LS.set('ktv', S.ktv);
+        syncKTV();
+        toast(S.ktv ? T('KTV 模式：逐字点亮') : T('已退出 KTV 模式'));
+      });
+      syncKTV();
+    }
+
+    // 音效按钮：直接跳到设置页那张卡片，省得自己找
+    const effBtn = $('btn-eff');
+    if (effBtn) {
+      effBtn.addEventListener('click', function () {
+        go('settings');
+        setTimeout(function () {
+          const card = $('card-audio');
+          if (card) card.scrollIntoView({ block: 'center' });
+        }, 120);
+      });
+    }
+
+    // EQ：滑条和数字输入互相同步，改哪个都算
+    ['low', 'mid', 'high'].forEach(function (k) {
+      const r = $('eq-' + k);
+      const n = $('eq-' + k + '-num');
+      if (r) r.addEventListener('input', function () { setEQBand(k, r.value); });
+      if (n) n.addEventListener('change', function () { setEQBand(k, n.value); });
+    });
+    if ($('in-space')) {
+      $('in-space').value = S.space;
+      $('in-space').addEventListener('change', function () {
+        S.space = $('in-space').value;
+        LS.set('space', S.space);
+        player.setSpace(S.space);
+        toast(S.space === 'off' ? T('空间音效已关闭') : T('空间音效：') + $('in-space').selectedOptions[0].textContent);
+      });
+    }
+    if ($('in-viz')) {
+      $('in-viz').value = S.vizStyle;
+      $('in-viz').addEventListener('change', function () {
+        S.vizStyle = $('in-viz').value;
+        LS.set('vizStyle', S.vizStyle);
+        player.setVizStyle(S.vizStyle);
+      });
+    }
+    if ($('btn-eq-reset')) {
+      $('btn-eq-reset').addEventListener('click', function () {
+        S.eq = { low: 0, mid: 0, high: 0 };
+        LS.set('eq', S.eq);
+        paintEQ();
+        player.setEQ(S.eq);
+        S.space = 'off';
+        LS.set('space', 'off');
+        if ($('in-space')) $('in-space').value = 'off';
+        player.setSpace('off');
+        toast(T('EQ 与空间音效已归零'));
+      });
+    }
+
+    // 多选操作条
+    if ($('pick-add')) $('pick-add').addEventListener('click', function () {
+      const ids = pickIDs();
+      if (!ids.length) return;
+      window.MPList.pick(ids);
+    });
+    if ($('pick-play')) $('pick-play').addEventListener('click', function () {
+      const ids = pickIDs();
+      if (!ids.length) return;
+      const queue = S.lib.items.filter(function (x) { return S.picked.has(x.id); }).map(itemFromEntry);
+      if (!queue.length) return;
+      clearPick();
+      playItem(queue[0], queue, 0);
+    });
+    if ($('pick-clear')) $('pick-clear').addEventListener('click', clearPick);
+
+    // 播放列表页的按钮
+    const on = function (id, fn) { const el = $(id); if (el) el.addEventListener('click', fn); };
+    on('btn-pl-new', function () { window.MPList.newList(); });
+    on('btn-pl-empty-new', function () { window.MPList.newList(); });
+    on('btn-pl-import', function () { window.MPList.importMusic(); });
+    on('btn-pl-empty-import', function () { window.MPList.importMusic(); });
+    on('btn-pl-import-file', function () { if ($('pl-file-input')) $('pl-file-input').click(); });
+    if ($('pl-file-input')) {
+      $('pl-file-input').addEventListener('change', function () {
+        const f = this.files && this.files[0];
+        if (!f) return;
+        const kind = /\.xml$/i.test(f.name) ? 'xml' : 'm3u';
+        f.text().then(function (text) { window.MPList.importText(kind, text, f.name); });
+        this.value = '';
+      });
+    }
+    on('btn-pld-play', function () { const id = window.MPList.currentId(); if (id) window.MPList.play(id); });
+    on('btn-pld-add', function () { window.MPList.openAdd(); });
+    on('btn-pld-rename', function () { window.MPList.renameCurrent(); });
+    on('btn-pld-del', function () { window.MPList.removeCurrent(); });
+    on('btn-pld-back', function () { go('playlists'); });
     $('btn-lyric-export').addEventListener('click', exportLRC);
     $('btn-lyric-import').addEventListener('click', function () {
       if (!S.current) { toast(T('先播放一首')); return; }
@@ -2661,6 +2927,9 @@
       setPlayIcon(playing);
       if (playing && S.blockedShown) { S.blockedShown = false; }
       $('stage-msg').hidden = true;
+      // 在听人数：继续播放就重新报到，暂停立刻退出，别让人以为你还在听
+      if (playing) listenStart(S.current);
+      else listenStop();
     });
     player.on('ended', handleTrackEnded);
     player.on('error', function (msg) {
@@ -2736,6 +3005,29 @@
     if (langSel) langSel.value = S.lang;
     measureBars();
     bind();
+    // 播放列表模块：注入它需要的少数几个能力，避免两个文件互相引用内部函数
+    if (window.MPList) {
+      window.MPList.boot({
+        api: api,
+        withToken: withToken,
+        T: T,
+        esc: esc,
+        fmtTime: fmtTime,
+        toast: toast,
+        toastErr: toastErr,
+        go: go,
+        playItem: playItem,
+        itemFromEntry: itemFromEntry,
+        openModal: openModal,
+        closeModal: closeModal,
+        fuzzyFilter: fuzzyFilter,
+        state: function () { return S; },
+        dragIds: function () { return S.dragIds || []; }
+      });
+      window.MPList.load().catch(function () {});
+    }
+    paintEQ();
+    applyAudioSettings();
     syncSegmented();
     syncFilters();
     defaultDirPlaceholder();

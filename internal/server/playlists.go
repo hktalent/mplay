@@ -1,0 +1,480 @@
+package server
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"os/exec"
+	"runtime"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/hktalent/mplay/internal/media"
+	"github.com/hktalent/mplay/internal/playlists"
+)
+
+// ---------- 播放列表 ----------
+
+// playlistView 是给前端的列表概要：条目数 + 能否播放的条数。
+func (s *Server) playlistSummary(p playlists.Playlist) map[string]any {
+	playable := 0
+	for i := range p.Tracks {
+		if !s.linkTrack(&p.Tracks[i]).isMissing() {
+			playable++
+		}
+	}
+	return map[string]any{
+		"id": p.ID, "name": p.Name, "source": p.Source,
+		"count": len(p.Tracks), "playable": playable,
+		"createdAt": p.CreatedAt, "updatedAt": p.UpdatedAt,
+	}
+}
+
+// linked 是「这条列表曲目在当前曲库里有没有对应的歌」的结论。
+type linked struct {
+	entry media.Entry
+	ok    bool
+}
+
+func (l linked) isMissing() bool { return !l.ok }
+
+// linkTrack 把列表里存的快照对回曲库：先按 id，再按绝对路径，最后按歌名+歌手。
+// 对不回来不代表数据丢了——列表里仍保留歌名，界面显示成灰色「不在曲库」。
+func (s *Server) linkTrack(t *playlists.Track) linked {
+	if s.o.Lib == nil {
+		return linked{}
+	}
+	if t.ID != "" {
+		if e, ok := s.o.Lib.Get(t.ID); ok {
+			return linked{entry: e, ok: true}
+		}
+	}
+	if t.Path != "" {
+		if e, ok := s.o.Lib.FindByPath(t.Path); ok {
+			return linked{entry: e, ok: true}
+		}
+	}
+	title := strings.ToLower(strings.TrimSpace(t.Title))
+	artist := strings.ToLower(strings.TrimSpace(t.Artist))
+	if title == "" {
+		return linked{}
+	}
+	var best media.Entry
+	bestScore := 0
+	for _, e := range s.o.Lib.List() {
+		if e.Peer != "" {
+			continue
+		}
+		et := strings.ToLower(strings.TrimSpace(e.Title))
+		ea := strings.ToLower(strings.TrimSpace(e.Artist))
+		score := 0
+		if et == title {
+			score = 3
+		} else if strings.Contains(et, title) || strings.Contains(title, et) {
+			score = 1
+		}
+		if score == 0 {
+			continue
+		}
+		if artist != "" {
+			if ea == artist {
+				score += 3
+			} else if strings.Contains(ea, artist) || strings.Contains(artist, ea) {
+				score += 1
+			}
+		}
+		if score > bestScore {
+			bestScore, best = score, e
+		}
+	}
+	if bestScore >= 3 {
+		return linked{entry: best, ok: true}
+	}
+	return linked{}
+}
+
+// playlistDetail 输出一张列表：每条都带上 playable 与曲库里的真实元信息，
+// 前端不管有没有 id 都能直接渲染。
+func (s *Server) playlistDetail(p playlists.Playlist) map[string]any {
+	out := make([]map[string]any, 0, len(p.Tracks))
+	for i := range p.Tracks {
+		t := p.Tracks[i]
+		l := s.linkTrack(&t)
+		row := map[string]any{
+			"title": t.Title, "artist": t.Artist, "album": t.Album,
+			"duration": t.Duration, "path": t.Path, "playable": l.ok,
+		}
+		if l.ok {
+			row["id"] = l.entry.ID
+			row["kind"] = l.entry.Kind
+			row["duration"] = l.entry.Duration
+			row["title"] = l.entry.Title
+			row["artist"] = l.entry.Artist
+			row["album"] = l.entry.Album
+			row["hasCover"] = l.entry.HasCover
+			row["peer"] = l.entry.Peer
+			row["peerOnline"] = l.entry.PeerOnline
+			if t.ID == "" {
+				row["matchedBy"] = "meta"
+			}
+		} else if t.ID != "" {
+			row["staleId"] = t.ID
+		}
+		out = append(out, row)
+	}
+	return map[string]any{
+		"id": p.ID, "name": p.Name, "source": p.Source,
+		"tracks": out, "count": len(out),
+		"createdAt": p.CreatedAt, "updatedAt": p.UpdatedAt,
+	}
+}
+
+func (s *Server) requirePlaylists(w http.ResponseWriter) (*playlists.Store, bool) {
+	if s.play == nil {
+		errJSON(w, http.StatusInternalServerError, errors.New("播放列表不可用"), "缓存目录不可写")
+		return nil, false
+	}
+	return s.play, true
+}
+
+func (s *Server) handlePlaylists(w http.ResponseWriter, r *http.Request) {
+	st, ok := s.requirePlaylists(w)
+	if !ok {
+		return
+	}
+	list := st.List()
+	out := make([]map[string]any, 0, len(list))
+	for _, p := range list {
+		out = append(out, s.playlistSummary(p))
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"playlists": out, "count": len(out)})
+}
+
+func (s *Server) handlePlaylistCreate(w http.ResponseWriter, r *http.Request) {
+	st, ok := s.requirePlaylists(w)
+	if !ok {
+		return
+	}
+	var body struct {
+		Name   string            `json:"name"`
+		IDs    []string          `json:"ids"`
+		Tracks []playlists.Track `json:"tracks"`
+	}
+	if err := decodeBody(r, &body); err != nil {
+		errJSON(w, http.StatusBadRequest, err, "请求体必须是 JSON")
+		return
+	}
+	p, err := st.Create(body.Name)
+	if err != nil {
+		errJSON(w, http.StatusInternalServerError, err, "")
+		return
+	}
+	tracks := append(s.tracksFromIDs(body.IDs), body.Tracks...)
+	if len(tracks) > 0 {
+		if _, p, err = st.AddTracks(p.ID, tracks); err != nil {
+			errJSON(w, http.StatusInternalServerError, err, "")
+			return
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "playlist": s.playlistDetail(p)})
+}
+
+// tracksFromIDs 把前端传来的曲库 id 批量换成快照（一次查询，避免 N 次锁）。
+func (s *Server) tracksFromIDs(ids []string) []playlists.Track {
+	out := make([]playlists.Track, 0, len(ids))
+	if s.o.Lib == nil {
+		return out
+	}
+	byID := map[string]media.Entry{}
+	for _, e := range s.o.Lib.List() {
+		byID[e.ID] = e
+	}
+	for _, id := range ids {
+		e, ok := byID[id]
+		if !ok {
+			continue
+		}
+		out = append(out, playlists.Track{
+			ID: e.ID, Title: e.Title, Artist: e.Artist, Album: e.Album,
+			Duration: e.Duration, Path: e.Path,
+		})
+	}
+	return out
+}
+
+func (s *Server) handlePlaylistGet(w http.ResponseWriter, r *http.Request) {
+	st, ok := s.requirePlaylists(w)
+	if !ok {
+		return
+	}
+	p, found := st.Get(r.PathValue("id"))
+	if !found {
+		errJSON(w, http.StatusNotFound, playlists.ErrNotFound, "")
+		return
+	}
+	writeJSON(w, http.StatusOK, s.playlistDetail(p))
+}
+
+func (s *Server) handlePlaylistUpdate(w http.ResponseWriter, r *http.Request) {
+	st, ok := s.requirePlaylists(w)
+	if !ok {
+		return
+	}
+	id := r.PathValue("id")
+	var body struct {
+		Name   string            `json:"name"`
+		IDs    []string          `json:"ids"`
+		Tracks []playlists.Track `json:"tracks"`
+	}
+	if err := decodeBody(r, &body); err != nil {
+		errJSON(w, http.StatusBadRequest, err, "请求体必须是 JSON")
+		return
+	}
+	if strings.TrimSpace(body.Name) != "" {
+		if _, err := st.Rename(id, body.Name); err != nil {
+			status := http.StatusInternalServerError
+			if errors.Is(err, playlists.ErrNotFound) {
+				status = http.StatusNotFound
+			}
+			errJSON(w, status, err, "")
+			return
+		}
+	}
+	if len(body.IDs) > 0 || len(body.Tracks) > 0 {
+		tracks := append(s.tracksFromIDs(body.IDs), body.Tracks...)
+		if _, err := st.SetTracks(id, tracks); err != nil {
+			errJSON(w, http.StatusInternalServerError, err, "")
+			return
+		}
+	}
+	p, found := st.Get(id)
+	if !found {
+		errJSON(w, http.StatusNotFound, playlists.ErrNotFound, "")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "playlist": s.playlistDetail(p)})
+}
+
+func (s *Server) handlePlaylistDelete(w http.ResponseWriter, r *http.Request) {
+	st, ok := s.requirePlaylists(w)
+	if !ok {
+		return
+	}
+	if err := st.Delete(r.PathValue("id")); err != nil {
+		status := http.StatusInternalServerError
+		if errors.Is(err, playlists.ErrNotFound) {
+			status = http.StatusNotFound
+		}
+		errJSON(w, status, err, "")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (s *Server) handlePlaylistAddTracks(w http.ResponseWriter, r *http.Request) {
+	st, ok := s.requirePlaylists(w)
+	if !ok {
+		return
+	}
+	var body struct {
+		IDs    []string          `json:"ids"`
+		Tracks []playlists.Track `json:"tracks"`
+	}
+	if err := decodeBody(r, &body); err != nil {
+		errJSON(w, http.StatusBadRequest, err, "请求体必须是 JSON")
+		return
+	}
+	tracks := append(s.tracksFromIDs(body.IDs), body.Tracks...)
+	if len(tracks) == 0 {
+		errJSON(w, http.StatusBadRequest, errors.New("没有可添加的曲目"), "ids 或 tracks 至少要有一个")
+		return
+	}
+	added, p, err := st.AddTracks(r.PathValue("id"), tracks)
+	if err != nil {
+		status := http.StatusInternalServerError
+		if errors.Is(err, playlists.ErrNotFound) {
+			status = http.StatusNotFound
+		}
+		errJSON(w, status, err, "")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "added": added, "playlist": s.playlistDetail(p)})
+}
+
+func (s *Server) handlePlaylistRemoveTrack(w http.ResponseWriter, r *http.Request) {
+	st, ok := s.requirePlaylists(w)
+	if !ok {
+		return
+	}
+	p, err := st.RemoveTrack(r.PathValue("id"), r.PathValue("track"))
+	if err != nil {
+		status := http.StatusInternalServerError
+		if errors.Is(err, playlists.ErrNotFound) {
+			status = http.StatusNotFound
+		}
+		errJSON(w, status, err, "")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "playlist": s.playlistDetail(p)})
+}
+
+func (s *Server) handlePlaylistMove(w http.ResponseWriter, r *http.Request) {
+	st, ok := s.requirePlaylists(w)
+	if !ok {
+		return
+	}
+	var body struct {
+		Track string `json:"track"`
+		Dir   int    `json:"dir"`
+	}
+	if err := decodeBody(r, &body); err != nil {
+		errJSON(w, http.StatusBadRequest, err, "请求体必须是 JSON")
+		return
+	}
+	p, err := st.Move(r.PathValue("id"), body.Track, body.Dir)
+	if err != nil {
+		status := http.StatusInternalServerError
+		if errors.Is(err, playlists.ErrNotFound) {
+			status = http.StatusNotFound
+		}
+		errJSON(w, status, err, "")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "playlist": s.playlistDetail(p)})
+}
+
+// handlePlaylistImport 支持三种来源：
+//   - kind=music：本机 macOS「音乐」App（AppleScript 只读导出），
+//   - kind=xml：用户导出的 Library.xml 文本，
+//   - kind=m3u：m3u/m3u8 文本。
+//
+// 导入按「同名覆盖」处理：同一个「周杰伦」列表导两次不会变成两张。
+func (s *Server) handlePlaylistImport(w http.ResponseWriter, r *http.Request) {
+	st, ok := s.requirePlaylists(w)
+	if !ok {
+		return
+	}
+	var body struct {
+		Kind    string `json:"kind"`
+		Content string `json:"content"`
+		// Name：单张列表的导入（m3u / 单列表 XML）用文件名当列表名，
+		// 免得每张 m3u 都叫「导入的 M3U」，用户回头分不清。
+		Name string `json:"name"`
+	}
+	if err := decodeBody(r, &body); err != nil {
+		errJSON(w, http.StatusBadRequest, err, "请求体必须是 JSON")
+		return
+	}
+	kind := strings.ToLower(strings.TrimSpace(body.Kind))
+	var imported playlists.Imported
+	var err error
+	switch kind {
+	case "", "music":
+		imported, err = s.importFromMusicApp(r.Context())
+	case "xml":
+		if strings.TrimSpace(body.Content) == "" {
+			errJSON(w, http.StatusBadRequest, errors.New("缺少 XML 内容"), "")
+			return
+		}
+		imported, err = playlists.ParseLibraryXML([]byte(body.Content))
+	case "m3u":
+		if strings.TrimSpace(body.Content) == "" {
+			errJSON(w, http.StatusBadRequest, errors.New("缺少 M3U 内容"), "")
+			return
+		}
+		imported = playlists.ParseM3U(body.Content)
+	default:
+		errJSON(w, http.StatusBadRequest, errors.New("不认识的导入类型"), "kind 只能是 music / xml / m3u")
+		return
+	}
+	if err != nil {
+		errJSON(w, http.StatusBadGateway, err, importHint(kind))
+		return
+	}
+	if nm := strings.TrimSpace(body.Name); nm != "" && len(imported.Playlists) == 1 {
+		nm = strings.TrimSuffix(strings.TrimSuffix(nm, ".m3u8"), ".m3u")
+		nm = strings.TrimSuffix(strings.TrimSuffix(nm, ".XML"), ".xml")
+		if nm = strings.TrimSpace(nm); nm != "" {
+			imported.Playlists[0].Name = nm
+		}
+	}
+	if len(imported.Playlists) == 0 {
+		errJSON(w, http.StatusOK, errors.New("没有导入到任何列表"), importHint(kind))
+		return
+	}
+	names := make([]string, 0, len(imported.Playlists))
+	saved := make([]map[string]any, 0, len(imported.Playlists))
+	for _, p := range imported.Playlists {
+		// 导入时顺手对齐曲库：能对上的直接带上 id，省掉前端二次匹配。
+		for i := range p.Tracks {
+			if l := s.linkTrack(&p.Tracks[i]); l.ok {
+				p.Tracks[i].ID = l.entry.ID
+			}
+		}
+		src := kind
+		if src == "" {
+			src = "music"
+		}
+		out, err := st.UpsertByName(p.Name, src, p.Tracks)
+		if err != nil {
+			errJSON(w, http.StatusInternalServerError, err, "")
+			return
+		}
+		names = append(names, out.Name)
+		saved = append(saved, s.playlistSummary(out))
+	}
+	sort.Strings(names)
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok": true, "playlists": saved, "names": names,
+		"skipped": imported.Skipped, "note": imported.Note,
+	})
+}
+
+func importHint(kind string) string {
+	if kind == "" || kind == "music" {
+		return "macOS 需要在「系统设置 → 隐私与安全性 → 自动化」里允许 mplay 控制「音乐」；" +
+			"不方便授权时，可以在「音乐 → 文件 → 资料库 → 导出资料库…」导出 XML 再导入"
+	}
+	return "确认文件是「音乐」导出的 Library.xml，或者是标准的 m3u/m3u8"
+}
+
+// importFromMusicApp 调 osascript 读「音乐」App。只读，不播放、不改动。
+// 超时设 20 秒：库特别大时 AppleScript 会慢，但也不能把 HTTP 请求挂死。
+func (s *Server) importFromMusicApp(ctx context.Context) (playlists.Imported, error) {
+	if runtime.GOOS != "darwin" {
+		return playlists.Imported{}, errors.New("只有 macOS 能直接读取「音乐」App，其他平台请导入 XML 或 M3U")
+	}
+	if _, err := exec.LookPath("osascript"); err != nil {
+		return playlists.Imported{}, errors.New("找不到 osascript")
+	}
+	cctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(cctx, "osascript", "-e", playlists.MusicScript)
+	out, err := cmd.Output()
+	if err != nil {
+		if cctx.Err() != nil {
+			return playlists.Imported{}, errors.New("读取「音乐」App 超时（可能正在弹授权窗口）")
+		}
+		msg := strings.TrimSpace(string(out))
+		if msg == "" {
+			msg = err.Error()
+		}
+		return playlists.Imported{}, errors.New("读取「音乐」App 失败：" + firstLine(msg))
+	}
+	imp := playlists.ParseMusicDump(string(out))
+	if len(imp.Playlists) == 0 {
+		return imp, errors.New("「音乐」里没有带曲目的普通播放列表")
+	}
+	return imp, nil
+}
+
+func firstLine(s string) string {
+	if i := strings.IndexByte(s, '\n'); i >= 0 {
+		s = s[:i]
+	}
+	if len(s) > 300 {
+		s = s[:300] + "…"
+	}
+	return s
+}

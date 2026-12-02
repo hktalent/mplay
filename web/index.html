@@ -25,6 +25,7 @@
     <span class="chip swarm-chip" id="swarm-chip" hidden title="同一枚访问令牌下的 mplay 实例"></span>
     <nav class="tabs" id="tabs" aria-label="主导航">
       <a href="#/library" data-tab="library">曲库</a>
+      <a href="#/playlists" data-tab="playlists">列表</a>
       <a href="#/search" data-tab="search">搜索</a>
       <a href="#/settings" data-tab="settings">设置</a>
     </nav>
@@ -120,6 +121,62 @@
     <input id="folder-input" type="file" webkitdirectory directory multiple hidden>
   </section>
 
+  <!-- 播放列表（v1.9.0） -->
+  <section class="view" id="view-playlists" hidden>
+    <div class="view-head">
+      <div class="head-text">
+        <h1>播放列表</h1>
+        <p class="sub" id="pl-sub">新建列表，或从「音乐」App 导入</p>
+      </div>
+      <div class="head-actions">
+        <button class="btn ghost" id="btn-pl-new" type="button" title="新建一张空列表">
+          <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+          新建列表
+        </button>
+        <button class="btn ghost" id="btn-pl-import" type="button" title="读取 macOS「音乐」App 里的播放列表，按原名建同样的列表">
+          <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M8 11l4 4 4-4"/><path d="M5 19h14"/></svg>
+          导入「音乐」列表
+        </button>
+        <button class="btn ghost" id="btn-pl-import-file" type="button" title="导入「音乐」导出的 Library.xml，或 m3u/m3u8 文件">
+          <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h5l2 2h9v9H4z"/></svg>
+          XML / M3U
+        </button>
+        <input type="file" id="pl-file-input" accept=".xml,.m3u,.m3u8,text/xml" hidden>
+      </div>
+    </div>
+    <div class="pl-grid" id="pl-grid" aria-live="polite"></div>
+    <div class="empty" id="pl-empty" hidden>
+      <div class="empty-art">♪</div>
+      <h2>还没有播放列表</h2>
+      <p>新建一张，或从 macOS「音乐」直接导入——导入会按原来的名字建出一模一样的列表。</p>
+      <div class="empty-actions">
+        <button class="btn" id="btn-pl-empty-new" type="button">新建列表</button>
+        <button class="btn ghost" id="btn-pl-empty-import" type="button">导入「音乐」</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- 单张播放列表 -->
+  <section class="view" id="view-playlist" hidden>
+    <div class="view-head">
+      <div class="head-text">
+        <h1 id="pld-name">列表</h1>
+        <p class="sub" id="pld-sub"></p>
+      </div>
+      <div class="head-actions">
+        <button class="btn" id="btn-pld-play" type="button" title="从第一首开始，按这张列表的顺序播放">
+          <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5l11 7-11 7z"/></svg>
+          播放全部
+        </button>
+        <button class="btn ghost" id="btn-pld-add" type="button">添加曲目</button>
+        <button class="btn ghost" id="btn-pld-rename" type="button">重命名</button>
+        <button class="btn ghost" id="btn-pld-del" type="button">删除</button>
+        <button class="btn ghost" id="btn-pld-back" type="button">返回列表</button>
+      </div>
+    </div>
+    <div class="list" id="pld-list" aria-live="polite"></div>
+  </section>
+
   <!-- 搜索 -->
   <section class="view" id="view-search" hidden>
     <div class="view-head">
@@ -149,6 +206,7 @@
             <div class="art-caption">
               <div class="art-title" id="art-title"></div>
               <div class="art-artist" id="art-artist"></div>
+              <div class="listen-chip" id="listen-chip" hidden></div>
             </div>
           </div>
           <video id="video" playsinline webkit-playsinline hidden></video>
@@ -241,6 +299,8 @@
           </div>
         </div>
         <div class="lyric-foot">
+          <button class="mini-btn" id="btn-ktv" type="button" title="逐字点亮的 KTV 模式">KTV</button>
+          <button class="mini-btn" id="btn-eff" type="button" title="EQ / 空间音效 / 频谱样式">音效</button>
           <button class="mini-btn" id="btn-lyric-mode" type="button">大字模式</button>
           <button class="mini-btn" id="btn-lyric-export" type="button">导出 LRC</button>
           <button class="mini-btn" id="btn-open-player" type="button" hidden>用系统播放器</button>
@@ -413,6 +473,56 @@
         <div class="row end"><button class="btn" id="btn-save-sources" type="button">保存音源</button></div>
       </section>
 
+      <section class="card" id="card-audio">
+        <header class="card-head">
+          <h2>音效与频谱</h2>
+          <span class="tag">EQ · 空间感</span>
+        </header>
+        <p class="card-desc">三段均衡、空间音效和频谱样式只影响本机播放（同一实例的曲库流），不会写回文件。</p>
+        <div class="eq-bands" id="eq-bands">
+          <div class="eq-band" data-band="low">
+            <label for="eq-low">低音<em>220 Hz</em></label>
+            <input type="range" id="eq-low" class="eq-range" min="-12" max="12" step="0.5" value="0" aria-label="低音增益（dB）">
+            <div class="eq-num"><input type="number" id="eq-low-num" min="-12" max="12" step="0.5" value="0" aria-label="低音增益数值"><span>dB</span></div>
+          </div>
+          <div class="eq-band" data-band="mid">
+            <label for="eq-mid">中音<em>1.1 kHz</em></label>
+            <input type="range" id="eq-mid" class="eq-range" min="-12" max="12" step="0.5" value="0" aria-label="中音增益（dB）">
+            <div class="eq-num"><input type="number" id="eq-mid-num" min="-12" max="12" step="0.5" value="0" aria-label="中音增益数值"><span>dB</span></div>
+          </div>
+          <div class="eq-band" data-band="high">
+            <label for="eq-high">高音<em>4.2 kHz</em></label>
+            <input type="range" id="eq-high" class="eq-range" min="-12" max="12" step="0.5" value="0" aria-label="高音增益（dB）">
+            <div class="eq-num"><input type="number" id="eq-high-num" min="-12" max="12" step="0.5" value="0" aria-label="高音增益数值"><span>dB</span></div>
+          </div>
+        </div>
+        <div class="field-row">
+          <label for="in-space">空间音效（混响 / 环绕感）</label>
+          <select id="in-space" class="select">
+            <option value="off">关闭（原声）</option>
+            <option value="room">录音棚 · 干爽近场</option>
+            <option value="ktv">KTV · 包厢短混响 + 拖尾回声</option>
+            <option value="hall">音乐厅 · 长混响</option>
+            <option value="mall">商场 · 明亮开阔</option>
+            <option value="square">广场 · 户外大空间</option>
+            <option value="stadium">体育场 · 最长混响</option>
+          </select>
+          <p class="tiny" id="space-hint">混响由程序实时生成脉冲响应，不下载任何采样；只有本机曲库流会走这条链。</p>
+        </div>
+        <div class="field-row">
+          <label for="in-viz">频谱样式</label>
+          <select id="in-viz" class="select">
+            <option value="bars">竖条（默认）</option>
+            <option value="mirror">镜像 · 从中间向上下</option>
+            <option value="dots">圆点 · 呼吸感</option>
+            <option value="bands3">三段 · 低 / 中 / 高</option>
+          </select>
+        </div>
+        <div class="row end">
+          <button class="btn ghost" id="btn-eq-reset" type="button">全部归零</button>
+        </div>
+      </section>
+
       <section class="card">
         <header class="card-head"><h2>访问与运行</h2></header>
         <div class="kv" id="server-kv"></div>
@@ -478,6 +588,19 @@
   <div id="foot-links" class="foot-links"></div>
 </footer>
 
+<!-- 多选后浮出的操作条 -->
+<div class="pick-bar" id="pick-bar" hidden>
+  <span id="pick-count">已选 0 首</span>
+  <button class="btn" id="pick-add" type="button">添加到播放列表</button>
+  <button class="btn ghost" id="pick-play" type="button">播放所选</button>
+  <button class="ico" id="pick-clear" type="button" aria-label="取消选择">
+    <svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6l-12 12"/></svg>
+  </button>
+</div>
+
+<!-- 拖拽时底部浮出的列表船坞 -->
+<div class="drop-dock" id="drop-dock" hidden></div>
+
 <div class="toast" id="toast" hidden></div>
 
 <!-- 通用弹层：候选歌词 / 更多操作 -->
@@ -497,6 +620,7 @@
 <script src="/i18n.js"></script>
 <script src="/lyrics.js"></script>
 <script src="/player.js"></script>
+<script src="/playlists.js"></script>
 <script src="/app.js"></script>
 </body>
 </html>

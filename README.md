@@ -29,6 +29,7 @@ A local-first audio/video player: scan your media folders → match lyrics and s
 - Local audio and video: MP3/FLAC/M4A/AAC/OGG/OPUS/WAV/APE… and MP4/MKV/WEBM/MOV/AVI…
 - HTTP Range streaming (scrubbing video, play-while-loading), cover art read from tags and cached
 - Play queue, previous/next, ±10s, speed, volume, fullscreen, mini player bar
+- **Playlists (v1.9.0)**: build them from the library (multi-select, drag, right-click), import the macOS Music app library or XML/M3U, then play a whole list or start from any row — see "Playlists, sound shaping, and karaoke lyrics" below
 - **Paged library list**: the page loads 300 tracks at a time; a "Load more" button at the bottom (or just scrolling near the end) pulls the next page, so a library of a few thousand tracks is fully reachable instead of being cut off at the first few hundred
 - **"Rescan" now waits for the scan to actually finish**: the button polls the scan status, then refreshes and reports what changed — if new files were found the list switches to Newest first so they are on screen immediately
 - **Tokens are entered in Settings (v1.8.3)**: no pop-ups even on a token-protected instance. When a token is missing, a banner appears with an "enter token" button that jumps to Settings → Access & runtime; "token for this browser" is kept in `localStorage` and attached to every request, while "server access token" is the actual server setting.
@@ -40,7 +41,7 @@ A local-first audio/video player: scan your media folders → match lyrics and s
 - Volume lives on the same row as the progress bar (mute button + percentage), adjustable at any width; `M` to mute, `↑/↓` in 5% steps
 - **Current lyric line always visible** just above the progress bar: the line being sung (plus translation), with dedicated text for intro/interlude and for instrumental tracks; on the library page the mini bar uses that line instead of the artist name
 - **The minimized (mini) bar is a full player**: after you switch to library/search, the bar floating at the bottom has a volume slider, previous, play/pause, next, plus a 12-bar mini spectrum; clicking the cover or title returns to the player page. Skipping tracks from the mini bar does not yank you back to the player page.
-- **Audio visualization**: a spectrum strip under the player area driven by WebAudio `AnalyserNode` (48 bars, low frequencies get more bins, peaks decay smoothly); while playing, the cover, type size and background glow breathe gently
+- **Audio visualization**: a spectrum strip under the player area driven by WebAudio `AnalyserNode` (48 bars, low frequencies get more bins, peaks decay smoothly); while playing, the cover, type size and background glow breathe gently. Since v1.9.0 the style is switchable (bars / mirror / dots / three bands) and the analyser is tapped after the EQ, so the strip shows what you actually hear
 - Drag a local file into the page to play it (not written to the library; a sibling `.lrc/.srt` is picked up too)
 
 **Lyrics / subtitles**
@@ -50,6 +51,7 @@ A local-first audio/video player: scan your media folders → match lyrics and s
 - Bilingual merge: same-timestamp lines / two files with complementary languages / two-line SRT → primary line + translation line
 - Encoding detection: UTF-8 BOM / UTF-16 / strict UTF-8 / GB18030 fallback (legacy Chinese lyrics do not turn into mojibake)
 - Per-word highlight, click-to-seek, ±0.1s manual sync, large-type mode, export LRC, manual import
+- **KTV mode (v1.9.0)**: characters light up one by one, real per-character timing when the lyric has it
 - Video subtitles rendered over the picture (Chinese primary line + translation line), font size follows the window
 
 **Search**
@@ -68,6 +70,20 @@ A local-first audio/video player: scan your media folders → match lyrics and s
 - English by default, Chinese optional (Settings → Language), `?lang=` link override — see "Language (v1.5)" below
 - Mobile: at 390px the header splits into two rows and the player bar wraps
 
+## Playlists, sound shaping, and karaoke lyrics (v1.9.0)
+
+- **Playlists live in the library, not in the browser**: `GET/POST /api/playlists`, stored as one JSON file under the cache dir (`playlists.json`, atomic temp-file + rename; a corrupt file is copied aside as `.broken` and treated as empty). A stored track is matched back to the library by id → absolute path → title+artist score, so an imported list keeps playing after a rescan changes ids. Duplicates are rejected by the same id or the same title+artist.
+- **Import from the macOS Music app** (`Import from Music`): AppleScript walks `every user playlist` read-only, with a 20-second timeout. Without macOS automation permission the toast names the exact switch (System Settings → Privacy & Security → Automation) and the fallback: Music → File → Library → Export Library… then import that XML. A plain **XML / M3U** picker sits next to it, and a list imported from a file takes the file name (`周杰伦.m3u` → 周杰伦). Re-importing a same-named list updates it in place instead of creating a twin.
+- **Normal playlist building**: "New playlist"; or ⌘/Ctrl-click (Shift-click for a range) tracks in the library — a floating bar shows how many are picked — then "Add to playlist"; or drag the selection onto the dock that slides up listing every playlist; or right-click a track → "Add to playlist…". Dropping an `.m3u/.xml` file on a playlist imports it.
+- **Play the whole list, or from any row**: the play button on a card queues every playable track in list order; clicking any row starts there and keeps the rest of the list as the queue. Rows that are not in the library are struck through and skipped rather than breaking playback.
+- **"N listening" per track**: a playing client heartbeats `POST /api/listen` every 15 seconds; the player shows `1 listening` / `2 listening` (Chinese: `1 人在听`) and the number falls back when a client stops or goes quiet for 45 seconds. It counts browsers/devices listening to that track, not plays.
+- **Three-band EQ (−12…+12 dB)**: low shelf 220 Hz / peaking 1.1 kHz Q 0.9 / high shelf 4.2 kHz, each with a slider plus a number box (typing `6.5` works; values clamp to ±12 and snap to 0.5). Edits apply live to the track already playing, and one button zeroes all three. Stored per browser.
+- **Space effects**: `off` (dry), `room` (studio near field), `ktv` (short reverb + slap echo), `hall`, `mall`, `square`, `stadium`. The impulse response is synthesised locally (seeded noise × exponential decay + three early reflections), so no sample is downloaded; wet/dry crossfades, and KTV adds a feedback delay on top.
+- **Spectrum styles**: `bars` (default), `mirror` (grows up and down from the centre), `dots`, and `bands3` — one block each for low / mid / high with labels, reading the same analyser (bins split at 18% and 62%).
+- **KTV lyrics**: a `KTV` button in the lyrics footer splits every line into single-character spans that light up one by one — real per-character timing when the lyric carries enhanced `<mm:ss.xx>` tags, otherwise an even split between the line's start and end. Unsung characters stay dim and the character being sung takes the accent glow.
+
+Two honest limits: EQ and space effects only touch streams served by the same instance (same-origin library media) — a peer stream that redirects to another host is played directly and left unmodified, because feeding a cross-origin 302 into WebAudio would mute it; and the KTV sweep is as precise as the lyric file, so a plain LRC lights up evenly rather than following the singer exactly.
+
 ## Language (v1.5)
 
 The UI ships **English by default**, with Simplified Chinese available as an alternative — the same frontend, no separate build.
@@ -75,7 +91,7 @@ The UI ships **English by default**, with Simplified Chinese available as an alt
 - **Switch**: Settings → Language → `English` / `简体中文`. The choice is stored in `localStorage` and written to the server config (`language`), so other browsers and devices follow it.
 - **Link override**: `?lang=en` / `?lang=zh` wins over the stored choice — handy for sharing a Chinese or English entry link.
 - **Config field**: `language` = `en` (default) or `zh-CN`; `POST /api/config {"language":"zh-CN"}` flips it server-side.
-- **How it works**: `web/i18n.js` holds a 338-entry phrase table keyed by the Chinese source text; `T()` replaces the longest matching phrase when the language is English, `MPI.localizeDOM()` translates the static markup in `index.html` once at boot. Content (titles, artists, lyrics, file paths) is never translated — only interface copy.
+- **How it works**: `web/i18n.js` holds a 565-entry phrase table keyed by the Chinese source text; `T()` replaces the longest matching phrase when the language is English, `MPI.localizeDOM()` translates the static markup in `index.html` once at boot. Content (titles, artists, lyrics, file paths) is never translated — only interface copy.
 - **Server messages**: API errors are Chinese on the wire and pass through the same phrase table, so toasts and empty states come out English too.
 
 ## Across instances (v1.7.0)
@@ -252,6 +268,13 @@ Lyric-related settings:
 | GET | `/api/search?q=&limit=` | Online song search |
 | GET | `/api/search/lyrics?q=` | Reverse lookup by lyric fragment (local / remote / library) |
 | GET | `/api/sources` | Current sources and their state |
+| GET/POST | `/api/playlists` | List / create playlists (body `{name,ids?,tracks?}`) |
+| GET/POST/DELETE | `/api/playlists/{id}` | Detail (each track carries `playable`) / rename or replace / delete |
+| POST/DELETE | `/api/playlists/{id}/tracks[/{track}]` | Add tracks / remove one |
+| POST | `/api/playlists/{id}/move` | Reorder (`{track,dir}` −1 up, +1 down) |
+| POST | `/api/playlists/import` | `{kind:"music"\|"xml"\|"m3u",content?,name?}` → `{ok,playlists,names,skipped}` |
+| POST | `/api/listen` | Heartbeat `{id,cid,stop?}` → `{count,total}` for the "N listening" badge |
+| GET | `/api/listeners` | Current per-track listener counts |
 | POST | `/api/pick/folder` | Native folder picker, returns `{ok,path}` (or `{ok:false,cancelled:true}`); local direct access only |
 | POST | `/api/open` | `{"id":..,"action":"reveal"|"player"}` (desktop only) |
 | GET | `/media/{id}`, `/cover/{id}` | Media stream (Range), cover art |

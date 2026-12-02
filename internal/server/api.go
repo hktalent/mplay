@@ -447,6 +447,11 @@ func contentTypes() map[string]string {
 }
 
 func (s *Server) handleMedia(w http.ResponseWriter, r *http.Request) {
+	// 允许跨源读取媒体：v1.9.0 起音效走 WebAudio，链上一旦有跨域资源且没有
+	// CORS 头，浏览器会直接静音。这里放开读权限（鉴权仍是令牌），换来的是
+	// 「同一枚令牌的几个实例之间」音效/频谱都能用。
+	w.Header().Set("Access-Control-Allow-Origin", "*")
+	w.Header().Set("Access-Control-Expose-Headers", "Content-Length, Content-Range, Accept-Ranges, Content-Type")
 	if node, id, remote := s.peerOf(w, r); remote {
 		if node == nil {
 			return
@@ -485,6 +490,7 @@ func (s *Server) handleMedia(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleCover(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Access-Control-Allow-Origin", "*")
 	if node, id, remote := s.peerOf(w, r); remote {
 		if node == nil {
 			return
