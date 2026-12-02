@@ -91,9 +91,9 @@ type Config struct {
 	// mplay-downloads，保证下载完的歌下一次扫描就在曲库里。
 	DownloadDir string `json:"downloadDir,omitempty"`
 
-	// Share 控制「默认把自己的曲库共享给同一在线池里的人」（v1.8.0，默认开）。
-	// 关掉后本实例的快照不再返回曲目，别人看不到、也点不了这里的歌；
-	// 自己仍然可以看/放别人的歌。
+	// Share 是 v1.8.0 留下的兼容字段。v2.2.8 起「在线共享」固定开启：
+	// 同一令牌下的实例总能看到/点播本机曲库与导入列表，不再提供关闭开关。
+	// 字段保留只为读写旧配置不报错，运行时恒为 true。
 	Share bool `json:"share"`
 
 	path string
@@ -192,6 +192,8 @@ func Load(path string) (*Config, error) {
 			return nil, fmt.Errorf("解析配置 %s 失败: %w", path, err)
 		}
 		cfg.path = path
+		// v2.2.8：旧的 share:false 不再生效，启动即恢复全量共享。
+		cfg.Share = true
 		if cfg.NodeID == "" {
 			cfg.NodeID = newID()
 			_ = cfg.Save()
@@ -251,6 +253,8 @@ func (c *Config) Normalize() {
 }
 
 func (c *Config) normalizeLocked() {
+	// 共享是产品行为，不是可选项；任何保存路径都写回 true。
+	c.Share = true
 	if c.Addr == "" {
 		c.Addr = "127.0.0.1:8737"
 	}
@@ -349,6 +353,8 @@ func ExpandHome(p string) string {
 
 // ApplyEnv 应用环境变量覆盖（容器/服务部署时最方便）。
 func (c *Config) ApplyEnv() {
+	// 共享固定开启，环境变量也不能关。
+	c.Share = true
 	if v := os.Getenv("MPLAY_ADDR"); v != "" {
 		c.Addr = v
 	}
@@ -369,10 +375,6 @@ func (c *Config) ApplyEnv() {
 	}
 	if v := os.Getenv("MPLAY_NODE_NAME"); v != "" {
 		c.NodeName = v
-	}
-	// MPLAY_SHARE=0 关闭「把我的曲库共享给在线池」。
-	if v := os.Getenv("MPLAY_SHARE"); v == "0" || strings.EqualFold(v, "false") {
-		c.Share = false
 	}
 	// MPLAY_PEERS：逗号分隔，每项 name=url 或只写 url
 	if v := os.Getenv("MPLAY_PEERS"); v != "" {

@@ -23,6 +23,22 @@
     }
   };
 
+  /* v2.2.8：三套主题只改 CSS token，持久化在本机。 */
+  const THEMES = ['amber', 'ocean', 'dawn'];
+  function applyTheme(name, persist) {
+    const id = THEMES.indexOf(name) >= 0 ? name : 'amber';
+    document.documentElement.dataset.theme = id;
+    if (persist) LS.set('theme', id);
+    const grid = $('theme-grid');
+    if (grid) {
+      $$('.theme-opt', grid).forEach(function (b) {
+        b.classList.toggle('is-on', b.dataset.theme === id);
+      });
+    }
+    return id;
+  }
+  applyTheme(LS.get('theme', 'amber'), false);
+
   const AUDIO_EXT = ['mp3', 'flac', 'm4a', 'm4b', 'aac', 'ogg', 'oga', 'opus', 'wav', 'ape', 'wma', 'aiff', 'aif', 'alac'];
   const VIDEO_EXT = ['mp4', 'm4v', 'mkv', 'webm', 'mov', 'avi', 'ts', 'flv', 'wmv'];
 
@@ -2621,15 +2637,10 @@
       const on = list.filter(function (p) { return p.online; }).length;
       $('tag-peers').textContent = !list.length ? T('未配置') : (on + ' / ' + list.length + T(' 在线'));
     }
-    if ($('sw-share')) {
+    if ($('share-hint')) {
       const w = c.swarm || {};
-      const on = c.share !== false;
-      $('sw-share').checked = on;
-      if ($('share-hint')) {
-        $('share-hint').textContent = on
-          ? T('正在共享：在线 ') + (w.online || 1) + T(' 台里 ') + (w.sharing || 1) + T(' 台在共享。')
-          : T('已关闭共享：别人看不到、也放不了你这台的歌；你仍能看和放别人的。');
-      }
+      $('share-hint').textContent = T('正在共享：在线 ') + (w.online || 1) + T(' 台里 ') + (w.sharing || 1) + T(' 台在共享。');
+      if ($('tag-share')) $('tag-share').textContent = T('自动共享中');
     }
     if ($('peers-hint')) {
       const list = c.peers || [];
@@ -3645,7 +3656,6 @@
     toggle('sw-kuwo', 'enableKuwo');
     toggle('sw-ai', 'aiIdentify');
     toggle('sw-ai-audio', 'aiUploadAudio');
-    toggle('sw-share', 'share');
 
     if ($('in-dl-dir') && !$('in-dl-dir').dataset.touched && S.config) {
       $('in-dl-dir').value = S.config.downloadDir || '';
@@ -4068,6 +4078,14 @@
     bindPointerGlow();
     bindLibraryPin();
     bindViewHeads();
+    const themeGrid = $('theme-grid');
+    if (themeGrid) {
+      themeGrid.addEventListener('click', function (e) {
+        const b = e.target.closest('.theme-opt');
+        if (!b) return;
+        applyTheme(b.dataset.theme, true);
+      });
+    }
     setInterval(paintSeekWave, 700);
     // 播放列表模块：注入它需要的少数几个能力，避免两个文件互相引用内部函数
     if (window.MPList) {

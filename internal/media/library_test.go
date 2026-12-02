@@ -203,3 +203,35 @@ func TestIncrementalScanReusesAndReportsChanges(t *testing.T) {
 		t.Fatalf("删除 scan-done 计数不对: %+v", last)
 	}
 }
+
+func TestPinnedExternalFileSurvivesScan(t *testing.T) {
+	root := t.TempDir()
+	extDir := t.TempDir()
+	extPath := filepath.Join(extDir, "外部导入.mp3")
+	if err := os.WriteFile(extPath, []byte("ID3\x04\x00\x00\x00\x00\x00\x00"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cache := t.TempDir()
+	lib := NewLibrary(cache, func() []string { return []string{root} })
+	e, err := lib.AddFile(extPath)
+	if err != nil {
+		t.Fatalf("AddFile: %v", err)
+	}
+	if err := lib.Scan(t.Context()); err != nil {
+		t.Fatalf("Scan: %v", err)
+	}
+	if got := lib.List(); len(got) != 1 || got[0].ID != e.ID {
+		t.Fatalf("全量扫描后应保留扫描目录外的导入文件: %+v", got)
+	}
+	// 重启后从 library.json 恢复 pinned，下一轮扫描仍不能删。
+	lib2 := NewLibrary(cache, func() []string { return []string{root} })
+	if got := lib2.List(); len(got) != 1 {
+		t.Fatalf("重启后应载入 1 条，实际 %d", len(got))
+	}
+	if err := lib2.Scan(t.Context()); err != nil {
+		t.Fatalf("Scan2: %v", err)
+	}
+	if got := lib2.List(); len(got) != 1 || got[0].ID != e.ID {
+		t.Fatalf("重启再扫描后应保留导入文件: %+v", got)
+	}
+}

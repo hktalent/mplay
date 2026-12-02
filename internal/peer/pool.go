@@ -87,9 +87,10 @@ type Pool struct {
 
 	// 本机身份：给 /api/peer/snapshot 自报家门，并用来在别人转告的名单里
 	// 认出「那是我自己」。
-	self   string
-	selfID string
-	share  bool
+	self    string
+	selfID  string
+	selfURL string // 本机监听地址（规范化成 http://host:port），用来过滤别人转告的「我自己」
+	share   bool
 
 	// discovered 是「别人转告的」对端，与 config 里的分开存，配置一变不会被清掉
 	// 又要等一轮扩散才回来。
@@ -125,6 +126,36 @@ func (p *Pool) SelfID() string {
 	return p.selfID
 }
 
+// SetSelfURL 记下本机监听地址：别人把我们的地址转告回来时，靠它认出来。
+// addr 允许是 127.0.0.1:8737 或 http://host:port 两种写法。
+func (p *Pool) SetSelfURL(addr string) {
+	addr = strings.TrimRight(strings.TrimSpace(addr), "/")
+	if addr == "" {
+		return
+	}
+	if !strings.Contains(addr, "://") {
+		addr = "http://" + addr
+	}
+	if u, err := url.Parse(addr); err == nil {
+		host := strings.ToLower(u.Hostname())
+		if host == "localhost" {
+			host = "127.0.0.1"
+		}
+		port := u.Port()
+		if port == "" {
+			if u.Scheme == "https" {
+				port = "443"
+			} else {
+				port = "80"
+			}
+		}
+		addr = u.Scheme + "://" + host + ":" + port
+	}
+	p.mu.Lock()
+	p.selfURL = addr
+	p.mu.Unlock()
+}
+
 // SetSelf 更新本机名字（配置改了 NodeName 时）。
 func (p *Pool) SetSelf(name string) {
 	p.mu.Lock()
@@ -132,11 +163,13 @@ func (p *Pool) SetSelf(name string) {
 	p.mu.Unlock()
 }
 
-// SetIdentity 更新本机的实例 ID 与「是否共享」开关。
+// SetIdentity 更新本机的实例 ID。v2.2.8 起本机始终共享，share 参数只为
+// 兼容旧调用点保留，不再能关闭共享。
 func (p *Pool) SetIdentity(id string, share bool) {
+	_ = share
 	p.mu.Lock()
 	p.selfID = id
-	p.share = share
+	p.share = true
 	p.mu.Unlock()
 }
 
@@ -288,6 +321,9 @@ func (p *Pool) mergeDiscoveredLocked(gossiped []config.Peer, selfID string) {
 		seen[u] = true
 		if !safeDiscoveredURL(u) {
 			continue
+		}
+		if p.selfURL != "" && strings.TrimRight(u, "/") == p.selfURL {
+			continue // 别人把我们自己的地址转告了回来
 		}
 		if n, ok := known[u]; ok {
 			// 已经在池子里（手写或上一轮转告的）：保留快照，只补名字。

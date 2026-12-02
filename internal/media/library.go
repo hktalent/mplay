@@ -105,6 +105,9 @@ type Library struct {
 	entries  map[string]*Entry
 	byPath   map[string]*Entry
 	dirFiles map[string][]string
+	// pinned 是扫描根目录之外、由下载/导入明确加进来的文件。扫描时保留它们，
+	// 否则下一次全量扫描会把「导入列表里的歌」当成越界条目删掉。
+	pinned   map[string]bool
 	scanned  time.Time
 	scanning atomic.Bool
 	errMsg   string
@@ -155,6 +158,7 @@ type libraryCache struct {
 	Version   int      `json:"version"`
 	ScannedAt int64    `json:"scannedAt"`
 	Entries   []*Entry `json:"entries"`
+	Pinned    []string `json:"pinned,omitempty"`
 }
 
 // NewLibrary 创建索引。dirs 是动态取媒体目录的函数（配置热改后自动生效）。
@@ -165,6 +169,7 @@ func NewLibrary(cacheDir string, dirs func() []string) *Library {
 		entries:   map[string]*Entry{},
 		byPath:    map[string]*Entry{},
 		dirFiles:  map[string][]string{},
+		pinned:    map[string]bool{},
 		scanQueue: make(chan struct{}, 1),
 	}
 	l.loadCache()
@@ -218,6 +223,11 @@ func (l *Library) loadCache() {
 		l.entries[e.ID] = e
 		l.byPath[e.Path] = e
 	}
+	for _, p := range c.Pinned {
+		if p != "" {
+			l.pinned[filepath.Clean(p)] = true
+		}
+	}
 	if c.ScannedAt > 0 {
 		l.scanned = time.Unix(c.ScannedAt, 0)
 	}
@@ -232,10 +242,15 @@ func (l *Library) SaveIndex() error {
 		entries = append(entries, &cp)
 	}
 	scanned := l.scanned
+	pinned := make([]string, 0, len(l.pinned))
+	for p := range l.pinned {
+		pinned = append(pinned, p)
+	}
 	l.mu.RUnlock()
 
 	sort.Slice(entries, func(i, j int) bool { return entries[i].Path < entries[j].Path })
-	c := libraryCache{Version: 1, ScannedAt: scanned.Unix(), Entries: entries}
+	sort.Strings(pinned)
+	c := libraryCache{Version: 1, ScannedAt: scanned.Unix(), Entries: entries, Pinned: pinned}
 	data, err := json.Marshal(c)
 	if err != nil {
 		return err
@@ -430,9 +445,13 @@ func (l *Library) Scan(ctx context.Context) error {
 
 	oldByPath := map[string]*Entry{}
 	oldDirSig := map[string]string{}
+	pinned := map[string]bool{}
 	l.mu.RLock()
 	for p, e := range l.byPath {
 		oldByPath[p] = e
+	}
+	for p := range l.pinned {
+		pinned[p] = true
 	}
 	for dir, paths := range l.dirFiles {
 		oldDirSig[dir] = lyricSig(paths)
@@ -507,6 +526,24 @@ func (l *Library) Scan(ctx context.Context) error {
 		newEntries[r.entry.ID] = r.entry
 		newByPath[r.entry.Path] = r.entry
 	}
+	// 扫描根目录外的固定条目（下载 / 导入列表）只要文件还在就继续留在曲库里。
+	for p := range pinned {
+		if _, ok := newByPath[p]; ok {
+			continue
+		}
+		st, err := os.Stat(p)
+		if err != nil || st.IsDir() {
+			delete(pinned, p) // 文件已被移走/删除，解除固定
+			continue
+		}
+		siblings := readDirPaths(filepath.Dir(p))
+		e := buildEntrySafely(p, oldByPath[p], siblings, l.cacheDir)
+		if e == nil {
+			continue
+		}
+		newEntries[e.ID] = e
+		newByPath[e.Path] = e
+	}
 	removed := 0
 	for p := range oldByPath {
 		if _, ok := newByPath[p]; !ok {
@@ -516,6 +553,8 @@ func (l *Library) Scan(ctx context.Context) error {
 
 	l.mu.Lock()
 	l.entries = newEntries
+	l.byPath = newByPath
+	l.pinned = pinned
 	l.byPath = newByPath
 	l.dirFiles = dirFiles
 	l.scanned = time.Now()
@@ -549,6 +588,21 @@ func (l *Library) emitDone(added, removed, changed, found, skipped, total int, e
 }
 
 // buildEntrySafely 保证单个文件解析失败只丢这一个条目，不影响整次扫描。
+// readDirPaths 列出目录里的普通文件绝对路径，给扫描根目录外的固定条目找同名歌词用。
+func readDirPaths(dir string) []string {
+	ents, err := os.ReadDir(dir)
+	if err != nil {
+		return nil
+	}
+	out := make([]string, 0, len(ents))
+	for _, de := range ents {
+		if de.Type().IsRegular() {
+			out = append(out, filepath.Join(dir, de.Name()))
+		}
+	}
+	return out
+}
+
 func buildEntrySafely(path string, old *Entry, siblings []string, cacheDir string) (e *Entry) {
 	defer func() {
 		if r := recover(); r != nil {
@@ -959,6 +1013,7 @@ func (l *Library) AddFile(path string) (Entry, error) {
 	l.mu.Lock()
 	l.entries[e.ID] = e
 	l.byPath[abs] = e
+	l.pinned[abs] = true
 	found := false
 	for _, p := range l.dirFiles[dir] {
 		if p == abs {

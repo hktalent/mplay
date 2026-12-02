@@ -34,7 +34,7 @@ import (
 )
 
 // version 可在构建时用 -ldflags "-X main.version=..." 覆盖。
-var version = "2.2.7"
+var version = "2.2.8"
 
 type stringList []string
 
@@ -117,6 +117,7 @@ func main() {
 		}
 	}
 	peers := peer.New(nodeName, strings.TrimSpace(cfg.AuthToken))
+	peers.SetSelfURL(cfg.Addr)
 	peers.SetPeers(cfg.Peers)
 	peers.SetIdentity(cfg.NodeID, cfg.Share)
 

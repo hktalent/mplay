@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"sort"
 	"strconv"
@@ -19,6 +20,82 @@ import (
 )
 
 // ---------- 播放列表 ----------
+
+// ensureImportedTrack 把「导入列表里、但不在扫描目录下」的本地文件补进曲库。
+// v2.2.8：这些歌也要能本地播放、并且随 P2P 快照共享出去，而不是只显示
+// 「不在曲库」；AddFile 会把路径固定下来，下一次全量扫描不会再删掉。
+func (s *Server) ensureImportedTrack(t *playlists.Track) bool {
+	if t == nil || strings.TrimSpace(t.Path) == "" || s.o.Lib == nil {
+		return false
+	}
+	abs, err := filepath.Abs(t.Path)
+	if err != nil {
+		return false
+	}
+	abs = filepath.Clean(abs)
+	if _, ok := s.o.Lib.FindByPath(abs); ok {
+		return false
+	}
+	if media.KindForExt(filepath.Ext(abs)) == "" {
+		return false
+	}
+	st, err := os.Stat(abs)
+	if err != nil || st.IsDir() {
+		return false
+	}
+	// 曲库里已经有一份同名、同歌手、同字节数的文件：不再加第二行。
+	// 列表仍按歌名+歌手对回那条，播放和共享都不受影响。
+	kind := media.KindForExt(filepath.Ext(abs))
+	ext := strings.ToLower(filepath.Ext(abs))
+	tags := media.ReadTags(abs, ext)
+	title := strings.TrimSpace(tags.Title)
+	artist := strings.TrimSpace(tags.Artist)
+	if title == "" {
+		ft, fa := media.ParseFilename(abs)
+		if title = strings.TrimSpace(ft); artist == "" {
+			artist = strings.TrimSpace(fa)
+		}
+	}
+	if title != "" {
+		for _, e := range s.o.Lib.List() {
+			if e.Peer == "" && e.Size == st.Size() && e.Kind == kind &&
+				strings.EqualFold(strings.TrimSpace(e.Title), title) &&
+				strings.EqualFold(strings.TrimSpace(e.Artist), artist) {
+				// 对回已有的那条，顺便把列表里的标题/歌手/ID 修正成曲库版本，
+				// 这样列表详情按 ID 就能直接播放，也不会多出一行。
+				t.ID, t.Title, t.Artist, t.Album = e.ID, e.Title, e.Artist, e.Album
+				t.Duration = e.Duration
+				return true
+			}
+		}
+	}
+	if _, err := s.o.Lib.AddFile(abs); err != nil {
+		return false
+	}
+	t.Path = abs
+	return false
+}
+
+// ensureImportedFiles 扫描所有已存列表，把能落地的本地曲目补进曲库。启动时
+// 跑一遍，老版本导入的列表也能进入 P2P 快照。
+func (s *Server) ensureImportedFiles() {
+	if s.play == nil || s.o.Lib == nil {
+		return
+	}
+	for _, p := range s.play.List() {
+		changed := false
+		for i := range p.Tracks {
+			if s.ensureImportedTrack(&p.Tracks[i]) {
+				changed = true
+			}
+		}
+		if changed {
+			if _, err := s.play.SetTracks(p.ID, p.Tracks); err != nil {
+				fmt.Printf("修正导入列表 %s 失败: %v\n", p.ID, err)
+			}
+		}
+	}
+}
 
 // playlistView 是给前端的列表概要：条目数 + 能否播放的条数。
 func (s *Server) playlistSummary(p playlists.Playlist) map[string]any {
@@ -436,6 +513,7 @@ func (s *Server) handlePlaylistImport(w http.ResponseWriter, r *http.Request) {
 		}
 		// 导入时顺手对齐曲库：能对上的直接带上 id，省掉前端二次匹配。
 		for i := range p.Tracks {
+			s.ensureImportedTrack(&p.Tracks[i])
 			if l := s.linkTrack(&p.Tracks[i]); l.ok {
 				p.Tracks[i].ID = l.entry.ID
 			}

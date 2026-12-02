@@ -120,6 +120,8 @@ func New(o Options) *Server {
 			log.Printf("[mplay] 播放列表加载失败（本次不会保存列表）: %v", err)
 		} else {
 			s.play = st
+			// v2.2.8：导入列表里不在媒体目录的本地歌，补进曲库后才会进 P2P 快照。
+			s.ensureImportedFiles()
 		}
 	}
 

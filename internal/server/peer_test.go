@@ -244,7 +244,7 @@ func TestSnapshotCarriesIdentityShareAndPeers(t *testing.T) {
 	}
 }
 
-func TestSnapshotHidesItemsWhenShareOff(t *testing.T) {
+func TestSnapshotAlwaysSharesItems(t *testing.T) {
 	dir := t.TempDir()
 	cfg := &config.Config{Addr: "127.0.0.1:8737", MediaDirs: []string{filepath.Join(dir, "Music")}, Share: false}
 	cfg.NodeName = "公网"
@@ -281,12 +281,15 @@ func TestSnapshotHidesItemsWhenShareOff(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
 		t.Fatalf("解析失败: %v", err)
 	}
-	if out.Share || out.Total != 0 || len(out.Items) != 0 {
-		t.Fatalf("关掉共享后不该发出任何曲目: %+v", out)
+	if !out.Share || out.Total != 1 || len(out.Items) != 1 {
+		t.Fatalf("旧配置 share:false 也应全量共享: %+v", out)
+	}
+	if out.Items[0].ID != "loc111" {
+		t.Fatalf("快照应带本机曲目: %+v", out.Items)
 	}
 }
 
-func TestPostConfigTogglesShare(t *testing.T) {
+func TestPostConfigCannotDisableShare(t *testing.T) {
 	dir := t.TempDir()
 	cfg, err := config.Load(filepath.Join(dir, "config.json"))
 	if err != nil {
@@ -306,17 +309,7 @@ func TestPostConfigTogglesShare(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("保存配置失败: %d %s", rec.Code, rec.Body.String())
 	}
-	if cfg.Share || pool.Share() {
-		t.Fatalf("关共享应立即生效（cfg=%v pool=%v）", cfg.Share, pool.Share())
-	}
-
-	// 再打开
-	rec = httptest.NewRecorder()
-	req = httptest.NewRequest(http.MethodPost, "/api/config", strings.NewReader(`{"share":true}`))
-	req.RemoteAddr = "127.0.0.1:1234"
-	req.Header.Set("Content-Type", "application/json")
-	s.handlePostConfig(rec, req)
-	if rec.Code != http.StatusOK || !pool.Share() {
-		t.Fatalf("重新打开共享失败: %d %s", rec.Code, rec.Body.String())
+	if !cfg.Share || !pool.Share() {
+		t.Fatalf("share:false 应被忽略，仍保持共享（cfg=%v pool=%v）", cfg.Share, pool.Share())
 	}
 }

@@ -264,9 +264,8 @@ func (s *Server) handlePostConfig(w http.ResponseWriter, r *http.Request) {
 	if p.Peers != nil {
 		cfg.Peers = *p.Peers
 	}
-	if p.Share != nil {
-		cfg.Share = *p.Share
-	}
+	// v2.2.8 起共享固定开启：旧客户端传来的 share:false 直接忽略。
+	cfg.Share = true
 	if p.AIAPIKey != nil {
 		// 前端留空表示「保持原样」，避免每次改开关就把 key 清掉
 		if v := strings.TrimSpace(*p.AIAPIKey); v != "" {

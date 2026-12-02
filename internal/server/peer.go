@@ -21,14 +21,21 @@ import (
 // 那条」再往外发，否则 A↔B 互指会把条目翻倍。
 func (s *Server) handlePeerSnapshot(w http.ResponseWriter, r *http.Request) {
 	name := s.nodeName()
-	share := s.o.Peers == nil || s.o.Peers.Share()
-	out := make([]media.Entry, 0, 0)
-	if share {
-		items := s.o.Lib.List()
-		out = make([]media.Entry, 0, len(items))
-		for _, e := range items {
-			out = append(out, redactEntry(e, false))
+	// v2.2.8：共享固定开启。旧配置里的 share:false 不再能把曲库藏起来；
+	// 导入列表能对回曲库的曲目本来就在 Lib 里，因此也随快照一起发出。
+	share := true
+	items := s.o.Lib.List()
+	out := make([]media.Entry, 0, len(items))
+	seen := make(map[string]bool, len(items))
+	for _, e := range items {
+		// 同一份文件可能同时出现在扫描目录和导入列表的旧路径里；对外只发一条，
+		// 对端按歌名 + 歌手 + 字节数 + 类型去重，不会看到两行。
+		k := dedupeKey(e)
+		if seen[k] {
+			continue
 		}
+		seen[k] = true
+		out = append(out, redactEntry(e, false))
 	}
 	// peers 是本机手写的名单，随快照发出去实现一跳扩散；不转发「别人转告的」
 	// 那批，免得一条链无限放大。
