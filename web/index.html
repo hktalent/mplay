@@ -63,22 +63,42 @@
     </div>
 
     <div class="stat-tiles" id="lib-tiles" role="group" aria-label="曲库概览与筛选">
-      <button class="tile is-on" type="button" data-filter="all">
-        <b id="st-total">–</b>
-        <span>全部<em>总音视频</em></span>
-      </button>
-      <button class="tile" type="button" data-filter="audio">
-        <b id="st-audio">–</b>
-        <span>音频<em>总音频</em></span>
-      </button>
-      <button class="tile" type="button" data-filter="lyric">
-        <b id="st-lyric">–</b>
-        <span>有歌词<em>音频带词</em></span>
-      </button>
-      <button class="tile" type="button" data-filter="pending">
-        <b id="st-pending">–</b>
-        <span>待配歌词<em>音频缺词</em></span>
-      </button>
+      <div class="tile is-on" data-filter="all">
+        <button class="tile-main" type="button" data-filter="all">
+          <b id="st-total">–</b>
+          <span>全部<em>总音视频</em></span>
+        </button>
+        <button class="tile-play" type="button" data-play="all" data-collection="全部" aria-label="播放全部" title="按当前筛选播放这个集合">
+          <svg viewBox="0 0 24 24"><path d="M8 5.5l10 6.5-10 6.5z"/></svg>
+        </button>
+      </div>
+      <div class="tile" data-filter="audio">
+        <button class="tile-main" type="button" data-filter="audio">
+          <b id="st-audio">–</b>
+          <span>音频<em>总音频</em></span>
+        </button>
+        <button class="tile-play" type="button" data-play="audio" data-collection="音频" aria-label="播放全部音频" title="播放全部音频">
+          <svg viewBox="0 0 24 24"><path d="M8 5.5l10 6.5-10 6.5z"/></svg>
+        </button>
+      </div>
+      <div class="tile" data-filter="lyric">
+        <button class="tile-main" type="button" data-filter="lyric">
+          <b id="st-lyric">–</b>
+          <span>有歌词<em>音频带词</em></span>
+        </button>
+        <button class="tile-play" type="button" data-play="lyric" data-collection="有歌词" aria-label="播放全部有歌词的音频" title="播放全部有歌词的音频">
+          <svg viewBox="0 0 24 24"><path d="M8 5.5l10 6.5-10 6.5z"/></svg>
+        </button>
+      </div>
+      <div class="tile" data-filter="pending">
+        <button class="tile-main" type="button" data-filter="pending">
+          <b id="st-pending">–</b>
+          <span>待配歌词<em>音频缺词</em></span>
+        </button>
+        <button class="tile-play" type="button" data-play="pending" data-collection="待配歌词" aria-label="播放全部待配歌词的音频" title="播放全部待配歌词的音频">
+          <svg viewBox="0 0 24 24"><path d="M8 5.5l10 6.5-10 6.5z"/></svg>
+        </button>
+      </div>
     </div>
 
     <div class="toolbar">
@@ -512,6 +532,39 @@
           <input id="in-dl-dir" type="text" placeholder="下载的歌会直接进曲库" spellcheck="false">
         </div>
         <div class="row end"><button class="btn ghost" id="btn-save-dl" type="button">保存下载目录</button></div>
+      </section>
+
+      <section class="card" id="card-crawl">
+        <header class="card-head">
+          <h2>酷我爬虫（后台异步）</h2>
+          <span class="tag">kuwo.cn · 分片 ≤30MiB</span>
+        </header>
+        <p class="card-desc">后台异步调用酷我搜索接口（www.kuwo.cn 站内搜索用的同一套），把曲名/歌手/专辑/时长/封面攒成 JSONL 分片。写满 30MiB 自动换下一片，单片永不超过上限；抓取和播放互不阻塞。</p>
+        <div class="kv crawl-status">
+          <div class="k">状态</div><div class="v" id="crawl-state">—</div>
+          <div class="k">当前关键词</div><div class="v" id="crawl-query">—</div>
+          <div class="k">已保存</div><div class="v" id="crawl-saved">0</div>
+          <div class="k">分片</div><div class="v" id="crawl-shards">0</div>
+          <div class="k">库目录</div><div class="v" id="crawl-dir">—</div>
+        </div>
+        <div id="crawl-shard-list" class="crawl-shards"></div>
+        <div class="field-row">
+          <label for="in-crawl-q">关键词（留空 = 内置歌手与曲风种子）</label>
+          <textarea id="in-crawl-q" rows="3" spellcheck="false" placeholder="周杰伦&#10;林俊杰&#10;邓紫棋"></textarea>
+        </div>
+        <div class="field-row">
+          <label for="in-crawl-pages">每个关键词翻页数（1–20）</label>
+          <input id="in-crawl-pages" type="number" min="1" max="20" value="3">
+        </div>
+        <div class="field-row">
+          <label for="in-crawl-max">最多保存条数</label>
+          <input id="in-crawl-max" type="number" min="0" max="500000" step="1000" value="20000">
+        </div>
+        <div class="row end">
+          <button class="btn ghost" id="btn-crawl-refresh" type="button">刷新状态</button>
+          <button class="btn ghost" id="btn-crawl-stop" type="button">停止</button>
+          <button class="btn" id="btn-crawl-start" type="button">开始后台抓取</button>
+        </div>
       </section>
 
       <section class="card" id="card-fx">

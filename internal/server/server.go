@@ -11,11 +11,13 @@ import (
 	"mime"
 	"net/http"
 	"path"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/hktalent/mplay/internal/config"
+	"github.com/hktalent/mplay/internal/crawl"
 	"github.com/hktalent/mplay/internal/favorites"
 	"github.com/hktalent/mplay/internal/lyrics"
 	"github.com/hktalent/mplay/internal/media"
@@ -44,6 +46,9 @@ type Server struct {
 	o     Options
 	mux   *http.ServeMux
 	start time.Time
+
+	// crawl 是后台酷我爬虫（v2.1.1）；nil 表示未启用。
+	crawl *crawl.Crawler
 
 	// cfgMu 串行化配置写入：配置对象在内存里共享，并发 POST 会互相覆盖。
 	cfgMu sync.Mutex
@@ -99,6 +104,11 @@ func New(o Options) *Server {
 		} else {
 			s.fav = f
 		}
+		if cw, err := crawl.New(filepath.Join(o.Lib.CacheDir(), "kuwo-db"), o.Search); err != nil {
+			log.Printf("[mplay] 爬虫分片库加载失败（后台抓取不可用）: %v", err)
+		} else {
+			s.crawl = cw
+		}
 		if st, err := playlists.New(o.Lib.CacheDir()); err != nil {
 			log.Printf("[mplay] 播放列表加载失败（本次不会保存列表）: %v", err)
 		} else {
@@ -142,6 +152,10 @@ func New(o Options) *Server {
 	s.mux.HandleFunc("GET /api/peer/probe", s.handlePeerProbe)
 	s.mux.HandleFunc("GET /api/stats", s.handleStats)
 	// 播放列表 + 导入
+	s.mux.HandleFunc("GET /api/crawl/status", s.handleCrawlStatus)
+	s.mux.HandleFunc("POST /api/crawl/start", s.handleCrawlStart)
+	s.mux.HandleFunc("POST /api/crawl/stop", s.handleCrawlStop)
+
 	s.mux.HandleFunc("GET /api/playlists", s.handlePlaylists)
 	s.mux.HandleFunc("POST /api/playlists", s.handlePlaylistCreate)
 	s.mux.HandleFunc("POST /api/playlists/import", s.handlePlaylistImport)

@@ -141,12 +141,6 @@ func (s *Searcher) ResolveKuwo(ctx context.Context, rid string) (string, error) 
 
 // searchKuwo 调酷我搜索接口。失败只影响这一个源，不影响其它音源。
 func (s *Searcher) searchKuwo(ctx context.Context, q string, limit int) ([]Result, error) {
-	v := url.Values{}
-	v.Set("all", q)
-	v.Set("ft", "music")
-	v.Set("itemset", "web_2013")
-	v.Set("client", "kt")
-	v.Set("pn", "0")
 	rn := limit * 2
 	if rn < 10 {
 		rn = 10
@@ -154,6 +148,32 @@ func (s *Searcher) searchKuwo(ctx context.Context, q string, limit int) ([]Resul
 	if rn > 60 {
 		rn = 60
 	}
+	out, _, err := s.searchKuwoPage(ctx, q, 0, rn, limit)
+	return out, err
+}
+
+// SearchKuwoPage 是给后台爬虫用的分页入口：page 从 0 开始，rn 是每页条数
+// （酷我上限 60）。返回的 total 是接口自报的总条数，用来判断是否已经翻到底。
+func (s *Searcher) SearchKuwoPage(ctx context.Context, q string, page, rn int) ([]Result, int, error) {
+	if page < 0 {
+		page = 0
+	}
+	if rn < 10 {
+		rn = 10
+	}
+	if rn > 60 {
+		rn = 60
+	}
+	return s.searchKuwoPage(ctx, q, page, rn, rn)
+}
+
+func (s *Searcher) searchKuwoPage(ctx context.Context, q string, page, rn, limit int) ([]Result, int, error) {
+	v := url.Values{}
+	v.Set("all", q)
+	v.Set("ft", "music")
+	v.Set("itemset", "web_2013")
+	v.Set("client", "kt")
+	v.Set("pn", strconv.Itoa(page))
 	v.Set("rn", strconv.Itoa(rn))
 	v.Set("rformat", "json")
 	v.Set("encoding", "utf8")
@@ -163,19 +183,23 @@ func (s *Searcher) searchKuwo(ctx context.Context, q string, limit int) ([]Resul
 		"Accept":     "*/*",
 	}, 8<<20)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	root, err := parseKuwo(body)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	m, ok := root.(map[string]any)
 	if !ok {
-		return nil, fmt.Errorf("酷我返回结构异常")
+		return nil, 0, fmt.Errorf("酷我返回结构异常")
+	}
+	total := 0
+	if v := kstr(m, "TOTAL"); v != "" {
+		total, _ = strconv.Atoi(v)
 	}
 	if msg := kstr(m, "SHOW"); msg == "0" && kstr(m, "TOTAL") == "" {
 		// 有些地区会返回空壳；不算错误，交给上层显示「没有结果」。
-		return nil, nil
+		return nil, 0, nil
 	}
 	list, _ := m["abslist"].([]any)
 	out := make([]Result, 0, len(list))
@@ -220,7 +244,7 @@ func (s *Searcher) searchKuwo(ctx context.Context, q string, limit int) ([]Resul
 	if len(out) > limit {
 		out = out[:limit]
 	}
-	return out, nil
+	return out, total, nil
 }
 
 // getRaw 取一段文本响应（限制体积），统一 UA 与超时由调用方 ctx 控制。

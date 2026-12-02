@@ -1488,6 +1488,23 @@
     return card;
   }
 
+  // 首页四个统计块上的 ▶：把该集合一次取回来当播放队列（最多 300 条），
+  // 不依赖当前已加载的那一页，所以「全部」也能从第一首开始连播。
+  async function playCollection(filter, label) {
+    const params = new URLSearchParams();
+    params.set('filter', filter || 'all');
+    params.set('limit', '300');
+    if (S.sort) params.set('sort', S.sort);
+    try {
+      const data = await api('/api/library?' + params.toString());
+      const items = (data && data.items) || [];
+      if (!items.length) { toast(T('这个集合里还没有歌')); return; }
+      const queue = items.map(itemFromEntry);
+      playItem(queue[0], queue, 0);
+      toast(T('播放集合：') + (label ? T(label) : '') + T(' · ') + queue.length + T(' 首'));
+    } catch (e) { toastErr(e); }
+  }
+
   // 直接播一条曲库里已有的条目（搜索页不依赖曲库页的 S.lib.items）。
   function playLibraryEntry(e, list) {
     const queue = (list || [e]).map(itemFromEntry);
@@ -1930,8 +1947,75 @@
     renderSettingsDirs();
   }
 
+  /* ── 酷我爬虫（v2.1.1）──────────────────────────────
+     后端 Start 立刻返回，这里只负责轮询状态和展示分片。 */
+  let crawlTimer = 0;
+  function fmtBytes(n) {
+    n = Number(n) || 0;
+    if (n >= 1 << 30) return (n / (1 << 30)).toFixed(2) + ' GB';
+    if (n >= 1 << 20) return (n / (1 << 20)).toFixed(1) + ' MB';
+    if (n >= 1024) return (n / 1024).toFixed(0) + ' KB';
+    return n + ' B';
+  }
+  function paintCrawl(st) {
+    if (!st || st.supported === false) {
+      if ($('crawl-state')) $('crawl-state').textContent = T('未启用');
+      return;
+    }
+    const store = st.store || {};
+    const shards = store.shards || [];
+    if ($('crawl-state')) {
+      $('crawl-state').textContent = st.running
+        ? T('抓取中') + ' · ' + (st.queryIndex || 0) + '/' + (st.queryTotal || 0) + T(' 关键词')
+        : (st.finishNote ? T('已结束') + ' · ' + T(st.finishNote) : T('空闲'));
+    }
+    if ($('crawl-query')) {
+      $('crawl-query').textContent = st.query
+        ? st.query + ' · ' + T('第 ') + (st.page || 0) + '/' + (st.pages || 0) + T(' 页')
+        : '—';
+    }
+    if ($('crawl-saved')) {
+      $('crawl-saved').textContent = (st.saved || 0) + ' / ' + (st.fetched || 0) +
+        (st.skipped ? ' · ' + T('去重 ') + st.skipped : '') + (st.errors ? ' · ' + T('错误 ') + st.errors : '');
+    }
+    if ($('crawl-shards')) {
+      $('crawl-shards').textContent = shards.length + T(' 片 · ') + fmtBytes(store.bytes || 0) +
+        ' / ' + fmtBytes(store.maxBytes || 0) + T('（单片上限）');
+    }
+    if ($('crawl-dir')) $('crawl-dir').textContent = store.total != null
+      ? (T('共 ') + store.total + T(' 条 · ') + (store.dir || '')) : '—';
+    const list = $('crawl-shard-list');
+    if (list) {
+      list.innerHTML = '';
+      shards.slice().reverse().forEach(function (sh) {
+        const row = document.createElement('div');
+        row.className = 'crawl-shard' + (sh.full ? ' is-full' : '');
+        row.innerHTML = '<span class="name">' + esc(sh.name) + '</span>' +
+          '<span class="bytes">' + fmtBytes(sh.bytes) + '</span>' +
+          '<span class="count">' + (sh.count || 0) + T(' 条') + '</span>';
+        list.appendChild(row);
+      });
+    }
+    const start = $('btn-crawl-start');
+    const stop = $('btn-crawl-stop');
+    if (start) start.disabled = !!st.running;
+    if (stop) stop.disabled = !st.running;
+  }
+  async function refreshCrawl() {
+    try { paintCrawl(await api('/api/crawl/status')); } catch (e) { /* 轮询失败静默 */ }
+  }
+  function startCrawlPoll() {
+    if (crawlTimer) return;
+    refreshCrawl();
+    crawlTimer = setInterval(function () {
+      if (S.view !== 'settings') { clearInterval(crawlTimer); crawlTimer = 0; return; }
+      refreshCrawl();
+    }, 2000);
+  }
+
   function renderSettings() {
     const c = S.config || {};
+    startCrawlPoll();
     $('settings-sub').textContent = c.version
       ? 'v' + c.version + ' · ' + (c.platform || '') + (c.desktop ? T(' · 桌面模式') : T(' · Web 模式'))
       : T('媒体目录、歌词源与桌面能力');
@@ -2366,8 +2450,14 @@
     $$('#lib-filters .chip').forEach(function (c) {
       c.addEventListener('click', function () { applyFilter(c.dataset.filter); });
     });
-    $$('#lib-tiles .tile').forEach(function (t) {
+    $$('#lib-tiles .tile-main').forEach(function (t) {
       t.addEventListener('click', function () { applyFilter(t.dataset.filter); });
+    });
+    $$('#lib-tiles .tile-play').forEach(function (b) {
+      b.addEventListener('click', function (ev) {
+        ev.stopPropagation();
+        playCollection(b.dataset.play, b.dataset.collection);
+      });
     });
 
     // 滚动到接近底部自动加载下一页（曲库上千条时不用一直点按钮）
@@ -2695,6 +2785,31 @@
       });
     });
     if ($('btn-open-fx')) $('btn-open-fx').addEventListener('click', function () { window.MPFX.open(); });
+
+    // 酷我爬虫
+    if ($('btn-crawl-start')) $('btn-crawl-start').addEventListener('click', async function () {
+      const btn = this;
+      btn.disabled = true;
+      try {
+        const q = ($('in-crawl-q') && $('in-crawl-q').value || '').trim();
+        await api('/api/crawl/start', { method: 'POST', body: {
+          queries: q,
+          pages: Number($('in-crawl-pages') && $('in-crawl-pages').value) || 3,
+          max: Number($('in-crawl-max') && $('in-crawl-max').value) || 20000
+        } });
+        toast(T('爬虫已在后台启动'));
+        refreshCrawl();
+        startCrawlPoll();
+      } catch (e) { toastErr(e); btn.disabled = false; }
+    });
+    if ($('btn-crawl-stop')) $('btn-crawl-stop').addEventListener('click', async function () {
+      try {
+        await api('/api/crawl/stop', { method: 'POST', body: {} });
+        toast(T('已请求停止，当前请求结束后退出'));
+        refreshCrawl();
+      } catch (e) { toastErr(e); }
+    });
+    if ($('btn-crawl-refresh')) $('btn-crawl-refresh').addEventListener('click', function () { refreshCrawl(); });
     if ($('btn-eq-reset')) {
       $('btn-eq-reset').addEventListener('click', function () {
         saveEQ({ low: 0, mid: 0, high: 0 });

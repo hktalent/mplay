@@ -308,12 +308,32 @@ h1 { margin: 0; font-size: clamp(24px, 2.4vw, 30px); letter-spacing: -0.02em; fo
   gap: 10px; margin: 4px 0 14px;
 }
 .tile {
-  display: flex; align-items: baseline; gap: 10px;
-  text-align: left; padding: 12px 14px;
+  display: flex; align-items: stretch; gap: 0;
+  text-align: left; padding: 0;
   border-radius: 14px; border: 1px solid var(--line);
   background: linear-gradient(180deg, rgba(255, 255, 255, 0.045), rgba(255, 255, 255, 0.012));
   color: var(--muted); transition: border-color 0.15s, background 0.15s, transform 0.15s;
 }
+.tile-main {
+  display: flex; align-items: baseline; gap: 10px; flex: 1 1 auto; min-width: 0;
+  padding: 12px 12px 12px 14px;
+  background: transparent; border: 0; color: inherit; cursor: pointer;
+  text-align: left; border-radius: 14px 0 0 14px;
+}
+.tile-main:hover { background: rgba(255, 255, 255, 0.035); }
+.tile-play {
+  flex: 0 0 auto; align-self: center; display: grid; place-items: center;
+  width: 32px; height: 32px; margin: 0 8px 0 2px; padding: 0;
+  border-radius: 10px; border: 1px solid var(--line-strong);
+  background: rgba(255, 255, 255, 0.03); color: var(--muted); cursor: pointer;
+  transition: border-color 0.15s, color 0.15s, background 0.15s, transform 0.15s;
+}
+.tile-play svg { width: 16px; height: 16px; fill: currentColor; stroke: none; }
+.tile-play:hover {
+  border-color: rgba(255, 154, 77, 0.65); color: var(--accent);
+  background: rgba(255, 154, 77, 0.12); transform: scale(1.04);
+}
+.tile-play:active { transform: scale(0.96); }
 .tile:hover { border-color: var(--line-strong); background: rgba(255, 255, 255, 0.06); }
 .tile.is-on {
   border-color: rgba(255, 154, 77, 0.55);
@@ -1466,3 +1486,21 @@ body.pick-on #lib-list, body.pick-on #sr-list, body.pick-on #track-list { paddin
 /* 音效面板里的原生控件统一品牌色（默认蓝色太跳） */
 .fx-panel input[type="range"], .fx-panel input[type="checkbox"] { accent-color: var(--accent); }
 .fx-panel .fx-range input[type="range"] { height: 20px; }
+
+/* ── v2.1.1 爬虫分片库 ─────────────────────────────── */
+.crawl-status { margin-bottom: 6px; }
+.crawl-shards {
+  display: flex; flex-direction: column; gap: 4px;
+  max-height: 168px; overflow-y: auto; margin: 2px 0 10px;
+}
+.crawl-shard {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: 10px; align-items: center;
+  padding: 6px 10px; border-radius: 9px;
+  border: 1px solid var(--line); font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.crawl-shard .name { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.crawl-shard .bytes { color: var(--dim); }
+.crawl-shard .count { color: var(--muted); }
+.crawl-shard.is-full { border-color: rgba(255, 154, 77, 0.35); }

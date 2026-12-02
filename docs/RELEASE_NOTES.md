@@ -1,3 +1,45 @@
+## v2.1.1 · 统计瓦片一键连播 + 酷我后台爬虫分片库
+
+### 改了什么
+
+首页统计瓦片加播放按钮
+- `#lib-tiles` 由「整块可点」改成「容器 + 两个按钮」：`button.tile-main` 仍是点击筛选，
+  右侧新增 `button.tile-play`（▶）把该集合直接当播放队列。四个集合都能连播：
+  全部 / 音频 / 有歌词 / 待配歌词。
+- 播放走 `GET /api/library?filter=<集合>&limit=300&sort=<当前排序>`，取回后
+  用 `playItem` 起播第一首、其余进队列，toast 显示「播放集合：X · N 首」；
+  空集合提示「这个集合里还没有歌」。
+- 外层仍是 `div.tile`，`syncFilters` 的 `is-on` 高亮与键盘焦点不受影响。
+
+酷我爬虫（后台异步，`internal/crawl`）
+- 数据源仍是 `search.kuwo.cn/r.s`（www.kuwo.cn 站内搜索用的同一套；`api/www` 需要
+  `kw_token`，不可用）。分页由 `music.SearchKuwoPage(ctx,q,page,rn)` 提供。
+- 48 个内置种子关键词（歌手 + 曲风 + 语种），也可在设置页自己填，一行一个。
+- 每条记录只落稳定字段：`rid/title/artist/album/duration/cover/query/at`。
+- 分片库：`<cache>/kuwo-db/kuwo-0001.jsonl` …，单片硬上限 30MiB（31457280 字节）；
+  写入前先算 `size+len(line)`，超了就滚动下一片，单片永不超过上限。
+  `_index.json` 记录 `{version,next,count,shards}`，每 200 条落一次，`Close()` 必落。
+- 去重：启动时把已有分片的 `rid` 全部读进内存，跨重启去重；上次抓过的歌不会重复落盘。
+- 重启接续：若最后一片没写满，直接追加它，不再每启动一次就开新片。
+- 起停：`POST /api/crawl/start`（`queries/pages/max/delayMs`，冲突回 409）、
+  `POST /api/crawl/stop`、`GET /api/crawl/status`；未启用时 status 回 `{supported:false}`。
+- 设置页新增「酷我爬虫」卡片：状态、当前关键词与页码、已存/抓取/去重/错误、
+  分片列表（每片字节与条数）、库目录、关键词/页数/上限输入与刷新·停止·开始按钮。
+  2 秒轮询，离开设置页自动停表。
+
+### 验证
+- `go test ./...` 全绿（新增 `internal/crawl` 的轮转/去重/重开追加/关键词清洗/Stop 用例）。
+- 真实 Chrome：四个瓦片 ▶ 均可起播（toast 4 / 4 / 1 / 3 首），文字切换英文正常，
+  390×844 窄屏瓦片 2×2 与爬虫卡片无横向溢出。
+- 真实酷我：`周杰伦,花海`、`林俊杰,陈奕迅,邓紫棋`、`薛之谦` 三轮抓取，落盘
+  `kuwo-0001.jsonl`(57) 与 `kuwo-0002.jsonl`(267)，`_index.json` 计数一致；
+  重启后再抓仍是两片并追加到第二片；`stop` 2 秒内 `running:false`。
+
+### 已知限制
+- 30MiB 按 MiB 计（31457280 字节），不是十进制 30,000,000。
+- 爬虫不会随服务启动自动跑，需要点「开始后台抓取」；页数 1–20、延时 ≥200ms 由后端夹紧。
+- 分片只存元信息（不含音频/歌词），没有在 UI 里做分片检索；需要时直接读 JSONL。
+
 ## v2.1.0 · 音量 0–500%、霓虹频谱、音效面板与 DSP 增强链
 
 ### 改了什么
