@@ -5,6 +5,8 @@
 package config
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -80,6 +82,15 @@ type Config struct {
 	// Peers 是同令牌的其他 mplay 实例：本地没有的歌可以直接从它们那边播。
 	Peers []Peer `json:"peers,omitempty"`
 
+	// NodeID 是本实例的稳定标识：对方靠它区分「这是谁」、避免把自己当成对端，
+	// 也用来拼远端条目的 ID 前缀（p<id8>-）。首次启动自动生成。
+	NodeID string `json:"nodeId,omitempty"`
+
+	// Share 控制「默认把自己的曲库共享给同一在线池里的人」（v1.8.0，默认开）。
+	// 关掉后本实例的快照不再返回曲目，别人看不到、也点不了这里的歌；
+	// 自己仍然可以看/放别人的歌。
+	Share bool `json:"share"`
+
 	path string
 
 	// mu 保护字段读写：/api/config 允许并发请求，配置对象是共享的。
@@ -104,9 +115,22 @@ func Default() *Config {
 		Language:            "en",
 		Sources:             []Source{},
 		AutoCacheLyrics:     true,
+		// 默认就共享：装两台以上的人不用再想「要不要开」，歌词/歌名本来就
+		// 是朋友之间互相看的东西；不乐意在设置里关掉即可。
+		Share: true,
 	}
 	cfg.path = filepath.Join(ConfigDir(), "config.json")
+	cfg.NodeID = newID()
 	return cfg
+}
+
+// newID 生成 16 位十六进制实例 ID（配置文件里看得懂、也够短）。
+func newID() string {
+	var b [8]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return fmt.Sprintf("%016x", os.Getpid())
+	}
+	return hex.EncodeToString(b[:])
 }
 
 // ConfigDir 是配置目录（~/.config/mplay 或平台等价目录）。
@@ -159,6 +183,10 @@ func Load(path string) (*Config, error) {
 			return nil, fmt.Errorf("解析配置 %s 失败: %w", path, err)
 		}
 		cfg.path = path
+		if cfg.NodeID == "" {
+			cfg.NodeID = newID()
+			_ = cfg.Save()
+		}
 	case errors.Is(err, os.ErrNotExist):
 		if err := cfg.Save(); err != nil {
 			// 配置目录不可写不算致命，继续用内存里的默认值。
@@ -332,6 +360,10 @@ func (c *Config) ApplyEnv() {
 	}
 	if v := os.Getenv("MPLAY_NODE_NAME"); v != "" {
 		c.NodeName = v
+	}
+	// MPLAY_SHARE=0 关闭「把我的曲库共享给在线池」。
+	if v := os.Getenv("MPLAY_SHARE"); v == "0" || strings.EqualFold(v, "false") {
+		c.Share = false
 	}
 	// MPLAY_PEERS：逗号分隔，每项 name=url 或只写 url
 	if v := os.Getenv("MPLAY_PEERS"); v != "" {

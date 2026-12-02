@@ -32,7 +32,8 @@ A local-first audio/video player: scan your media folders → match lyrics and s
 - **Paged library list**: the page loads 300 tracks at a time; a "Load more" button at the bottom (or just scrolling near the end) pulls the next page, so a library of a few thousand tracks is fully reachable instead of being cut off at the first few hundred
 - **"Rescan" now waits for the scan to actually finish**: the button polls the scan status, then refreshes and reports what changed — if new files were found the list switches to Newest first so they are on screen immediately
 - **Fuzzy search in the current list and the play queue**: the library toolbar box filters the loaded list as you type (no server round-trip), accepts several words in any order, and tolerates gaps — `周稻` finds 周杰伦 · 稻香. Enter widens the same query to the whole library; the play queue (More actions → Play queue) has the same search, and clicking a row jumps straight to that track
-- **One library across machines (v1.7.0)**: two mplay instances that share the same access token can be linked (`Settings → Across instances`). The list then becomes the union of both libraries — songs that only exist at home are tagged with the peer's name — and pressing play on one of those streams it **from the machine that has the file**. An `https` peer is fetched by the browser directly (no bandwidth on the machine you are browsing); a LAN-only `http` peer is proxied through that machine. When the peer drops, its rows go grey and say so instead of failing silently.
+- **One library across machines (v1.7.0)**: two or more mplay instances that share the same access token can be linked (`Settings → Across instances`). The list then becomes the union of both libraries — songs that only exist at home are tagged with the peer's name — and pressing play on one of those streams it **from the machine that has the file**. An `https` peer is fetched by the browser directly (no bandwidth on the machine you are browsing); a LAN-only `http` peer is proxied through that machine. When the peer drops, its rows go grey and say so instead of failing silently.
+- **Online count and P2P sharing, on by default (v1.8.0)**: the top bar shows `online 3 · 2 sharing`. Every instance shares its library with the others holding the same token, so anyone can see what you have and play it with one click; one switch in Settings ("Share this library with everyone online", or `MPLAY_SHARE=0`) turns it off, and turning it off only hides *your* songs — you still see and play theirs. Peer lists spread **one hop**: if A knows B and B knows C, A sees C too.
 - **Repeat modes (v1.6.2)**: one button on the player bar (and on the mini bar) cycles Repeat all → Repeat one → Play through, no repeat; the choice is remembered per browser, `R` cycles it from the keyboard, and a toast names the mode you landed on. Repeat one highlights orange with a small "1" badge, no-repeat dims the icon. Manual previous/next always moves on — only a track ending on its own follows the mode (last track stops in no-repeat, replays in repeat-one, wraps to the first track in repeat-all)
 - Volume lives on the same row as the progress bar (mute button + percentage), adjustable at any width; `M` to mute, `↑/↓` in 5% steps
 - **Current lyric line always visible** just above the progress bar: the line being sung (plus translation), with dedicated text for intro/interlude and for instrumental tracks; on the library page the mini bar uses that line instead of the artist name
@@ -93,13 +94,13 @@ Or in the UI: Settings → **Across instances (same access token)** → one `nam
 
 1. Every 45 s each instance pulls `GET /api/peer/snapshot` from its peers, authenticated with the shared token. A wrong token is reported as "token mismatch", not as an empty library.
 2. `/api/library` merges local + peer entries. A song present on both sides appears **once**, as the local copy (matched on title + artist + size, so different takes or bitrates are not folded together).
-3. Clicking a peer-only song hits `/media/p0-<peer id>`:
+3. Clicking a peer-only song hits `/media/p<first 8 of the peer instance id>-<peer item id>`:
    - peer URL is `https` → `302` to `https://peer/media/<id>?token=…`; the browser talks to that machine directly, Range requests and all, so the public box spends no bandwidth;
    - peer URL is `http` (typically a LAN box) → proxied through the current instance with Range/`206` preserved, because the page's CSP only allows external `https` media sources.
 4. Covers, `/api/track/<id>`, lyrics and lyric search follow the same split: covers redirect, the rest proxy. Track metadata is answered **from the peer snapshot**, never by replaying the peer's `/api/track`, so an absolute path from the peer cannot leak to a public browser.
 5. Peer offline → its rows stay visible but greyed with `⚠`, and clicking one shows "「家中」is offline and there is no local copy" instead of a mysterious playback failure. The last snapshot is kept, so the list does not blink empty.
 
-**Deliberate limits**: peers only come from configuration (no discovery — a public instance must not be turned into a LAN scanner); the library is a union, not a mirror (nothing is downloaded or cached locally); lyric *files* and covers are not cached on the public side; a peer must set a token, otherwise it rejects the request by design (see the security model).
+**Deliberate limits**: peers come only from configuration plus the one-hop list a peer announces about itself; announced addresses must be http/https, link-local (169.254/fe80) and 0.0.0.0 are dropped, at most 32 are kept, they expire after 10 minutes without being re-announced, and they are never re-announced (so a chain cannot grow without bound); the library is a union, not a mirror (nothing is downloaded or cached locally); lyric *files* and covers are not cached on the public side; a peer must set a token, otherwise it rejects the request by design (see the security model).
 
 ## Fuzzy search (v1.6)
 
@@ -213,7 +214,7 @@ Manual run: Actions → release → Run workflow (version number optional, draft
 | `-no-scan` | Skip the initial scan |
 | `-version` | Print version |
 
-Environment: `MPLAY_ADDR`, `MPLAY_MEDIA` (`:`-separated), `MPLAY_LAN`, `MPLAY_JAMENDO_CLIENT_ID`, `MPLAY_OS_API_KEY`, `MPLAY_TOKEN`, `MPLAY_URLBOX`, `MPLAY_TRACE=1` (debug log).
+Environment: `MPLAY_ADDR`, `MPLAY_MEDIA` (`:`-separated), `MPLAY_LAN`, `MPLAY_JAMENDO_CLIENT_ID`, `MPLAY_OS_API_KEY`, `MPLAY_TOKEN`, `MPLAY_URLBOX`, `MPLAY_SHARE=0` (stop sharing this library with online peers), `MPLAY_TRACE=1` (debug log).
 
 Config file: `~/.config/mplay/config.json`; cache: `~/.cache/mplay` (`lyrics/`, `subtitles/`, `covers/`, `library.json`).
 

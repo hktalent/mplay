@@ -1164,3 +1164,25 @@ h1 { margin: 0; font-size: clamp(24px, 2.4vw, 30px); letter-spacing: -0.02em; fo
 .detail-head { display: flex; align-items: center; justify-content: space-between; padding: 14px 16px; border-bottom: 1px solid var(--line); }
 .users-body { padding: 14px 16px; color: var(--muted); font-size: 13px; line-height: 1.7; }
 .fb-close { background: none; border: 0; color: var(--muted); font-size: 18px; }
+
+/* 顶栏的在线人数：同一枚令牌下有几台在线、几台在共享（v1.8.0） */
+.swarm-chip {
+  flex: none;
+  padding: 6px 11px;
+  font-size: 12px;
+  color: #7ee0a8;
+  border-color: rgba(126, 224, 168, 0.35);
+  white-space: nowrap;
+}
+.swarm-chip::before {
+  content: "";
+  display: inline-block;
+  width: 6px; height: 6px;
+  margin-right: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  box-shadow: 0 0 0 3px rgba(126, 224, 168, 0.12);
+  vertical-align: 1px;
+}
+.swarm-chip.is-off { color: var(--dim); border-color: var(--line); }
+.swarm-chip.is-off::before { box-shadow: none; }

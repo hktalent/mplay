@@ -395,6 +395,7 @@
     S.lib.stats = data.stats || {};
     S.lib.roots = data.roots || [];
     S.lib.peers = data.peers || [];
+    S.lib.swarm = data.swarm || S.lib.swarm || null;
     S.lib.loadingMore = false;
     renderLibrary();
     renderSettingsDirs();
@@ -437,6 +438,7 @@
         T(' · 有歌词 ') + audioWithLyric + T(' · 待配 ') + pending +
         T(' · 纯音乐 ') + (st.noLyric || 0) + ' · ' + fmtSize(st.bytes || 0));
     syncFilters();
+    renderSwarm();
 
     // 本地模糊筛选：只在已加载的这批条目上过滤，输入即出结果，不发请求。
     const all = S.lib.items;
@@ -504,13 +506,35 @@
       (off ? '⚠ ' : '⇄ ') + esc(e.peer) + '</span>';
   }
 
+  // 顶栏的在线人数：同一枚令牌下有几台在线、其中几台在共享。
+  function renderSwarm() {
+    const el = $('swarm-chip');
+    if (!el) return;
+    const w = S.lib.swarm;
+    if (!w) { el.hidden = true; return; }
+    const online = w.online || 1;
+    const sharing = typeof w.sharing === 'number' ? w.sharing : 0;
+    const nodes = w.nodes || [];
+    if (online <= 1 && nodes.length <= 1) { el.hidden = true; return; }
+    el.hidden = false;
+    el.textContent = T('在线 ') + online + T(' 台') + ' · ' + sharing + T(' 台共享');
+    el.classList.toggle('is-off', sharing <= 0);
+    el.title = nodes.map(function (n) {
+      return n.name + (n.self ? T('（本机）') : '') + ' · ' +
+        (n.online ? (T('在线 ') + (n.count || 0) + T(' 首')) : T('离线')) +
+        (n.discovered ? T(' · 别台转告') : '') +
+        (n.shared ? '' : T(' · 未共享'));
+    }).join('\n');
+  }
+
   function peerChips(list) {
     if (!list || !list.length) return '';
     return list.map(function (p) {
       const off = !p.online;
+      const shared = p.shared !== false;
       const label = off
         ? T('对端 ') + esc(p.name) + T(' 离线')
-        : T('对端 ') + esc(p.name) + T(' 在线 · ') + (p.count || 0) + T(' 首');
+        : T('对端 ') + esc(p.name) + T(' 在线 · ') + (p.count || 0) + T(' 首') + (shared ? '' : T(' · 未共享'));
       const tip = off ? T(p.error || T('连不上，列表里它的歌暂时放不了')) : ('v' + (p.version || '?'));
       return '<span class="chip peer-chip' + (off ? ' off' : '') + '" title="' + esc(tip) + '">' + label + '</span>';
     }).join('');
@@ -1498,6 +1522,16 @@
       const on = list.filter(function (p) { return p.online; }).length;
       $('tag-peers').textContent = !list.length ? T('未配置') : (on + ' / ' + list.length + T(' 在线'));
     }
+    if ($('sw-share')) {
+      const w = c.swarm || {};
+      const on = c.share !== false;
+      $('sw-share').checked = on;
+      if ($('share-hint')) {
+        $('share-hint').textContent = on
+          ? T('正在共享：在线 ') + (w.online || 1) + T(' 台里 ') + (w.sharing || 1) + T(' 台在共享。')
+          : T('已关闭共享：别人看不到、也放不了你这台的歌；你仍能看和放别人的。');
+      }
+    }
     if ($('peers-hint')) {
       const list = c.peers || [];
       $('peers-hint').textContent = !list.length
@@ -2175,6 +2209,7 @@
     toggle('sw-archive', 'enableArchive');
     toggle('sw-ai', 'aiIdentify');
     toggle('sw-ai-audio', 'aiUploadAudio');
+    toggle('sw-share', 'share');
 
     ['in-os-key', 'in-jamendo', 'in-sources', 'in-token', 'in-ai-base', 'in-ai-model', 'in-ai-key',
       'in-peers', 'in-node-name'].forEach(function (id) {

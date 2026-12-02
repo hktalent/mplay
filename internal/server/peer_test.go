@@ -4,7 +4,9 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -32,7 +34,9 @@ func peerServer(t *testing.T, token string, items []media.Entry) (*httptest.Serv
 		switch {
 		case r.URL.Path == "/api/peer/snapshot":
 			_ = json.NewEncoder(w).Encode(map[string]any{
-				"node": "家中", "version": "1.7.0", "total": len(items), "items": items,
+				"node": "家中", "nodeId": "aaaa000011112222", "share": true,
+				"version": "1.8.0", "total": len(items), "items": items,
+				"peers": []config.Peer{{Name: "公司", URL: "http://company.invalid:8737"}},
 			})
 		case r.URL.Path == "/api/track/bbb222":
 			_ = json.NewEncoder(w).Encode(map[string]any{"item": items[1]})
@@ -125,8 +129,8 @@ func TestRemoteTrackProxiedAndOfflineIs502(t *testing.T) {
 
 	// 在线：远端条目被转发到对端
 	rec := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodGet, "/api/track/p0-bbb222", nil)
-	req.SetPathValue("id", "p0-bbb222")
+	req := httptest.NewRequest(http.MethodGet, "/api/track/paaaa0000-bbb222", nil)
+	req.SetPathValue("id", "paaaa0000-bbb222")
 	req.RemoteAddr = "127.0.0.1:1234"
 	s.handleTrack(rec, req)
 	if rec.Code != http.StatusOK {
@@ -137,8 +141,8 @@ func TestRemoteTrackProxiedAndOfflineIs502(t *testing.T) {
 	home.Close()
 	s.o.Peers.Refresh(t.Context())
 	rec = httptest.NewRecorder()
-	req = httptest.NewRequest(http.MethodGet, "/media/p0-bbb222", nil)
-	req.SetPathValue("id", "p0-bbb222")
+	req = httptest.NewRequest(http.MethodGet, "/media/paaaa0000-bbb222", nil)
+	req.SetPathValue("id", "paaaa0000-bbb222")
 	req.RemoteAddr = "127.0.0.1:1234"
 	s.handleMedia(rec, req)
 	if rec.Code != http.StatusBadGateway {
@@ -160,14 +164,14 @@ func TestHTTPSPeerRedirectsWithToken(t *testing.T) {
 	defer home.Close()
 	s := serverWithPeer(t, "s3cret", home.URL)
 
-	node, id, ok := s.o.Peers.Lookup("p0-bbb222")
+	node, id, ok := s.o.Peers.Lookup("paaaa0000-bbb222")
 	if !ok {
 		t.Fatal("Lookup 失败")
 	}
 	node.Config.URL = "https://home.example.com"
 
 	rec := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodGet, "/media/p0-bbb222", nil)
+	req := httptest.NewRequest(http.MethodGet, "/media/paaaa0000-bbb222", nil)
 	s.handlePeerMedia(rec, req, node, id)
 
 	if rec.Code != http.StatusFound {
@@ -199,4 +203,120 @@ func TestConfigPatchAcceptsPeers(t *testing.T) {
 	}
 	_ = cfgPath
 	_ = time.Now
+}
+
+// v1.8.0：快照要说清「我是谁、我共享不共享、我还认识谁」，否则一跳扩散与在线
+// 人数都无从谈起。
+func TestSnapshotCarriesIdentityShareAndPeers(t *testing.T) {
+	dir := t.TempDir()
+	cfg := &config.Config{Addr: "127.0.0.1:8737", MediaDirs: []string{filepath.Join(dir, "Music")}, Share: true}
+	cfg.NodeName = "公网"
+	cfg.NodeID = "abcd1234ffff0000"
+	cfg.Peers = []config.Peer{{Name: "家中", URL: "https://home.example.com"}}
+	pool := peer.New("公网", "")
+	pool.SetIdentity(cfg.NodeID, true)
+	pool.SetPeers(cfg.Peers)
+	lib := media.NewLibrary(filepath.Join(dir, "cache"), func() []string { return cfg.MediaDirs })
+	s := &Server{o: Options{Cfg: cfg, Lib: lib, Version: "1.8.0", Peers: pool}}
+
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/api/peer/snapshot", nil)
+	req.RemoteAddr = "127.0.0.1:1234"
+	s.handlePeerSnapshot(rec, req)
+
+	var out struct {
+		Node   string        `json:"node"`
+		NodeID string        `json:"nodeId"`
+		Share  bool          `json:"share"`
+		Peers  []config.Peer `json:"peers"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatalf("解析失败: %v", err)
+	}
+	if out.NodeID != "abcd1234ffff0000" {
+		t.Fatalf("应自报实例 ID，实际 %q", out.NodeID)
+	}
+	if !out.Share {
+		t.Fatalf("默认应标明在共享")
+	}
+	if len(out.Peers) != 1 || out.Peers[0].URL != "https://home.example.com" {
+		t.Fatalf("应带上自己的对端名单以便扩散: %+v", out.Peers)
+	}
+}
+
+func TestSnapshotHidesItemsWhenShareOff(t *testing.T) {
+	dir := t.TempDir()
+	cfg := &config.Config{Addr: "127.0.0.1:8737", MediaDirs: []string{filepath.Join(dir, "Music")}, Share: false}
+	cfg.NodeName = "公网"
+	pool := peer.New("公网", "")
+	pool.SetIdentity("abcd1234ffff0000", false)
+	// 先落一份带条目的索引缓存，确认「关共享」是硬闸门，不是「曲库恰好为空」
+	cacheDir := filepath.Join(dir, "cache")
+	if err := os.MkdirAll(cacheDir, 0o755); err != nil {
+		t.Fatalf("建缓存目录失败: %v", err)
+	}
+	seed := map[string]any{"version": 1, "entries": []media.Entry{
+		{ID: "loc111", Title: "我的歌", Path: "/tmp/a.mp3", Size: 1, Kind: "audio"},
+	}}
+	data, _ := json.Marshal(seed)
+	if err := os.WriteFile(filepath.Join(cacheDir, "library.json"), data, 0o644); err != nil {
+		t.Fatalf("写缓存失败: %v", err)
+	}
+	lib := media.NewLibrary(cacheDir, func() []string { return cfg.MediaDirs })
+	if got := len(lib.List()); got != 1 {
+		t.Fatalf("索引缓存应载入 1 条，实际 %d", got)
+	}
+	s := &Server{o: Options{Cfg: cfg, Lib: lib, Version: "1.8.0", Peers: pool}}
+
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/api/peer/snapshot", nil)
+	req.RemoteAddr = "127.0.0.1:1234"
+	s.handlePeerSnapshot(rec, req)
+
+	var out struct {
+		Total int           `json:"total"`
+		Share bool          `json:"share"`
+		Items []media.Entry `json:"items"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatalf("解析失败: %v", err)
+	}
+	if out.Share || out.Total != 0 || len(out.Items) != 0 {
+		t.Fatalf("关掉共享后不该发出任何曲目: %+v", out)
+	}
+}
+
+func TestPostConfigTogglesShare(t *testing.T) {
+	dir := t.TempDir()
+	cfg, err := config.Load(filepath.Join(dir, "config.json"))
+	if err != nil {
+		t.Fatalf("准备配置失败: %v", err)
+	}
+	cfg.AuthToken = ""
+	pool := peer.New("公网", "")
+	pool.SetIdentity(cfg.NodeID, cfg.Share)
+	s := &Server{o: Options{Cfg: cfg, Version: "1.8.0", Peers: pool}}
+
+	body := strings.NewReader(`{"share":false}`)
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/api/config", body)
+	req.RemoteAddr = "127.0.0.1:1234"
+	req.Header.Set("Content-Type", "application/json")
+	s.handlePostConfig(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("保存配置失败: %d %s", rec.Code, rec.Body.String())
+	}
+	if cfg.Share || pool.Share() {
+		t.Fatalf("关共享应立即生效（cfg=%v pool=%v）", cfg.Share, pool.Share())
+	}
+
+	// 再打开
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodPost, "/api/config", strings.NewReader(`{"share":true}`))
+	req.RemoteAddr = "127.0.0.1:1234"
+	req.Header.Set("Content-Type", "application/json")
+	s.handlePostConfig(rec, req)
+	if rec.Code != http.StatusOK || !pool.Share() {
+		t.Fatalf("重新打开共享失败: %d %s", rec.Code, rec.Body.String())
+	}
 }

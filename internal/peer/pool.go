@@ -1,26 +1,35 @@
-// Package peer 管理「同令牌的其他 mplay 实例」。
+// Package peer 管理「同一枚令牌的 mplay 实例」之间的在线池。
 //
 // 场景：家里那台机器跑着 mplay（有完整曲库），公网那台也跑着 mplay（只有一部分
-// 歌）。两台填同一枚访问令牌、把对方写进 peers，公网实例的列表就是两台曲库的
-// 并集；点一首只有家里才有的歌，浏览器直接（或经本机反代）去家里取流。
+// 歌）。两台填同一枚访问令牌，公网实例的列表就是两边曲库的并集；点一首只有家里
+// 才有的歌，浏览器直接（或经本机反代）去家里取流。
+//
+// v1.8.0 起它还是一个「在线池」：每台把自己的 peers 名单随快照一起发出去，
+// 于是 A 配置了 B、B 配置了 C 时，A 也能看到 C（一跳扩散），界面上显示在线台数，
+// 任何能看到这些条目的人都能点播。共享是默认行为，可在设置里关掉（关掉后自己
+// 的快照不再带曲目，但仍能看/放别人的）。
 //
 // 取舍：
-//   - 不搞自动发现，地址只从配置来。能往哪儿发请求必须是用户亲手写的，否则
-//     一台公网实例等于给了别人一个内网探测器。
+//   - 自己亲手写的地址（configured）与别人转告的地址（discovered）分开管：
+//     后者只接受 http/https、挡掉回环与链路本地地址、最多 32 台、10 分钟没
+//     再听到就淘汰。这样「共享」不至于把一台公网实例变成内网扫描器。
 //   - 拉取走 /api/peer/snapshot，复用同一枚令牌（X-Mplay-Token）。令牌不一致就
 //     401，这里标记为「令牌不一致」而不是默默显示空列表——不然用户会以为家里
 //     没歌。
-//   - 对端条目在本地用 p<下标>-<原 ID> 指代，下标就是配置里的顺序；重启后只要
-//     配置不变，前端存的播放队列还能对上。
+//   - 远端条目用 p<实例 ID 前 8 位>-<原 ID> 指代。用 ID 而不是下标，是因为
+//     在线池有人进有人出，下标一变，前端排队里的那条就对不上了。
 package peer
 
 import (
 	"context"
+	"crypto/sha1"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/http"
+	"net/url"
 	"sort"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -32,45 +41,65 @@ import (
 // TokenHeader 是同令牌的传递方式，与服务端 tokenFrom 认的头一致。
 const TokenHeader = "X-Mplay-Token"
 
+// 在线池的几条护栏。
+const (
+	maxDiscovered = 32               // 别人转告的地址最多收这么多
+	gossipTTL     = 10 * time.Minute // 这么久没再听到就淘汰
+)
+
 // Node 是一台对端的运行时状态。
 type Node struct {
 	Config config.Peer
 
-	Online    bool   // 上一次拉取是否成功
-	Err       string // 失败原因（给界面看的一句话）
-	Version   string
-	Name      string // 对端自报的名字，没写就用配置里的
-	FetchedAt time.Time
-	Items     []media.Entry // 对端曲库快照（ID 是对端自己的 ID）
+	ID         string // 对端自报的实例 ID（v1.8.0 起）
+	Online     bool   // 上一次拉取是否成功
+	Err        string // 失败原因（给界面看的一句话）
+	Version    string
+	Name       string // 对端自报的名字，没写就用配置里的
+	Shared     bool   // 对端是否允许共享（关掉的人不贡献条目）
+	Discovered bool   // 由别台转告的地址，不是本机配置里写的
+	FetchedAt  time.Time
+	Items      []media.Entry // 对端曲库快照（ID 是对端自己的 ID）
 }
 
 // Info 是给 API 用的对端状态描述。
 type Info struct {
-	Name      string `json:"name"`
-	URL       string `json:"url,omitempty"`
-	Online    bool   `json:"online"`
-	Error     string `json:"error,omitempty"`
-	Count     int    `json:"count"`
-	Version   string `json:"version,omitempty"`
-	FetchedAt int64  `json:"fetchedAt,omitempty"`
+	Name       string `json:"name"`
+	URL        string `json:"url,omitempty"`
+	Online     bool   `json:"online"`
+	Error      string `json:"error,omitempty"`
+	Count      int    `json:"count"`
+	Version    string `json:"version,omitempty"`
+	FetchedAt  int64  `json:"fetchedAt,omitempty"`
+	Shared     bool   `json:"shared"`
+	Discovered bool   `json:"discovered,omitempty"`
+	Self       bool   `json:"self,omitempty"`
 }
 
-// Pool 是所有对端的集合，并发安全。
+// Pool 是在线池，并发安全。
 type Pool struct {
 	mu    sync.RWMutex
-	nodes []*Node
+	nodes []*Node // configured，顺序跟配置一致
 	token string
 	http  *http.Client
 
-	// 本机名字：给 /api/peer/snapshot 自报家门用。
-	self string
+	// 本机身份：给 /api/peer/snapshot 自报家门，并用来在别人转告的名单里
+	// 认出「那是我自己」。
+	self   string
+	selfID string
+	share  bool
+
+	// discovered 是「别人转告的」对端，与 config 里的分开存，配置一变不会被清掉
+	// 又要等一轮扩散才回来。
+	discovered []*Node
 }
 
 // New 建一个空池；SetPeers 之后才有对端。
 func New(self string, token string) *Pool {
 	return &Pool{
-		token: token,
 		self:  self,
+		token: token,
+		share: true,
 		http: &http.Client{
 			// 拉快照要有上限：对端是公网地址，卡住不能把刷新循环拖死。
 			Timeout: 20 * time.Second,
@@ -87,11 +116,33 @@ func New(self string, token string) *Pool {
 // Self 返回本机在别人眼里的名字。
 func (p *Pool) Self() string { return p.self }
 
+// SelfID 返回本机实例 ID。
+func (p *Pool) SelfID() string {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	return p.selfID
+}
+
 // SetSelf 更新本机名字（配置改了 NodeName 时）。
 func (p *Pool) SetSelf(name string) {
 	p.mu.Lock()
 	p.self = name
 	p.mu.Unlock()
+}
+
+// SetIdentity 更新本机的实例 ID 与「是否共享」开关。
+func (p *Pool) SetIdentity(id string, share bool) {
+	p.mu.Lock()
+	p.selfID = id
+	p.share = share
+	p.mu.Unlock()
+}
+
+// Share 报告本机当前是否共享曲库。
+func (p *Pool) Share() bool {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	return p.share
 }
 
 // SetToken 更新令牌（设置里改令牌后，下一次刷新就用新的）。
@@ -101,8 +152,8 @@ func (p *Pool) SetToken(token string) {
 	p.mu.Unlock()
 }
 
-// SetPeers 用新配置替换对端列表。同一地址的旧快照会被保留：改了名字不该
-// 让列表空一下再去重新拉。
+// SetPeers 用新配置替换「自己写的」对端。同一地址的旧快照会被保留：改了名字
+// 不该让列表空一下再去重新拉。转告来的那批不动。
 func (p *Pool) SetPeers(list []config.Peer) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -145,30 +196,37 @@ func (p *Pool) Start(ctx context.Context, interval time.Duration) {
 
 type snapshot struct {
 	Node    string        `json:"node"`
+	NodeID  string        `json:"nodeId,omitempty"`
+	Share   *bool         `json:"share,omitempty"`
 	Version string        `json:"version"`
 	Total   int           `json:"total"`
 	Items   []media.Entry `json:"items"`
+	Peers   []config.Peer `json:"peers,omitempty"`
 }
 
-// Refresh 并发拉一遍所有对端。单台失败不影响其他台。
+// Refresh 并发拉一遍所有对端（自己写的 + 别人转告的），顺带收集转告的名单。
 func (p *Pool) Refresh(ctx context.Context) {
 	p.mu.RLock()
-	nodes := append([]*Node(nil), p.nodes...)
-	token := p.token
+	targets := make([]*Node, 0, len(p.nodes)+len(p.discovered))
+	targets = append(targets, p.nodes...)
+	targets = append(targets, p.discovered...)
+	token, selfID := p.token, p.selfID
 	p.mu.RUnlock()
 
+	var mu sync.Mutex
+	var gossiped []config.Peer
 	var wg sync.WaitGroup
-	for _, n := range nodes {
+	for _, n := range targets {
 		wg.Add(1)
 		go func(n *Node) {
 			defer wg.Done()
 			snap, err := p.fetch(ctx, n.Config.URL, token)
 			p.mu.Lock()
-			defer p.mu.Unlock()
 			n.FetchedAt = time.Now()
 			if err != nil {
 				n.Online = false
 				n.Err = err.Error()
+				p.mu.Unlock()
 				// 保留上一份条目：对端临时掉线时列表不该整段消失，界面按
 				// PeerOnline=false 变灰即可。
 				return
@@ -176,13 +234,118 @@ func (p *Pool) Refresh(ctx context.Context) {
 			n.Online = true
 			n.Err = ""
 			n.Version = snap.Version
+			n.ID = snap.NodeID
 			if strings.TrimSpace(snap.Node) != "" {
 				n.Name = snap.Node
 			}
-			n.Items = snap.Items
+			n.Shared = true
+			if snap.Share != nil {
+				n.Shared = *snap.Share
+			}
+			if !n.Shared {
+				// 明确说了不共享：立刻把条目清掉，别留上一轮的残影。
+				n.Items = nil
+			} else {
+				n.Items = snap.Items
+			}
+			g := snap.Peers
+			p.mu.Unlock()
+
+			if len(g) > 0 {
+				mu.Lock()
+				gossiped = append(gossiped, g...)
+				mu.Unlock()
+			}
 		}(n)
 	}
 	wg.Wait()
+
+	p.mu.Lock()
+	p.mergeDiscoveredLocked(gossiped, selfID)
+	p.mu.Unlock()
+}
+
+// mergeDiscoveredLocked 把别人转告的名单并进 discovered：跳过自己、跳过已经
+// 手写在配置里的地址，只收 http/https，挡掉回环/链路本地地址。
+func (p *Pool) mergeDiscoveredLocked(gossiped []config.Peer, selfID string) {
+	known := make(map[string]*Node, len(p.nodes)+len(p.discovered))
+	for _, n := range p.nodes {
+		known[strings.TrimRight(n.Config.URL, "/")] = n
+	}
+	for _, n := range p.discovered {
+		known[strings.TrimRight(n.Config.URL, "/")] = n
+	}
+
+	out := make([]*Node, 0, maxDiscovered)
+	seen := make(map[string]bool, len(gossiped))
+	for _, g := range gossiped {
+		u := strings.TrimRight(strings.TrimSpace(g.URL), "/")
+		if u == "" || seen[u] {
+			continue
+		}
+		seen[u] = true
+		if !safeDiscoveredURL(u) {
+			continue
+		}
+		if n, ok := known[u]; ok {
+			// 已经在池子里（手写或上一轮转告的）：保留快照，只补名字。
+			if n.Name == "" && strings.TrimSpace(g.Name) != "" {
+				n.Name = g.Name
+			}
+			if n.Discovered {
+				out = append(out, n)
+			}
+			continue
+		}
+		if selfID != "" && strings.Contains(u, selfID) {
+			continue
+		}
+		if len(out) >= maxDiscovered {
+			break
+		}
+		out = append(out, &Node{Config: config.Peer{Name: g.Name, URL: u}, Discovered: true})
+	}
+
+	// 保留这一轮没被提到的老发现项（TTL 内），自己这台永远不进来。
+	now := time.Now()
+	for _, n := range p.discovered {
+		u := strings.TrimRight(n.Config.URL, "/")
+		if seen[u] {
+			continue
+		}
+		if selfID != "" && n.ID == selfID {
+			continue
+		}
+		if !n.FetchedAt.IsZero() && now.Sub(n.FetchedAt) > gossipTTL {
+			continue
+		}
+		if len(out) >= maxDiscovered {
+			break
+		}
+		out = append(out, n)
+	}
+	p.discovered = out
+}
+
+// safeDiscoveredURL 只放行 http/https 地址：链路本地（169.254.x、fe80::）与
+// 0.0.0.0 挡掉，避免别人的名单把我当成内网探测器。回环放行——本机多实例
+// （127.0.0.1:8833/8834）是这个功能最常见的调试形态；且请求路径固定为
+// /api/peer/snapshot，被利用去扫端口的价值很低。
+func safeDiscoveredURL(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return false
+	}
+	host := u.Hostname()
+	if ip := net.ParseIP(host); ip != nil {
+		if ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified() {
+			return false
+		}
+	}
+	if strings.EqualFold(host, "localhost") {
+		return false
+	}
+	return true
 }
 
 func (p *Pool) fetch(ctx context.Context, base, token string) (*snapshot, error) {
@@ -215,15 +378,37 @@ func (p *Pool) fetch(ctx context.Context, base, token string) (*snapshot, error)
 	return &snap, nil
 }
 
-// Entries 返回所有对端的条目副本：ID 加 p<下标>- 前缀，带上来源名与在线状态。
-// 离线对端也返回（带 PeerOnline=false），由界面决定怎么显示。
+// key 是拼远端 ID 用的稳定前缀：对端实例 ID 的前 8 位；老版本没有 ID 时退回
+// 地址哈希（同一台机器地址不变就不会变）。
+func (n *Node) key() string {
+	if id := strings.ToLower(strings.TrimSpace(n.ID)); len(id) >= 8 {
+		return id[:8]
+	}
+	sum := sha1.Sum([]byte(strings.TrimRight(n.Config.URL, "/")))
+	return hex.EncodeToString(sum[:])[:8]
+}
+
+// allLocked 返回 configured + discovered（调用方需持锁）。
+func (p *Pool) allLocked() []*Node {
+	out := make([]*Node, 0, len(p.nodes)+len(p.discovered))
+	out = append(out, p.nodes...)
+	out = append(out, p.discovered...)
+	return out
+}
+
+// Entries 返回所有对端的条目副本：ID 加 p<key>- 前缀，带上来源名与在线状态。
+// 离线对端也返回（带 PeerOnline=false），由界面决定怎么显示；明确关了共享的
+// 在线对端不贡献任何条目。
 func (p *Pool) Entries() []media.Entry {
 	p.mu.RLock()
 	defer p.mu.RUnlock()
 
 	out := make([]media.Entry, 0, 64)
-	for i, n := range p.nodes {
-		prefix := "p" + strconv.Itoa(i) + "-"
+	for _, n := range p.allLocked() {
+		if n.Online && !n.Shared {
+			continue
+		}
+		prefix := "p" + n.key() + "-"
 		online := n.Online
 		name := n.Config.Name
 		if n.Name != "" {
@@ -239,20 +424,23 @@ func (p *Pool) Entries() []media.Entry {
 	return out
 }
 
-// Nodes 返回对端状态快照（顺序与配置一致）。
+// Nodes 返回在线池状态（自己排第一，然后是手写的、再是转告的）。
 func (p *Pool) Nodes() []Info {
 	p.mu.RLock()
 	defer p.mu.RUnlock()
 
-	out := make([]Info, 0, len(p.nodes))
-	for _, n := range p.nodes {
+	out := make([]Info, 0, len(p.nodes)+len(p.discovered)+1)
+	out = append(out, Info{Name: p.self, Online: true, Shared: p.share, Self: true})
+	for _, n := range p.allLocked() {
 		info := Info{
-			Name:    n.Config.Name,
-			URL:     n.Config.URL,
-			Online:  n.Online,
-			Error:   n.Err,
-			Count:   len(n.Items),
-			Version: n.Version,
+			Name:       n.Config.Name,
+			URL:        n.Config.URL,
+			Online:     n.Online,
+			Error:      n.Err,
+			Count:      len(n.Items),
+			Version:    n.Version,
+			Shared:     n.Shared,
+			Discovered: n.Discovered,
 		}
 		if n.Name != "" {
 			info.Name = n.Name
@@ -265,7 +453,36 @@ func (p *Pool) Nodes() []Info {
 	return out
 }
 
-// Lookup 解析一个远端 ID：p<下标>-<原 ID> → (对端, 原 ID, 是否找到)。
+// Online 统计在线的台数（含自己）。
+func (p *Pool) Online() int {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	n := 1
+	for _, node := range p.allLocked() {
+		if node.Online {
+			n++
+		}
+	}
+	return n
+}
+
+// Sharing 统计正在共享曲库的台数（含自己）。
+func (p *Pool) Sharing() int {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	n := 0
+	if p.share {
+		n = 1
+	}
+	for _, node := range p.allLocked() {
+		if node.Online && node.Shared {
+			n++
+		}
+	}
+	return n
+}
+
+// Lookup 解析一个远端 ID：p<key>-<原 ID> → (对端, 原 ID, 是否找到)。
 func (p *Pool) Lookup(id string) (*Node, string, bool) {
 	if !strings.HasPrefix(id, "p") {
 		return nil, "", false
@@ -274,10 +491,7 @@ func (p *Pool) Lookup(id string) (*Node, string, bool) {
 	if dash <= 1 {
 		return nil, "", false
 	}
-	idx, err := strconv.Atoi(id[1:dash])
-	if err != nil {
-		return nil, "", false
-	}
+	key := strings.ToLower(id[1:dash])
 	orig := id[dash+1:]
 	if orig == "" {
 		return nil, "", false
@@ -285,13 +499,15 @@ func (p *Pool) Lookup(id string) (*Node, string, bool) {
 
 	p.mu.RLock()
 	defer p.mu.RUnlock()
-	if idx < 0 || idx >= len(p.nodes) {
-		return nil, "", false
+	for _, n := range p.allLocked() {
+		if n.key() != key {
+			continue
+		}
+		// 返回副本，避免调用方拿着指针读到一半被刷新改写。
+		copied := *n
+		return &copied, orig, true
 	}
-	n := p.nodes[idx]
-	// 返回副本，避免调用方拿着指针读到一半被刷新改写。
-	copied := *n
-	return &copied, orig, true
+	return nil, "", false
 }
 
 // URL 拼出对端某个资源的绝对地址，令牌以查询参数带上（浏览器直接取流时

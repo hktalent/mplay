@@ -79,6 +79,9 @@ func (s *Server) publicConfig(local bool) map[string]any {
 		"sources":             sources,
 		"authRequired":        cfg.AuthToken != "",
 		"nodeName":            s.nodeName(),
+		"nodeId":              s.nodeID(),
+		"share":               cfg.Share,
+		"swarm":               s.swarmInfo(),
 		"peerCount":           len(cfg.Peers),
 		"peers":               s.peerInfos(local),
 		"desktop":             s.o.Desktop,
@@ -118,6 +121,7 @@ type configPatch struct {
 	AuthToken           *string          `json:"authToken"`
 	NodeName            *string          `json:"nodeName"`
 	Peers               *[]config.Peer   `json:"peers"`
+	Share               *bool            `json:"share"`
 }
 
 func (s *Server) handlePostConfig(w http.ResponseWriter, r *http.Request) {
@@ -238,6 +242,9 @@ func (s *Server) handlePostConfig(w http.ResponseWriter, r *http.Request) {
 	if p.Peers != nil {
 		cfg.Peers = *p.Peers
 	}
+	if p.Share != nil {
+		cfg.Share = *p.Share
+	}
 	if p.AIAPIKey != nil {
 		// 前端留空表示「保持原样」，避免每次改开关就把 key 清掉
 		if v := strings.TrimSpace(*p.AIAPIKey); v != "" {
@@ -253,6 +260,7 @@ func (s *Server) handlePostConfig(w http.ResponseWriter, r *http.Request) {
 	if s.o.Peers != nil {
 		s.o.Peers.SetPeers(cfg.Peers)
 		s.o.Peers.SetToken(cfg.AuthToken)
+		s.o.Peers.SetIdentity(cfg.NodeID, cfg.Share)
 		if strings.TrimSpace(cfg.NodeName) != "" {
 			s.o.Peers.SetSelf(cfg.NodeName)
 		}
@@ -375,6 +383,7 @@ func (s *Server) handleLibrary(w http.ResponseWriter, r *http.Request) {
 		"stats": stats,
 		"roots": roots,
 		"peers": s.peerInfos(local),
+		"swarm": s.swarmInfo(),
 	})
 }
 

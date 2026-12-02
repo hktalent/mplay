@@ -22,6 +22,7 @@
       <input id="q" name="q" type="search" placeholder="歌名 / 歌手 / 一句歌词" enterkeyhint="search" aria-label="搜索">
       <button type="submit" class="search-go">搜索</button>
     </form>
+    <span class="chip swarm-chip" id="swarm-chip" hidden title="同一枚访问令牌下的 mplay 实例"></span>
     <nav class="tabs" id="tabs" aria-label="主导航">
       <a href="#/library" data-tab="library">曲库</a>
       <a href="#/search" data-tab="search">搜索</a>
@@ -300,6 +301,11 @@
           <button class="btn" id="btn-save-peers" type="button">保存并立即刷新</button>
         </div>
         <p class="tiny" id="peers-hint"></p>
+        <div class="switch-row">
+          <div><b>把曲库共享给在线的人</b><p class="tiny">默认开启（P2P）：同一枚令牌下的实例都能看到你这台的歌单，并直接点播取流。关掉后别人看不到也放不了你的歌，你仍能看、能放别人的。</p></div>
+          <label class="switch"><input type="checkbox" id="sw-share"><i></i></label>
+        </div>
+        <p class="tiny" id="share-hint"></p>
       </section>
 
       <section class="card">

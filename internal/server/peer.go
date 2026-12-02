@@ -20,18 +20,41 @@ import (
 // handlePeerSnapshot 给对端拉取用：只返回本机曲库，绝不把「从别人那儿合并来的
 // 那条」再往外发，否则 A↔B 互指会把条目翻倍。
 func (s *Server) handlePeerSnapshot(w http.ResponseWriter, r *http.Request) {
-	items := s.o.Lib.List()
-	out := make([]media.Entry, 0, len(items))
-	for _, e := range items {
-		out = append(out, redactEntry(e, false))
-	}
 	name := s.nodeName()
+	share := s.o.Peers == nil || s.o.Peers.Share()
+	out := make([]media.Entry, 0, 0)
+	if share {
+		items := s.o.Lib.List()
+		out = make([]media.Entry, 0, len(items))
+		for _, e := range items {
+			out = append(out, redactEntry(e, false))
+		}
+	}
+	// peers 是本机手写的名单，随快照发出去实现一跳扩散；不转发「别人转告的」
+	// 那批，免得一条链无限放大。
 	writeJSON(w, http.StatusOK, map[string]any{
 		"node":    name,
+		"nodeId":  s.nodeID(),
+		"share":   share,
 		"version": s.o.Version,
 		"total":   len(out),
 		"items":   out,
+		"peers":   s.o.Cfg.Peers,
 	})
+}
+
+// nodeID 是本机实例 ID（配置里没有时退回进程内生成的临时值，避免空字符串
+// 让对方的 ID 前缀退化）。
+func (s *Server) nodeID() string {
+	if id := strings.TrimSpace(s.o.Cfg.NodeID); id != "" {
+		return id
+	}
+	if s.o.Peers != nil {
+		if id := s.o.Peers.SelfID(); id != "" {
+			return id
+		}
+	}
+	return ""
 }
 
 // nodeName 是本机自报的名字：配置里的 nodeName 优先，否则主机名。
@@ -295,4 +318,24 @@ func mergedStats(base map[string]any, items []media.Entry) map[string]any {
 	out["bytes"] = bytes
 	out["localTotal"] = base["total"]
 	return out
+}
+
+// swarmInfo 是给界面的在线池概况：在线几台、其中几台在共享、各自几首。
+func (s *Server) swarmInfo() map[string]any {
+	if s.o.Peers == nil {
+		return map[string]any{"online": 1, "sharing": 0, "nodes": []any{}}
+	}
+	nodes := s.o.Peers.Nodes()
+	// 非本机直连时不把对端地址送出去（同上：属于侦察情报）。
+	for i := range nodes {
+		if !nodes[i].Self {
+			nodes[i].URL = ""
+		}
+	}
+	return map[string]any{
+		"online":  s.o.Peers.Online(),
+		"sharing": s.o.Peers.Sharing(),
+		"self":    s.nodeName(),
+		"nodes":   nodes,
+	}
 }
