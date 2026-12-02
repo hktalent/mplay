@@ -1219,3 +1219,16 @@ h1 { margin: 0; font-size: clamp(24px, 2.4vw, 30px); letter-spacing: -0.02em; fo
 .lib-hits .row-play:hover { border-color: var(--accent); color: var(--accent); }
 .lib-hits .row-play svg { width: 16px; height: 16px; fill: currentColor; }
 .search-note { margin: 6px 0 0; }
+
+/* 需要访问令牌时的常驻提示（v1.8.3：取代 window.prompt 弹窗） */
+.auth-banner {
+  display: flex; align-items: center; justify-content: space-between; gap: 14px;
+  max-width: 1180px; margin: 14px auto 0; padding: 11px 16px;
+  border: 1px solid rgba(255, 154, 77, 0.45);
+  background: var(--accent-soft); border-radius: 12px;
+  color: var(--text); font-size: 13.5px;
+}
+.auth-banner .btn { flex: none; }
+@media (max-width: 640px) {
+  .auth-banner { margin: 10px 12px 0; flex-wrap: wrap; }
+}

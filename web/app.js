@@ -45,10 +45,10 @@
       if (q) { LS.set('token', q); return q; }
       return LS.get('token', '') || '';
     })(),
-    tokenAsked: false,
     config: null,
     desktop: false,
-    lib: { items: [], total: 0, stats: null, roots: [], pageSize: 300, loadingMore: false },
+    lib: {
+      authErr: false, items: [], total: 0, stats: null, roots: [], pageSize: 300, loadingMore: false },
     filter: 'all',
     sort: LS.get('sort', 'title'),
     q: '',
@@ -195,16 +195,37 @@
     toastTimer = setTimeout(function () { el.hidden = true; }, isErr ? 5200 : 2400);
   }
 
-  // askToken 在实例要求令牌但浏览器里没有时弹一次输入框：
-  // 输对了存进 localStorage 并刷新（媒体流/封面都是独立请求，必须刷新后统一带上）。
-  function askToken(msg) {
-    if (S.tokenAsked) return;
-    S.tokenAsked = true;
-    const v = window.prompt(msg || T('这个实例设置了访问令牌，请输入 token（服务器「设置 → 访问令牌」里可以看到）'), '');
-    if (v && v.trim()) {
-      LS.set('token', v.trim());
-      location.reload();
+  // 认证类错误已经有常驻提示条了，再来一条 toast 只是噪声。
+  function toastErr(e) {
+    if (e && e.auth) return;
+    toast((e && e.message) || T('操作失败'), true);
+  }
+
+  // 需要令牌时不弹窗：给一条常驻提示，让用户去「设置 → 访问与运行」自己填。
+  // （浏览器弹窗会被拦、在手机上也难用；而且弹窗只有一个输入框，填错了只能重来。）
+  function showAuthBanner(msg) {
+    const el = $('auth-banner');
+    if (!el) return;
+    const text = $('auth-banner-text');
+    if (text) {
+      text.textContent = msg || T('这个实例需要访问令牌：到「设置 → 访问与运行」填「本机访问令牌」并保存。');
     }
+    el.hidden = false;
+  }
+
+  function hideAuthBanner() {
+    const el = $('auth-banner');
+    if (el) el.hidden = true;
+  }
+
+  function goFillToken() {
+    go('settings');
+    setTimeout(function () {
+      const box = $('in-client-token');
+      const card = box && box.closest('.card');
+      if (card) card.scrollIntoView({ block: 'center' });
+      if (box) box.focus();
+    }, 120);
   }
 
   async function api(path, opts) {
@@ -220,8 +241,9 @@
     if (res.status === 401 || res.status === 403) {
       let info = null;
       try { info = await res.json(); } catch (e) { info = null; }
-      const err = new Error((info && info.error) || T('需要访问令牌，请在「设置」里填入 token'));
+      const err = new Error((info && info.error) || T('需要访问令牌：到「设置 → 访问与运行」填写并保存'));
       err.auth = true;
+      showAuthBanner();
       err.authRequired = !!(info && info.authRequired);
       err.hint = (info && info.hint) || '';
       throw err;
@@ -374,7 +396,7 @@
     const box = $('lib-q');
     if (box) box.value = '';
     $('q').value = '';
-    loadLibrary().catch(function (e) { toast(e.message, true); });
+    loadLibrary().catch(function (e) { toastErr(e); });
   }
 
   // opts.more 为真时按当前已加载条数做 offset，把下一页追加到列表末尾。
@@ -388,7 +410,19 @@
     params.set('sort', S.sort);
     params.set('limit', String(S.lib.pageSize));
     if (more) params.set('offset', String(S.lib.items.length));
-    const data = await api('/api/library?' + params.toString());
+    let data;
+    try {
+      data = await api('/api/library?' + params.toString());
+    } catch (e) {
+      // 没令牌时不要一直停在「正在加载曲库…」：给一个明确的空状态 + 去填写的入口。
+      if (e && e.auth) {
+        S.lib.authErr = true;
+        $('lib-stats').textContent = T('需要访问令牌');
+        renderLibrary();
+      }
+      throw e;
+    }
+    S.lib.authErr = false;
     const page = data.items || [];
     S.lib.items = more ? S.lib.items.concat(page) : page;
     S.lib.total = data.total || 0;
@@ -410,7 +444,7 @@
     if (btn) { btn.disabled = true; btn.textContent = T('加载中…'); }
     loadLibrary({ more: true }).catch(function (e) {
       S.lib.loadingMore = false;
-      toast(e.message, true);
+      toastErr(e);
       renderLibrary();
     });
   }
@@ -432,11 +466,12 @@
     setNum('st-lyric', audioWithLyric);
     setNum('st-pending', pending);
 
-    $('lib-stats').textContent = scanning
+    const noToken = S.lib.authErr && !(S.lib.items && S.lib.items.length);
+    $('lib-stats').textContent = noToken ? T('需要访问令牌') : (scanning
       ? T('正在扫描曲库…')
       : (T('共 ') + (st.total || 0) + T(' 个音视频 · 音频 ') + (st.audio || 0) + T(' · 视频 ') + (st.video || 0) +
         T(' · 有歌词 ') + audioWithLyric + T(' · 待配 ') + pending +
-        T(' · 纯音乐 ') + (st.noLyric || 0) + ' · ' + fmtSize(st.bytes || 0));
+        T(' · 纯音乐 ') + (st.noLyric || 0) + ' · ' + fmtSize(st.bytes || 0)));
     syncFilters();
     renderSwarm();
 
@@ -449,13 +484,23 @@
       T('<span>显示 ') + items.length + ' / ' + (localQ ? all.length : S.lib.total) + '</span>' +
       (localQ ? T('<span>当前列表内模糊筛选</span>') : '') +
       (S.q ? '<button class="chip is-on" id="lib-q-clear" type="button">' + T('全库搜索：') + esc(S.q) + ' ✕</button>' : '') +
-      (S.lib.roots && S.lib.roots.length ? '<span>' + esc(S.lib.roots.join(' · ')) + '</span>' : T('<span>未配置媒体目录</span>')) +
+      (S.lib.roots && S.lib.roots.length ? '<span>' + esc(S.lib.roots.join(' · ')) + '</span>' : ('<span>' + T('未配置媒体目录') + '</span>')) +
       peerChips(S.lib.peers);
     const clearQ = $('lib-q-clear');
     if (clearQ) clearQ.addEventListener('click', function () { resetLibSearch(); });
 
     const list = $('lib-list');
     list.innerHTML = '';
+    const tokenBtn = $('btn-empty-token');
+    if (tokenBtn) tokenBtn.hidden = !S.lib.authErr;
+    if ($('btn-empty-dir')) $('btn-empty-dir').hidden = !!S.lib.authErr;
+    if ($('btn-open-files-2')) $('btn-open-files-2').hidden = !!S.lib.authErr;
+    if (!items.length && S.lib.authErr) {
+      $('lib-empty').hidden = false;
+      $('lib-empty-title').textContent = T('需要访问令牌');
+      $('lib-empty-desc').textContent = T('这个实例设置了访问令牌。到「设置 → 访问与运行」填「本机访问令牌」并保存，保存后页面会自动重载。');
+      return;
+    }
     if (!items.length) {
       $('lib-empty').hidden = false;
       const querying = !!(S.q || localQ);
@@ -776,7 +821,7 @@
       $('lyric-source').textContent = T('无歌词');
       $('lyric-count').textContent = '';
       renderBadges(item, null, '');
-      if (e && e.auth) toast(e.message, true);
+      if (e && e.auth) toastErr(e);
     } finally {
       $('btn-lyric-refetch').disabled = false;
     }
@@ -1142,7 +1187,7 @@
       S.q = q;
       S.filter = 'all';
       go('library');
-      loadLibrary().catch(function (e) { toast(e.message, true); });
+      loadLibrary().catch(function (e) { toastErr(e); });
     });
     head.appendChild(more);
     wrap.appendChild(head);
@@ -1395,14 +1440,14 @@
     loadLibrary().then(function () {
       if (!S.lib.items.length) toast(T('曲库里没有「') + q + T('」，可以到「搜索」里找在线音源'));
       else toast(T('曲库里找到 ') + S.lib.total + T(' 条匹配'));
-    }).catch(function (e) { toast(e.message, true); });
+    }).catch(function (e) { toastErr(e); });
   }
 
   async function previewLibraryLyric(id) {
     try {
       const data = await api('/api/lyric/' + encodeURIComponent(id));
       openLyricPreview(data);
-    } catch (e) { toast(e.message, true); }
+    } catch (e) { toastErr(e); }
   }
 
   async function previewRemoteLyric(r) {
@@ -1414,7 +1459,7 @@
       if (r.duration) q.set('duration', String(Math.round(r.duration)));
       const data = await api('/api/remote/lyric?' + q.toString());
       openLyricPreview(data, r.trackName + ' · ' + (r.artistName || ''));
-    } catch (e) { toast(e.message, true); }
+    } catch (e) { toastErr(e); }
   }
 
   function openLyricPreview(data, title) {
@@ -1450,7 +1495,7 @@
       S.lib.total = Math.max(S.lib.total, S.lib.items.length);
       playFromLibrary(id, isFinite(t) ? t : 0);
     }).catch(function (err) {
-      toast(err.message || T('链接里的曲目不在当前曲库，可能已被移动'), true);
+      toastErr(err || new Error(T('链接里的曲目不在当前曲库，可能已被移动')));
     });
     return true;
   }
@@ -1544,14 +1589,16 @@
         return;
       }
       if (S.config.authRequired && !S.token) {
-        askToken(T('这个实例设置了访问令牌，请输入 token'));
+        showAuthBanner(T('这个实例需要访问令牌：到「设置 → 访问与运行」填「本机访问令牌」并保存。'));
+      } else {
+        hideAuthBanner();
       }
     } catch (e) {
       if (e.auth) {
         S.config = null;
-        askToken(e.hint || e.message);
+        showAuthBanner(e.hint || e.message);
       }
-      toast(T('实例配置读取失败：') + e.message, true);
+      if (!e.auth) toast(T('实例配置读取失败：') + e.message, true);
     }
     renderSettings();
     renderSettingsDirs();
@@ -1587,6 +1634,13 @@
     }
     if ($('in-token') && !$('in-token').dataset.touched) {
       $('in-token').placeholder = c.authRequired ? T('已设置，留空保持不变') : T('留空表示不校验');
+    }
+    if ($('client-token-hint')) {
+      $('client-token-hint').textContent = S.token
+        ? (T('这台浏览器已保存令牌（末四位 ') + S.token.slice(-4) + T('），请求会自动带上；要换一台设备时在那台上也填一次。'))
+        : (c.authRequired
+          ? T('这个实例要令牌才能用：先在这里填一台设备的令牌再保存，否则连设置都保存不了。')
+          : T('这个实例没有设令牌，这里可以留空；哪天开了令牌，再回来填一次。'));
     }
     if ($('in-peers') && !$('in-peers').dataset.touched) {
       $('in-peers').value = (c.peers || []).map(function (p) { return p.name + '=' + p.url; }).join('\n');
@@ -1641,7 +1695,7 @@
       [T('监听地址'), c.addr || ''],
       [T('配置文件'), c.configPath || ''],
       [T('局域网'), c.allowLan ? T('允许') : T('仅本机')],
-      [T('访问令牌'), c.authRequired ? T('已启用') : T('未启用')],
+      [T('服务端令牌'), c.authRequired ? T('已启用') : T('未启用')],
       [T('桌面模式'), c.desktop ? T('是（urlbox 内嵌）') : T('否（浏览器访问）')],
       [T('本机播放器'), S.desktop ? T('可用') : T('Web 模式不可用')]
     ];
@@ -1694,7 +1748,7 @@
       renderSettingsDirs();
       if (done) done(null);
     } catch (e) {
-      toast(e.message || T('保存失败'), true);
+      toastErr(e || new Error(T('保存失败')));
       if (done) done(e);
     }
   }
@@ -1777,7 +1831,7 @@
         row.appendChild(b);
         box.appendChild(row);
       });
-    }).catch(function (e) { toast(e.message, true); });
+    }).catch(function (e) { toastErr(e); });
   }
 
   function openTrackMenu(id) {
@@ -1946,7 +2000,7 @@
       await loadLibrary();
       toast(T('扫描还没结束，稍后会自动刷新'));
     } catch (e) {
-      toast(e.message, true);
+      toastErr(e);
     } finally {
       if (btn) btn.disabled = false;
     }
@@ -1976,7 +2030,7 @@
     const applyFilter = function (f) {
       S.filter = f || 'all';
       syncFilters();
-      loadLibrary().catch(function (e) { toast(e.message, true); });
+      loadLibrary().catch(function (e) { toastErr(e); });
     };
     $$('#lib-filters .chip').forEach(function (c) {
       c.addEventListener('click', function () { applyFilter(c.dataset.filter); });
@@ -2001,7 +2055,7 @@
     $('lib-sort').addEventListener('change', function () {
       S.sort = this.value;
       LS.set('sort', S.sort);
-      loadLibrary().catch(function (e) { toast(e.message, true); });
+      loadLibrary().catch(function (e) { toastErr(e); });
     });
 
     // 曲库搜索框：输入即在本已加载的列表上模糊筛（不发请求）；回车才去搜整个曲库。
@@ -2037,7 +2091,7 @@
         S.q = q;
         loadLibrary().then(function () {
           toast(S.lib.total ? (T('全库命中：') + S.lib.total) : T('曲库里没有「') + q + T('」'));
-        }).catch(function (e) { toast(e.message, true); });
+        }).catch(function (e) { toastErr(e); });
       });
     }
 
@@ -2061,7 +2115,7 @@
         S.config = cfg;
         if (typeof renderSettings === 'function') renderSettings();
         done();
-      }).catch(function (e) { toast(e.message, true); });
+      }).catch(function (e) { toastErr(e); });
     };
 
     const pickNativeFolder = function () {
@@ -2072,7 +2126,7 @@
         }
         if (res && res.error) toast(res.error, true);
         // cancelled：用户自己取消的，安静退出
-      }).catch(function (e) { toast(e.message, true); });
+      }).catch(function (e) { toastErr(e); });
     };
 
     const openFolder = function () {
@@ -2244,7 +2298,7 @@
         }).then(function (data) {
           applyLyric({ ok: true, doc: data.doc, source: 'manual' }, S.current);
           toast(T('已导入并缓存，') + (data.doc.cues ? data.doc.cues.length : 0) + T(' 行'));
-        }).catch(function (e) { toast(e.message, true); });
+        }).catch(function (e) { toastErr(e); });
       } else {
         f.text().then(function (text) {
           S.current.lyricText = text;
@@ -2257,11 +2311,11 @@
 
     $('btn-reveal').addEventListener('click', function () {
       if (!S.current || !S.current.mediaId) return;
-      api('/api/open', { method: 'POST', body: { id: S.current.mediaId, action: 'reveal' } }).catch(function (e) { toast(e.message, true); });
+      api('/api/open', { method: 'POST', body: { id: S.current.mediaId, action: 'reveal' } }).catch(function (e) { toastErr(e); });
     });
     $('btn-open-player').addEventListener('click', function () {
       if (!S.current || !S.current.mediaId) return;
-      api('/api/open', { method: 'POST', body: { id: S.current.mediaId, action: 'player' } }).catch(function (e) { toast(e.message, true); });
+      api('/api/open', { method: 'POST', body: { id: S.current.mediaId, action: 'player' } }).catch(function (e) { toastErr(e); });
     });
 
     $('modal-close').addEventListener('click', closeModal);
@@ -2354,7 +2408,7 @@
           if ($('peers-hint')) $('peers-hint').textContent = lines.join('；');
           toast(T('检查完成，结果见下方说明'), false);
         }).catch(function (e) {
-          toast(e.message, true);
+          toastErr(e);
         }).then(function () {
           btn.disabled = false;
           btn.textContent = T('检查对端能不能放歌');
@@ -2400,7 +2454,7 @@
         if (!d.pending) { toast(d.hint || T('没有需要缓存的曲目')); return; }
         toast(T('已开始后台缓存 ') + d.pending + T(' 首'));
         refreshCacheChip(true);
-      }).catch(function (e) { toast(e.message, true); })
+      }).catch(function (e) { toastErr(e); })
         .then(function () { btn.disabled = false; });
     });
 
@@ -2425,7 +2479,7 @@
       btn.disabled = true;
       api('/api/ai/check', { method: 'POST' }).then(function (d) {
         toast(d.ok ? T('连通正常（') + (d.model || T('模型')) + '）' : (d.hint || T('接口不可用')), !d.ok);
-      }).catch(function (e) { toast(e.message, true); }).then(function () { btn.disabled = false; });
+      }).catch(function (e) { toastErr(e); }).then(function () { btn.disabled = false; });
     });
 
     $('btn-identify-batch').addEventListener('click', function () {
@@ -2439,7 +2493,7 @@
           toast(T('识别完成：处理 ') + d.processed + T(' 条，写回 ') + d.updated + T(' 条') + extra);
           return loadLibrary();
         })
-        .catch(function (e) { toast(e.message, true); })
+        .catch(function (e) { toastErr(e); })
         .then(function () { btn.disabled = false; });
     });
 
@@ -2471,7 +2525,7 @@
           toast(d.error || (T('没找到可靠结果') + (best.title ? T('，最接近：') + best.title : '')), true);
         }
       }).catch(function (e) {
-        toast(e.message, true);
+        toastErr(e);
       }).then(function () { btn.disabled = false; });
     });
 
@@ -2487,6 +2541,31 @@
       // 动态文案散在各渲染函数里，刷新一次最稳
       setTimeout(function () { location.reload(); }, 60);
     });
+
+    const authGo = $('auth-banner-go');
+    if (authGo) authGo.addEventListener('click', goFillToken);
+    if ($('btn-empty-token')) $('btn-empty-token').addEventListener('click', goFillToken);
+
+    if ($('btn-save-client-token')) {
+      $('btn-save-client-token').addEventListener('click', function () {
+        const v = $('in-client-token').value.trim();
+        if (!v) { toast(T('先填访问令牌再保存'), true); return; }
+        // 只存本机：这一步不需要任何权限，所以「没有令牌就什么都点不动」的死锁
+        // 在这里断开。存完刷新一次，媒体流/封面这些独立请求才能一起带上。
+        LS.set('token', v);
+        S.token = v;
+        toast(T('已保存，正在重新加载'));
+        setTimeout(function () { location.reload(); }, 250);
+      });
+    }
+    if ($('btn-clear-client-token')) {
+      $('btn-clear-client-token').addEventListener('click', function () {
+        LS.set('token', '');
+        S.token = '';
+        toast(T('已清除本机令牌'));
+        setTimeout(function () { location.reload(); }, 250);
+      });
+    }
 
     $('btn-save-token').addEventListener('click', function () {
       const v = $('in-token').value.trim();
@@ -2605,7 +2684,7 @@
       retry.textContent = T('用系统播放器打开');
       retry.addEventListener('click', function () {
         if (S.current && S.current.mediaId && S.desktop) {
-          api('/api/open', { method: 'POST', body: { id: S.current.mediaId, action: 'player' } }).catch(function (e) { toast(e.message, true); });
+          api('/api/open', { method: 'POST', body: { id: S.current.mediaId, action: 'player' } }).catch(function (e) { toastErr(e); });
         } else {
           toast(T('浏览器内核不支持这个容器（如 .mkv/.avi），桌面端可用系统播放器'), true);
         }
@@ -2680,7 +2759,7 @@
     try {
       await loadLibrary();
     } catch (e) {
-      toast(e.message || T('曲库读取失败'), true);
+      toastErr(e || new Error(T('曲库读取失败')));
     }
     deepPlay(r.params);
   }
