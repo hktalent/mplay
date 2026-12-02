@@ -29,6 +29,8 @@ A local-first audio/video player: scan your media folders → match lyrics and s
 - Local audio and video: MP3/FLAC/M4A/AAC/OGG/OPUS/WAV/APE… and MP4/MKV/WEBM/MOV/AVI…
 - HTTP Range streaming (scrubbing video, play-while-loading), cover art read from tags and cached
 - Play queue, previous/next, ±10s, speed, volume, fullscreen, mini player bar
+- **Paged library list**: the page loads 300 tracks at a time; a "Load more" button at the bottom (or just scrolling near the end) pulls the next page, so a library of a few thousand tracks is fully reachable instead of being cut off at the first few hundred
+- **"Rescan" now waits for the scan to actually finish**: the button polls the scan status, then refreshes and reports what changed — if new files were found the list switches to Newest first so they are on screen immediately
 - **Fuzzy search in the current list and the play queue**: the library toolbar box filters the loaded list as you type (no server round-trip), accepts several words in any order, and tolerates gaps — `周稻` finds 周杰伦 · 稻香. Enter widens the same query to the whole library; the play queue (More actions → Play queue) has the same search, and clicking a row jumps straight to that track
 - Volume lives on the same row as the progress bar (mute button + percentage), adjustable at any width; `M` to mute, `↑/↓` in 5% steps
 - **Current lyric line always visible** just above the progress bar: the line being sung (plus translation), with dedicated text for intro/interlude and for instrumental tracks; on the library page the mini bar uses that line instead of the artist name

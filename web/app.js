@@ -48,7 +48,7 @@
     tokenAsked: false,
     config: null,
     desktop: false,
-    lib: { items: [], total: 0, stats: null, roots: [] },
+    lib: { items: [], total: 0, stats: null, roots: [], pageSize: 300, loadingMore: false },
     filter: 'all',
     sort: LS.get('sort', 'title'),
     q: '',
@@ -376,20 +376,40 @@
     loadLibrary().catch(function (e) { toast(e.message, true); });
   }
 
-  async function loadLibrary() {
+  // opts.more 为真时按当前已加载条数做 offset，把下一页追加到列表末尾。
+  async function loadLibrary(opts) {
+    opts = opts || {};
+    const more = !!opts.more;
     const params = new URLSearchParams();
     if (S.q) params.set('q', S.q);
     if (S.filter === 'audio' || S.filter === 'video') params.set('kind', S.filter);
     if (['lyric', 'nolyric', 'pending', 'instrumental'].indexOf(S.filter) >= 0) params.set('filter', S.filter);
     params.set('sort', S.sort);
-    params.set('limit', '600');
+    params.set('limit', String(S.lib.pageSize));
+    if (more) params.set('offset', String(S.lib.items.length));
     const data = await api('/api/library?' + params.toString());
-    S.lib.items = data.items || [];
+    const page = data.items || [];
+    S.lib.items = more ? S.lib.items.concat(page) : page;
     S.lib.total = data.total || 0;
     S.lib.stats = data.stats || {};
     S.lib.roots = data.roots || [];
+    S.lib.loadingMore = false;
     renderLibrary();
     renderSettingsDirs();
+    return data;
+  }
+
+  // 「加载更多」：一页一页往后翻，直到 total 全部拿到。
+  function loadMoreLibrary() {
+    if (S.lib.loadingMore || S.lib.items.length >= S.lib.total) return;
+    S.lib.loadingMore = true;
+    const btn = $('lib-more-btn');
+    if (btn) { btn.disabled = true; btn.textContent = T('加载中…'); }
+    loadLibrary({ more: true }).catch(function (e) {
+      S.lib.loadingMore = false;
+      toast(e.message, true);
+      renderLibrary();
+    });
   }
 
   function renderLibrary() {
@@ -447,6 +467,21 @@
       frag.appendChild(trackRow(e));
     }
     list.appendChild(frag);
+
+    // 分页：曲库比一页多的时候，底部给一个「加载更多」，滚动到接近底部也会自动翻页。
+    const loaded = S.lib.items.length;
+    if (!localQ && loaded < S.lib.total) {
+      const row = document.createElement('div');
+      row.className = 'more-row';
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'btn ghost';
+      btn.id = 'lib-more-btn';
+      btn.textContent = T('加载更多：已显示 ') + loaded + ' / ' + S.lib.total;
+      btn.addEventListener('click', loadMoreLibrary);
+      row.appendChild(btn);
+      list.appendChild(row);
+    }
   }
 
   function lyricBadge(e) {
@@ -1210,11 +1245,21 @@
     const id = params.get('play');
     if (!id) return false;
     const t = Number(params.get('t') || 0);
-    if (!S.lib.items.some(function (x) { return x.id === id; })) {
-      toast(T('链接里的曲目不在当前曲库，可能已被移动'), true);
-      return false;
+    const hit = S.lib.items.find(function (x) { return x.id === id; });
+    if (hit) {
+      playFromLibrary(id, isFinite(t) ? t : 0);
+      return true;
     }
-    playFromLibrary(id, isFinite(t) ? t : 0);
+    // 曲库分页后这一条可能还没加载到列表里：单独问一次服务端。
+    api('/api/track/' + encodeURIComponent(id)).then(function (d) {
+      const e = d && d.item;
+      if (!e) throw new Error(T('链接里的曲目不在当前曲库，可能已被移动'));
+      S.lib.items = S.lib.items.concat([e]);
+      S.lib.total = Math.max(S.lib.total, S.lib.items.length);
+      playFromLibrary(id, isFinite(t) ? t : 0);
+    }).catch(function (err) {
+      toast(err.message || T('链接里的曲目不在当前曲库，可能已被移动'), true);
+    });
     return true;
   }
 
@@ -1638,6 +1683,50 @@
     setTimeout(function () { URL.revokeObjectURL(a.href); }, 1000);
   }
 
+  /* 重新扫描：以前是点完 1.2 秒重新拉一次列表，曲库大时扫描还没结束，
+     拿到的还是旧数据，看着就像「新歌没加进来」。现在轮询 stats，等 scanning
+     真的变 false 才刷新；条数变多了就把排序切到「最近添加」，让新歌出现在第一屏。 */
+  async function runRescan() {
+    const before = S.lib.stats && typeof S.lib.stats.total === 'number' ? S.lib.stats.total : S.lib.total;
+    const btn = $('btn-rescan');
+    if (btn) btn.disabled = true;
+    try {
+      await api('/api/library/scan', { method: 'POST' });
+      toast(T('正在重新扫描…'));
+      // 最多等 3 分钟：一次全量扫描（含标签解析）在机械盘 / 大曲库上会久一些。
+      const deadline = Date.now() + 180000;
+      let scanning = true;
+      while (Date.now() < deadline) {
+        await new Promise(function (r) { setTimeout(r, 400); });
+        try {
+          const st = await api('/api/stats');
+          scanning = !!st.scanning;
+          if (!scanning) {
+            const added = (st.total || 0) - before;
+            if (added > 0) {
+              // 新增的歌按标题排可能落在几百名之后，直接切到「最近添加」最直观。
+              S.sort = 'newest';
+              LS.set('sort', S.sort);
+              const sel = $('lib-sort');
+              if (sel) sel.value = S.sort;
+            }
+            await loadLibrary();
+            toast(added > 0
+              ? (T('扫描完成：新增 ') + added + T(' 条，已切到「最近添加」'))
+              : T('扫描完成，没有发现新文件'));
+            return;
+          }
+        } catch (e) { /* 扫描期间接口抖动不算失败，继续等 */ }
+      }
+      await loadLibrary();
+      toast(T('扫描还没结束，稍后会自动刷新'));
+    } catch (e) {
+      toast(e.message, true);
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  }
+
   /* ── 事件绑定 ─────────────────────────────────────── */
   function syncFilters() {
     $$('#lib-filters .chip').forEach(function (c) {
@@ -1670,6 +1759,18 @@
     $$('#lib-tiles .tile').forEach(function (t) {
       t.addEventListener('click', function () { applyFilter(t.dataset.filter); });
     });
+
+    // 滚动到接近底部自动加载下一页（曲库上千条时不用一直点按钮）
+    let scrollBusy = false;
+    window.addEventListener('scroll', function () {
+      if (scrollBusy || S.view !== 'library') return;
+      if (S.lib.items.length >= S.lib.total) return;
+      const near = window.innerHeight + window.scrollY >= document.body.offsetHeight - 600;
+      if (!near) return;
+      scrollBusy = true;
+      setTimeout(function () { scrollBusy = false; }, 900);
+      loadMoreLibrary();
+    }, { passive: true });
 
     $('lib-sort').value = S.sort;
     $('lib-sort').addEventListener('change', function () {
@@ -1715,12 +1816,7 @@
       });
     }
 
-    $('btn-rescan').addEventListener('click', function () {
-      api('/api/library/scan', { method: 'POST' }).then(function () {
-        toast(T('正在重新扫描…'));
-        setTimeout(function () { loadLibrary().catch(function () {}); }, 1200);
-      }).catch(function (e) { toast(e.message, true); });
-    });
+    $('btn-rescan').addEventListener('click', function () { runRescan(); });
 
     // 打开本地文件夹：
     //  - 有系统目录选择框（本机桌面/本机浏览器）：选目录 → 加进 mediaDirs → 立即扫描
@@ -1731,10 +1827,8 @@
       const exists = dirs.some(function (d) { return norm(d) === norm(dir); });
       if (!exists) dirs.push(dir);
       const done = function () {
-        api('/api/library/scan', { method: 'POST' }).then(function () {
-          toast(T('已加入曲库：') + dir + T('，正在扫描…'));
-          setTimeout(function () { loadLibrary().catch(function () {}); }, 1200);
-        }).catch(function (e) { toast(e.message, true); });
+        toast(T('已加入曲库：') + dir + T('，正在扫描…'));
+        runRescan();
         if (typeof renderSettingsDirs === 'function') renderSettingsDirs();
       };
       if (exists) { done(); return; }

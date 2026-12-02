@@ -258,6 +258,14 @@ func (s *Server) handleLibrary(w http.ResponseWriter, r *http.Request) {
 	if v := r.URL.Query().Get("limit"); v != "" {
 		limit, _ = strconv.Atoi(v)
 	}
+	// offset 用于分页：曲库上万条时不至于只能看到前面一小截。
+	offset := 0
+	if v := r.URL.Query().Get("offset"); v != "" {
+		offset, _ = strconv.Atoi(v)
+		if offset < 0 {
+			offset = 0
+		}
+	}
 
 	items := s.o.Lib.List()
 	// 查询命中的相关度：q 非空时按分数排，空查询每项都是 1，排序退回到 sortBy。
@@ -322,6 +330,13 @@ func (s *Server) handleLibrary(w http.ResponseWriter, r *http.Request) {
 		out = append(out, h.e)
 	}
 	total := len(out)
+	if offset > 0 {
+		if offset >= len(out) {
+			out = nil
+		} else {
+			out = out[offset:]
+		}
+	}
 	if limit > 0 && len(out) > limit {
 		out = out[:limit]
 	}
