@@ -444,7 +444,8 @@ h1 { margin: 0; font-size: clamp(24px, 2.4vw, 30px); letter-spacing: -0.02em; fo
   gap: 10px;
 }
 .song-card {
-  display: grid; grid-template-columns: 56px minmax(0, 1fr) auto;
+  /* 第 3 列是动作条（❤️/下载/列表），第 4 列是播放按钮；少一列会让动作条掉到下一行 */
+  display: grid; grid-template-columns: 56px minmax(0, 1fr) auto auto;
   gap: 12px; align-items: center;
   padding: 10px; border-radius: 14px;
   border: 1px solid var(--line);
@@ -1374,3 +1375,54 @@ body.pick-on #lib-list, body.pick-on #sr-list, body.pick-on #track-list { paddin
 }
 .lyrics.is-ktv .lyric-line.is-active { transform: scale(1.02); }
 .lyrics.is-ktv .lyric-line { letter-spacing: 0.01em; }
+
+/* ── v2.0.0 收藏 / 下载 / 所在列表 ─────────────────── */
+.track-acts {
+  display: flex; align-items: center; gap: 2px;
+  opacity: 0.62; transition: opacity 0.15s;
+}
+.track-row:hover .track-acts, .track-row.is-picked .track-acts { opacity: 1; }
+.track-acts .ico { width: 34px; height: 34px; }
+.track-acts .ico svg { width: 18px; height: 18px; }
+
+.card-acts {
+  display: flex; align-items: center; gap: 0; margin-right: 2px;
+}
+.card-acts .ico { width: 32px; height: 32px; }
+.card-acts .ico svg { width: 17px; height: 17px; }
+
+/* 收藏态：实心红心 */
+.fav-ico.is-on { color: #ff6b81; }
+.fav-ico.is-on svg { fill: #ff6b81; stroke: #ff6b81; }
+.fav-ico svg { stroke: currentColor; fill: none; stroke-width: 1.7; }
+.ico svg { fill: none; }
+
+/* 收藏页 */
+#view-favorites .list { display: flex; flex-direction: column; gap: 8px; }
+.fav-row { padding: 10px 12px; }
+.fav-row .thumb { width: 46px; height: 46px; }
+.fav-row .thumb img { width: 100%; height: 100%; object-fit: cover; }
+#fav-empty { margin-top: 40px; }
+
+/* 「这首歌在哪些列表里」弹层 */
+.tl-lead { margin: 0 0 12px; color: var(--muted); }
+.tl-list { display: flex; flex-direction: column; gap: 8px; }
+.tl-row {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: 12px; align-items: center; text-align: left;
+  padding: 12px 14px; border-radius: 12px;
+  border: 1px solid var(--line); background: rgba(255, 255, 255, 0.03);
+  color: var(--text); cursor: pointer;
+}
+.tl-row:hover { border-color: var(--line-strong); background: rgba(255, 255, 255, 0.07); }
+.tl-row.is-on { border-color: rgba(255, 107, 129, 0.45); background: rgba(255, 107, 129, 0.08); }
+.tl-name { font-weight: 600; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tl-count { color: var(--dim); font-size: 12px; }
+.tl-flag { color: var(--accent); font-size: 12px; font-weight: 600; }
+.tl-row.is-on .tl-flag { color: #ff6b81; }
+.tl-new { border-style: dashed; }
+
+@media (max-width: 620px) {
+  .track-acts { opacity: 1; }
+  .track-acts .ico, .card-acts .ico { width: 32px; height: 32px; }
+}

@@ -198,6 +198,7 @@
     meta.className = 'track-meta';
     meta.innerHTML = '<div class="track-title">' + esc(t.title) + '</div>' +
       '<div class="track-sub">' + esc(t.artist || T('未知歌手')) + (t.album ? ' · ' + esc(t.album) : '') +
+      (t.remote ? ' · ' + T('在线') : '') +
       (t.playable ? '' : ' · ' + T('不在当前曲库')) + '</div>';
 
     const side = document.createElement('div');
@@ -248,6 +249,14 @@
   }
 
   function entryItem(t) {
+    if (t.remote) {
+      // 在线歌（酷我）：列表里只存 rid，播放时由服务端现解析直链。
+      return B.itemFromRef({
+        id: t.id, title: t.title, artist: t.artist, album: t.album,
+        duration: t.duration || 0, stream: t.stream, mode: 'remote',
+        source: 'kuwo', sourceName: t.sourceName || '酷我音乐', kind: 'audio'
+      });
+    }
     return B.itemFromEntry({
       id: t.id, title: t.title, artist: t.artist, album: t.album,
       kind: t.kind || 'audio', duration: t.duration || 0, hasCover: !!t.hasCover,

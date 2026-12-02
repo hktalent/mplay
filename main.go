@@ -34,7 +34,7 @@ import (
 )
 
 // version 可在构建时用 -ldflags "-X main.version=..." 覆盖。
-var version = "1.9.0"
+var version = "2.0.0"
 
 type stringList []string
 
@@ -103,6 +103,9 @@ func main() {
 	lyr.Netease = cfg.EnableNeteaseSource
 	subs := lyrics.NewSubtitleClient(cfg.OSAPIKey, cfg.OSUsername, cfg.OSPassword, cacheDir)
 	searcher := music.New(cfg)
+	// 搜索结果永久落盘（v2.0.0）：key 相同的查询下次直接命中，且能被同令牌实例取走。
+	searchCache := music.NewSearchCache(cacheDir, music.CacheStamp(cfg), 400)
+	searcher.SetCache(searchCache)
 
 	// 跨实例：同令牌的其他 mplay 实例（v1.7.0）。本机名没配就用主机名。
 	nodeName := strings.TrimSpace(cfg.NodeName)
@@ -214,6 +217,7 @@ func main() {
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	_ = httpSrv.Shutdown(shutdownCtx)
+	searchCache.Close() // 退出前把搜索结果刷盘
 	log.Printf("[mplay] 已退出")
 }
 

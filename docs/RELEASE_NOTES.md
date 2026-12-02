@@ -1,3 +1,72 @@
+## v2.0.0 · 酷我音源、搜索永久共享缓存、❤️ 收藏与下载入库
+
+### 改了什么
+
+酷我（kuwo.cn）音源（新 `internal/music/kuwo.go`）
+- `search.kuwo.cn/r.s` + 自写伪 JSON 解析器（单引号、未转义撇号、裸数字都能解）。
+- 直链走 `antiserver.kuwo.cn/anti.s`，进程内只缓存 30 分钟；结果里统一放
+  `/api/kuwo/stream/<rid>`，播放时现解析再 302（`Cache-Control: no-store`），
+  不会把过期签名写进任何持久化数据。
+- `KuwoRID` 只接受数字，兼作 SSRF 第一道门；没有 MP3 的条目直接过滤掉。
+
+搜索永久缓存 + 对端共享（新 `internal/music/store.go`、`internal/server/search.go`）
+- `search-cache.json` 按规范化 query 存，不按 limit；400 条上限按时间淘汰，
+  原子写、权限 0644。
+- 指纹 `music.CacheStamp`（`mplay-search-3` + 音源开关 + Jamendo ID + 自定义音源），
+  只有搜索链路变化才作废——重启、换浏览器、隔几天都还在。
+- 三层命中：本地缓存 → 对端 `/api/search/shared`（只读、6 秒超时、结果最多者胜）
+  → 现搜；现搜成功后异步 `POST /api/search/shared` 推给所有在线对端。
+
+下载入库（新 `internal/server/download.go`、`internal/media/id3write.go`）
+- `POST /api/download`，kuwo 现解析 / url 走 `netguard`；每一跳 302 都校验，
+  400MB / 5 分钟上限，临时文件 + 音频嗅探 + 8KB 下限。
+- 落盘补 ID3v2.3（TIT2/TPE1/TALB/TYER/COMM/APIC/TXXX:KUWO_RID/KUWO_URL），
+  封面 ≤4MB 且嗅探 jpeg/png/webp；随后 `Lib.AddFile` 立即进索引。
+- 同名同歌手已在曲库且文件还在 → 直接复用，不重复下载；
+  最终落盘用 `link` 而不是 `rename`，并发下载不会覆盖已有文件。
+
+收藏 / 所在列表（新 `internal/favorites`、`internal/server/favorites.go`）
+- `favorites.json` 原子写、坏文件改名 `.bad`；`Item` 带 Path/Stream/Page。
+- `GET/POST/DELETE /api/favorites[/{id}]`，响应补 `mode/stream/cover/inLibrary/online`；
+  在线歌给 `/api/kuwo/stream/<rid>`，曲库歌 ID 失效时按 Path 找回。
+- `GET /api/playlists/by-track/{id}` 返回全部列表 + `in` 标记；
+  `playlistDetail` / `tracksFromIDs` 支持 `kuwo:` 前缀，列表里能存、能播在线歌。
+
+前端（新 `web/favdl.js` + `app.js` / `playlists.js` / `index.html` / `style.css` / `i18n.js`）
+- 曲库行、搜索结果卡、播放页三处都有 ❤️、下载（仅在线）、所在列表按钮；
+  新增「收藏」视图与导航项。
+- 所在列表弹层列出每张列表并标 ✓/＋，点一下即加入或移出，也可当场新建。
+- 设置新增酷我开关与下载目录输入；新文案全部进 `i18n.js`（中英一致）。
+
+审查修复（本轮一并落地）
+- `parseAPIC` 漏跳「图片类型」字节，导致内嵌封面嗅探永远失败 —— 已修，写入侧补 `mime\0`。
+- 下载 SSRF：重定向每一跳都过 `netguard.CheckURL`（原先只查第一跳）。
+- 并发同名下载用 `rename` 会静默覆盖别人 —— 改为 `link` + 存在即换 `(2)` 命名。
+- 对端请求统一走 `peerHTTP`（ResponseHeaderTimeout 20s），不再用无超时的
+  `http.DefaultClient`（媒体流不设总超时，避免长片被掐断）。
+- 导入「音乐」App 的 `Library.xml` 被 2MB 上限拒掉 —— 导入/新建列表放宽到 64MB。
+- 收藏入参加上限（id 256 / 标题歌手 200 / URL 512 字符），避免把超长垃圾写进 JSON。
+- i18n 的 `T()` 遇到坏条目跳过，一条脏数据不再让整页挂掉。
+
+### 验证
+
+- `go test ./...` 全绿（新增 `store_test`、`kuwo_parse_test`、`kuwo_live_test`、
+  `favorites/store_test`、`id3write_test`、`download_test`）。
+- `MPLAY_LIVE=1 go test ./internal/music -run TestKuwoLive -v` 真实联网通过。
+- curl：搜索「花海」首次 `cached:false`、二次 `cached:true`；
+  `/api/kuwo/stream/474678847` → 302 到 `kw-er.kuwo.cn/...mp3`；
+  `POST /api/download` 落盘 `周杰伦 - 花海.mp3`（3.2MB，ID3 + 内嵌封面，`library:true`）；
+  再下一次返回 `existing:true` 不再产生副本；
+  `by-track` 返回 3 张列表且 `in:false`。
+- 真实 Chrome（Playwright）：搜索卡三按钮、❤️ 收藏 → 收藏页出现、列表弹层
+  加入后变「✓ 移除」、播放页下载按钮下载并入库、窄屏与中英文界面均正常。
+
+### 已知限制
+
+- 酷我直链带签名，约 1 小时过期；离线时已下载的文件仍可播，未下载的在线歌需要联网解析。
+- 无效 rid 无法提前判别（酷我会返回兜底音频），所以只允许下载搜索结果里的 rid。
+- 收藏是「每台实例一份」，不做实时同步；靠各自操作或后续手动导入。
+
 ## v1.9.0 · 播放列表、三段 EQ / 空间音效、KTV 歌词：八项一起上
 
 这一版把「像播放器」和「听得出差别」这两件事补齐：列表可以自己建、也能把 macOS

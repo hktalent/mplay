@@ -53,6 +53,14 @@ func redactEntry(e media.Entry, local bool) media.Entry {
 	return e
 }
 
+// redactPath 只在本机直连时返回完整路径，否则只给文件名。
+func redactPath(p string, local bool) string {
+	if local || p == "" {
+		return p
+	}
+	return filepath.Base(p)
+}
+
 // redactSources 返回音源列表副本：去掉自定义音源里的请求头，
 // 那里通常放着自建曲库的 Authorization / Cookie。
 func redactSources(src []config.Source) []config.Source {

@@ -26,6 +26,7 @@
     <nav class="tabs" id="tabs" aria-label="主导航">
       <a href="#/library" data-tab="library">曲库</a>
       <a href="#/playlists" data-tab="playlists">列表</a>
+      <a href="#/favorites" data-tab="favorites">收藏</a>
       <a href="#/search" data-tab="search">搜索</a>
       <a href="#/settings" data-tab="settings">设置</a>
     </nav>
@@ -177,6 +178,25 @@
     <div class="list" id="pld-list" aria-live="polite"></div>
   </section>
 
+  <!-- 收藏 -->
+  <section class="view" id="view-favorites" hidden>
+    <div class="view-head">
+      <div class="head-text">
+        <h1>收藏</h1>
+        <p class="sub" id="fav-sub">点 ❤️ 收藏的歌都在这里，跨设备共享同一份收藏</p>
+      </div>
+      <div class="head-actions">
+        <button class="btn ghost" id="btn-fav-refresh" type="button">刷新</button>
+      </div>
+    </div>
+    <div class="list" id="fav-list" aria-live="polite"></div>
+    <div class="empty" id="fav-empty" hidden>
+      <div class="empty-art">♥</div>
+      <h2>还没有收藏</h2>
+      <p>在曲库行、搜索结果或正在播放的页面点 ❤️，就会加到这里。</p>
+    </div>
+  </section>
+
   <!-- 搜索 -->
   <section class="view" id="view-search" hidden>
     <div class="view-head">
@@ -258,6 +278,15 @@
             <button class="ico rp" id="btn-repeat" type="button" aria-label="循环模式" title="循环模式（R）：列表循环 / 单曲循环 / 顺序播放">
               <svg viewBox="0 0 24 24" class="rp-ico"><path d="M17 3l3 3-3 3"/><path d="M20 6H8a4 4 0 0 0-4 4v1"/><path d="M7 21l-3-3 3-3"/><path d="M4 18h12a4 4 0 0 0 4-4v-1"/></svg>
               <span class="rp-one" aria-hidden="true">1</span>
+            </button>
+            <button class="ico fav-ico" id="btn-fav" type="button" aria-label="收藏这首歌" title="收藏这首歌">
+              <svg viewBox="0 0 24 24" id="ico-fav"><path d="M12 20s-7-4.4-7-9.4A4 4 0 0 1 12 6a4 4 0 0 1 7 4.6c0 5-7 9.4-7 9.4z"/></svg>
+            </button>
+            <button class="ico" id="btn-download" type="button" aria-label="下载到曲库" title="下载到曲库（永久保存）" hidden>
+              <svg viewBox="0 0 24 24"><path d="M12 4v10M8 11l4 4 4-4"/><path d="M5 18h14"/></svg>
+            </button>
+            <button class="ico" id="btn-tracklists" type="button" aria-label="查看所在列表" title="查看这首歌在哪些列表里">
+              <svg viewBox="0 0 24 24"><path d="M5 7h14M5 12h14M5 17h9"/></svg>
             </button>
             <span class="btn-gap"></span>
             <select id="rate" class="select tiny" aria-label="播放速度">
@@ -462,6 +491,10 @@
           <div><b>Internet Archive</b><p class="tiny">公有领域 / CC 音频，可完整播放（国内访问可能较慢）。</p></div>
           <label class="switch"><input type="checkbox" id="sw-archive"><i></i></label>
         </div>
+        <div class="switch-row">
+          <div><b>酷我音乐</b><p class="tiny">搜酷我的完整曲库：能在线播放，也能一键下载入库永久保存（搜索过的结果会落盘共享）。</p></div>
+          <label class="switch"><input type="checkbox" id="sw-kuwo"><i></i></label>
+        </div>
         <div class="field-row">
           <label for="in-jamendo">Jamendo client_id（可选）</label>
           <input id="in-jamendo" type="text" placeholder="填了就会启用 Jamendo（CC 音乐，完整播放）" spellcheck="false">
@@ -471,6 +504,11 @@
           <textarea id="in-sources" rows="5" spellcheck="false" placeholder='[{"id":"my","name":"自建曲库","searchUrl":"https://api.example.com/search?q={q}","itemsPath":"data","fields":{"title":"name","artist":"artist","stream":"url","cover":"cover"}}]'></textarea>
         </div>
         <div class="row end"><button class="btn" id="btn-save-sources" type="button">保存音源</button></div>
+        <div class="field-row">
+          <label for="in-dl-dir">下载目录（留空 = 第一个媒体目录下的 mplay-downloads）</label>
+          <input id="in-dl-dir" type="text" placeholder="下载的歌会直接进曲库" spellcheck="false">
+        </div>
+        <div class="row end"><button class="btn ghost" id="btn-save-dl" type="button">保存下载目录</button></div>
       </section>
 
       <section class="card" id="card-audio">
@@ -621,6 +659,7 @@
 <script src="/lyrics.js"></script>
 <script src="/player.js"></script>
 <script src="/playlists.js"></script>
+<script src="/favdl.js"></script>
 <script src="/app.js"></script>
 </body>
 </html>

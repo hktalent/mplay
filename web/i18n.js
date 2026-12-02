@@ -575,7 +575,34 @@
     [" 个", " files"],
     [" 个字幕/歌词文件", " subtitle/lyric files"],
     [" 行）", " lines)"],
-    [" 首）", " tracks)"]
+    [" 首）", " tracks)"],
+    ["所在列表", "Lists"],
+    ["收藏", "Favorites"],
+    ["收藏这首歌", "Favorite this song"],
+    ["取消收藏", "Unfavorite"],
+    ["已收藏", "Added to favorites"],
+    ["已取消收藏", "Removed from favorites"],
+    ["下载到曲库", "Download to library"],
+    ["查看所在列表", "Show lists"],
+    ["添加", "Add"],
+    ["已加入列表", "Added to playlist"],
+    ["」，并加入这首歌", "” and added this song"],
+    ["正在读取收藏…", "Loading favorites…"],
+    ["点 ❤️ 收藏的歌都在这里，跨设备共享同一份收藏", "Every song you heart shows up here, shared across your devices"],
+    [" 首 · 收藏跟着账号/实例走，任何一台设备都能看到", " tracks · favorites follow your instance, visible from any device"],
+    ["已下载并入库：", "Downloaded into library: "],
+    ["曲库里已经有了：", "Already in the library: "],
+    ["开始下载：", "Downloading: "],
+    ["（完成后自动入库）", " (it lands in the library when done)"],
+    ["上一个下载还没完成，稍等一下", "Previous download is still running, give it a moment"],
+    ["这条结果没有可下载的公网地址；酷我的歌可以直接下载", "This result has no public URL to download; Kuwo tracks can be downloaded directly"],
+    ["这条没有可播放地址", "This one has no playable URL"],
+    ["已在 ", "In "],
+    [" 张列表里", " playlists"],
+    ["还不在任何列表里", "Not in any playlist yet"],
+    ["还没有列表，下面新建一张就会把这首歌放进去。", "No playlists yet — create one below and this song goes straight in."],
+    ["酷我音乐", "Kuwo Music"],
+    ["来源离线", "Source offline"],
   ];
 
   var RE_CJK = /[\u3400-\u9fff\uf900-\ufaff]/;
@@ -592,6 +619,7 @@
     if (!sorted) prepare();
     var out = s;
     for (var i = 0; i < sorted.length; i++) {
+      if (!sorted[i] || typeof sorted[i][0] !== 'string') continue; // 一条坏数据不该让整页挂掉
       var zh = sorted[i][0];
       if (out.indexOf(zh) >= 0) out = out.split(zh).join(sorted[i][1]);
     }

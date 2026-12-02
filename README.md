@@ -51,6 +51,9 @@ A local-first audio/video player: scan your media folders → match lyrics and s
 - Bilingual merge: same-timestamp lines / two files with complementary languages / two-line SRT → primary line + translation line
 - Encoding detection: UTF-8 BOM / UTF-16 / strict UTF-8 / GB18030 fallback (legacy Chinese lyrics do not turn into mojibake)
 - Per-word highlight, click-to-seek, ±0.1s manual sync, large-type mode, export LRC, manual import
+- **Kuwo as an online source (v2.0.0)**: besides the existing sources, results from `kuwo.cn` are full-length mp3s (not 30-second previews). Each result points at the local `/api/kuwo/stream/<rid>` endpoint, which resolves the signed URL on demand and 302s to it — an expired link never breaks tomorrow's playback
+- **Searches are stored forever and shared with everyone (v2.0.0)**: one successful search is written to `cache/search-cache.json`, surviving restarts and browsers. Peers on the same token sync both ways: a fresh search is pushed (best-effort) to every online instance, and peers only read their cache, never hitting the internet. Entries are invalidated by a fingerprint of the search pipeline (source switches, Jamendo ID, custom source URLs), not by time
+- **Favorites, downloads and "which lists hold this song" (v2.0.0)**: heart a track from a library row, a search card or the player. Online tracks get a download button; the file lands on disk with ID3 tags (title/artist/album/year/cover/KUWO_RID) and enters the library immediately, and an identical title+artist already in the library is reused instead of duplicated. The list icon opens every playlist with add/remove per row, plus inline creation of a new one
 - **KTV mode (v1.9.0)**: characters light up one by one, real per-character timing when the lyric has it
 - Video subtitles rendered over the picture (Chinese primary line + translation line), font size follows the window
 
@@ -385,6 +388,28 @@ The toolbar also has two supplementary filters: `Instrumental` = `filter=instrum
 - **Current lyric line**: a fixed row above the progress bar showing the line being sung plus its translation; intro/interlude shows `♪ 前奏 / 间奏…`, instrumental shows the conclusion, no lyrics shows "no lyrics". On the library page the mini bar uses that line in place of the artist name.
 - **Minimized (mini bar)**: floats at the bottom once you leave the player page; volume, previous/play/next, plus a 12-bar mini spectrum (sharing the same spectrum data as the player page, no extra analysis); skipping from the mini bar does not jump back to the player page. At 390px the full button set stays, only the spectrum is dropped and the slider narrows.
 - **Audio visualization**: a spectrum strip between the player area and the player bar (48 bars, low frequencies get more bins, peaks decay smoothly), with the cover/type/background glow breathing gently during playback. The real spectrum comes from WebAudio `AnalyserNode`; to avoid sacrificing playback compatibility, **the main playback element is not bound into WebAudio** (a cross-origin source would be muted if bound), instead a hidden `<audio>` pulls the same stream for analysis with gain 0 (no second audible copy). So the local library yields a real spectrum, while cross-origin online sources / browsers without WebAudio / 5 consecutive seconds without signal fall back to a decorative animation (still following play/pause). The strip is hidden during video playback.
+
+## Kuwo, searchable-forever caching, and favorites (v2.0.0)
+
+This release is about keeping what you searched, sharing it with your other machines, and actually saving the songs you want.
+
+### Kuwo (kuwo.cn) as a source
+- Search hits `search.kuwo.cn/r.s`, which returns pseudo-JSON with single quotes; a small lenient parser handles names like `Guns N' Roses` without truncating them.
+- Stream URLs come from `antiserver.kuwo.cn/anti.s` as plain text and are cached in memory for 30 minutes only (signatures last about an hour). **Search results carry `/api/kuwo/stream/<rid>`**, so a stale cache, another machine, or tomorrow's playback never sees a dead link.
+- Only numeric `rid`s returned by search are accepted (`KuwoRID` allows digits only, which doubles as the first SSRF gate); arbitrary rid probing is not exposed.
+- `sw-kuwo` in settings toggles it off, removing it from results and invalidating the search cache as a whole.
+
+### Searches stored forever, shared with everyone
+- `<cacheDir>/search-cache.json` is keyed by the normalized query (lower-cased, whitespace collapsed), not by limit; capped at 400 entries evicted by age, written atomically (temp file + rename), mode 0644 so other instances on the same box can read it.
+- Invalidation is fingerprint-based, not time-based: `music.CacheStamp` hashes the source switches, Jamendo ID and custom source URLs under the prefix `mplay-search-3`. Only a change in the search pipeline invalidates entries.
+- Lookup order: local cache → peers' `/api/search/shared` (cache only, 6 s timeout, richest result wins) → live search.
+- A successful live search is pushed asynchronously to every online peer via `POST /api/search/shared`, so each machine keeps a copy even when offline; push failures never affect the local response.
+
+### Hearts, downloads, and "which lists hold this song"
+- Favorites live in `<cacheDir>/favorites.json` (`Item` keeps Path/Stream/Page and survives restarts; a corrupt file is renamed `.bad` instead of blocking startup). `GET/POST/DELETE /api/favorites[/{id}]` enriches each response with `mode`, `stream`, `cover`, `inLibrary`, `online`.
+- `POST /api/download` accepts `kind=kuwo` (resolve the signed URL now) or `kind=url` (checked by `netguard.CheckURL`, which rejects loopback/private ranges); **every redirect hop is also checked** so a public URL cannot bounce into the LAN. 400 MB / 5 min caps, temp file first, byte sniffing plus Content-Type as two judges, then ID3v2.3 tags (TIT2/TPE1/TALB/TYER/COMM/APIC/TXXX:KUWO_RID/KUWO_URL/MPLAY_SOURCE), covers up to 4 MB sniffed as jpeg/png/webp, and `Lib.AddFile` puts it in the index immediately.
+- An identical title+artist already in the library (with the file still present) is reused instead of downloaded twice; files are placed with `link` rather than `rename`, so concurrent downloads of the same name cannot overwrite each other.
+- `GET /api/playlists/by-track/{id}` lists **every** playlist with an `in` flag; each row in the modal adds or removes the song, and a new playlist can be created on the spot. Online tracks are stored as `kuwo:<rid>` and resolved at play time.
 
 ## Background lyric caching
 

@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/hktalent/mplay/internal/config"
+	"github.com/hktalent/mplay/internal/favorites"
 	"github.com/hktalent/mplay/internal/lyrics"
 	"github.com/hktalent/mplay/internal/media"
 	"github.com/hktalent/mplay/internal/music"
@@ -62,6 +63,21 @@ type Server struct {
 	play *playlists.Store
 	// 在听人数（v1.9.0）：客户端心跳，TTL 45 秒
 	listeners *Listeners
+	// 收藏（v2.0.0）：缓存在曲库缓存目录下的 favorites.json
+	fav *favorites.Store
+
+	// peerHTTP 是访问对端用的客户端：没有整体超时（媒体流可能很长），
+	// 但限制了建连与响应头时间，避免「对端假死」把播放页拖住。
+	peerHTTP *http.Client
+}
+
+// newPeerHTTPClient 专门给对端请求用：连接/响应头有上限，body 不限时
+// （Range 流可能持续几分钟，硬超时会把正常播放掐断）。
+func newPeerHTTPClient() *http.Client {
+	tr := http.DefaultTransport.(*http.Transport).Clone()
+	tr.ResponseHeaderTimeout = 20 * time.Second
+	tr.IdleConnTimeout = 90 * time.Second
+	return &http.Client{Transport: tr}
 }
 
 // New 注册所有路由。
@@ -74,9 +90,15 @@ func New(o Options) *Server {
 		preKick:   make(chan struct{}, 1),
 		preStop:   make(chan struct{}),
 		listeners: NewListeners(),
+		peerHTTP:  newPeerHTTPClient(),
 	}
 	// 播放列表挂在缓存目录里：跟曲库索引同一个地方，备份/迁移只要搬一个目录。
 	if o.Lib != nil {
+		if f, err := favorites.New(o.Lib.CacheDir()); err != nil {
+			log.Printf("[mplay] 收藏加载失败（本次不保存收藏）: %v", err)
+		} else {
+			s.fav = f
+		}
 		if st, err := playlists.New(o.Lib.CacheDir()); err != nil {
 			log.Printf("[mplay] 播放列表加载失败（本次不会保存列表）: %v", err)
 		} else {
@@ -101,7 +123,17 @@ func New(o Options) *Server {
 	s.mux.HandleFunc("GET /media/{id}", s.handleMedia)
 	s.mux.HandleFunc("GET /cover/{id}", s.handleCover)
 	s.mux.HandleFunc("GET /api/search", s.handleSearch)
+	s.mux.HandleFunc("GET /api/search/shared", s.handleSearchShared)
+	s.mux.HandleFunc("POST /api/search/shared", s.handleSearchShared)
 	s.mux.HandleFunc("GET /api/search/lyrics", s.handleSearchLyrics)
+	// 在线音频：酷我直链现解析（签名会过期，只能现取）
+	s.mux.HandleFunc("GET /api/kuwo/stream/{rid}", s.handleKuwoStream)
+	// 下载入库（v2.0.0）
+	s.mux.HandleFunc("POST /api/download", s.handleDownload)
+	// 收藏（v2.0.0）
+	s.mux.HandleFunc("GET /api/favorites", s.handleFavorites)
+	s.mux.HandleFunc("POST /api/favorites", s.handleFavoriteAdd)
+	s.mux.HandleFunc("DELETE /api/favorites/{id}", s.handleFavoriteRemove)
 	s.mux.HandleFunc("GET /api/remote/lyric", s.handleRemoteLyric)
 	s.mux.HandleFunc("GET /api/sources", s.handleSources)
 	s.mux.HandleFunc("POST /api/pick/folder", s.handlePickFolder)
@@ -113,6 +145,7 @@ func New(o Options) *Server {
 	s.mux.HandleFunc("GET /api/playlists", s.handlePlaylists)
 	s.mux.HandleFunc("POST /api/playlists", s.handlePlaylistCreate)
 	s.mux.HandleFunc("POST /api/playlists/import", s.handlePlaylistImport)
+	s.mux.HandleFunc("GET /api/playlists/by-track/{id}", s.handleTrackPlaylists)
 	s.mux.HandleFunc("GET /api/playlists/{id}", s.handlePlaylistGet)
 	s.mux.HandleFunc("POST /api/playlists/{id}", s.handlePlaylistUpdate)
 	s.mux.HandleFunc("DELETE /api/playlists/{id}", s.handlePlaylistDelete)
@@ -305,8 +338,14 @@ func errJSON(w http.ResponseWriter, status int, err error, hint string) {
 
 // decodeBody 限制体积解析 JSON，防恶意超大请求。
 func decodeBody(r *http.Request, v any) error {
+	return decodeBodyLimit(r, v, 2<<20)
+}
+
+// decodeBodyLimit 允许个别接口放宽到更大的上限（典型是导入「音乐」App 的
+// Library.xml：上万首歌的 XML 轻松超过 2MB，用默认上限会把正常导入拒掉）。
+func decodeBodyLimit(r *http.Request, v any, max int64) error {
 	defer r.Body.Close()
-	return json.NewDecoder(io.LimitReader(r.Body, 2<<20)).Decode(v)
+	return json.NewDecoder(io.LimitReader(r.Body, max)).Decode(v)
 }
 
 func (s *Server) desktopEnabled() bool { return s.o.Desktop }

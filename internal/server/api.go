@@ -63,6 +63,8 @@ func (s *Server) publicConfig(local bool) map[string]any {
 		"enableArchive":       cfg.EnableArchive,
 		"enableLRCLIB":        cfg.EnableLRCLIB,
 		"enableKugou":         cfg.EnableKugou,
+		"enableKuwo":          cfg.EnableKuwo,
+		"downloadDir":         downloadDirPublic(cfg, local),
 		"enableNeteaseSource": cfg.EnableNeteaseSource,
 		"enableNeteaseLyric":  cfg.EnableNeteaseLyric,
 		"allowLan":            cfg.AllowLAN,
@@ -104,6 +106,8 @@ type configPatch struct {
 	EnableArchive       *bool            `json:"enableArchive"`
 	EnableLRCLIB        *bool            `json:"enableLRCLIB"`
 	EnableKugou         *bool            `json:"enableKugou"`
+	EnableKuwo          *bool            `json:"enableKuwo"`
+	DownloadDir         *string          `json:"downloadDir"`
 	EnableNeteaseSource *bool            `json:"enableNeteaseSource"`
 	EnableNeteaseLyric  *bool            `json:"enableNeteaseLyricSearch"`
 	JamendoClientID     *string          `json:"jamendoClientId"`
@@ -181,6 +185,14 @@ func (s *Server) handlePostConfig(w http.ResponseWriter, r *http.Request) {
 		cfg.EnableKugou = *p.EnableKugou
 		s.o.Lyr.Kugou = *p.EnableKugou
 	}
+	if p.EnableKuwo != nil && *p.EnableKuwo != cfg.EnableKuwo {
+		cfg.EnableKuwo = *p.EnableKuwo
+		// 音源开关变了，旧搜索缓存不再可信（里面可能只有一半音源的结果）。
+		s.o.Search.ResetCache(music.CacheStamp(cfg))
+	}
+	if p.DownloadDir != nil {
+		cfg.DownloadDir = strings.TrimSpace(*p.DownloadDir)
+	}
 	if p.EnableNeteaseSource != nil {
 		cfg.EnableNeteaseSource = *p.EnableNeteaseSource
 		s.o.Lyr.Netease = *p.EnableNeteaseSource
@@ -214,6 +226,8 @@ func (s *Server) handlePostConfig(w http.ResponseWriter, r *http.Request) {
 	}
 	if p.Sources != nil {
 		cfg.Sources = *p.Sources
+		// 自定义音源的查询模板变了，缓存也失效。
+		s.o.Search.ResetCache(music.CacheStamp(cfg))
 	}
 	if p.AutoCacheLyrics != nil {
 		cfg.AutoCacheLyrics = *p.AutoCacheLyrics
@@ -394,7 +408,19 @@ func (s *Server) handleScan(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, s.o.Lib.Stats())
+	st := s.o.Lib.Stats()
+	st["favorites"] = s.favCount()
+	st["searchCache"] = s.o.Search.CacheSize()
+	writeJSON(w, http.StatusOK, st)
+}
+
+// downloadDirPublic 本机直连时给完整路径，远程只给目录名。
+func downloadDirPublic(cfg *config.Config, local bool) string {
+	d := strings.TrimSpace(cfg.DownloadDir)
+	if d == "" {
+		return ""
+	}
+	return redactPath(d, local)
 }
 
 func (s *Server) handleTrack(w http.ResponseWriter, r *http.Request) {
@@ -513,20 +539,7 @@ func (s *Server) handleCover(w http.ResponseWriter, r *http.Request) {
 	w.Write(data)
 }
 
-// ---------- 在线搜索 ----------
-
-func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
-	q := strings.TrimSpace(r.URL.Query().Get("q"))
-	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
-	ctx := r.Context()
-	results, errs := s.o.Search.Search(ctx, q, limit)
-	writeJSON(w, http.StatusOK, map[string]any{
-		"query":   q,
-		"results": results,
-		"errors":  errs,
-		"sources": s.o.Search.Sources(),
-	})
-}
+// ---------- 在线搜索（实现见 search.go）----------
 
 func (s *Server) handleSearchLyrics(w http.ResponseWriter, r *http.Request) {
 	q := strings.TrimSpace(r.URL.Query().Get("q"))

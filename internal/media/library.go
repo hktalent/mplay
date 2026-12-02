@@ -796,3 +796,59 @@ func (l *Library) FindByPath(path string) (Entry, bool) {
 	cp := *e
 	return cp, true
 }
+
+// AddFile 把「扫描之外新出现的一个文件」立刻编进曲库并写索引（v2.0.0）。
+//
+// 场景：在线下载落盘后要马上能在曲库里播、能被其它实例看到，不能等下一次
+// 全量扫描。这里只处理单个文件：复用 buildEntry（标签/封面/同名歌词都走同一
+// 套逻辑），写完索引就返回条目。
+func (l *Library) AddFile(path string) (Entry, error) {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return Entry{}, err
+	}
+	abs = filepath.Clean(abs)
+	if abs == "" {
+		return Entry{}, errors.New("路径为空")
+	}
+	if st, err := os.Stat(abs); err != nil {
+		return Entry{}, err
+	} else if st.IsDir() {
+		return Entry{}, errors.New("不是文件")
+	}
+
+	dir := filepath.Dir(abs)
+	l.mu.RLock()
+	old := l.byPath[abs]
+	siblings := append([]string(nil), l.dirFiles[dir]...)
+	l.mu.RUnlock()
+	// 把新文件也算进去，同名歌词/字幕才能被配到。
+	siblings = append(siblings, abs)
+
+	e := buildEntrySafely(abs, old, siblings, l.cacheDir)
+	if e == nil {
+		return Entry{}, errors.New("无法解析该媒体文件")
+	}
+
+	l.mu.Lock()
+	l.entries[e.ID] = e
+	l.byPath[abs] = e
+	found := false
+	for _, p := range l.dirFiles[dir] {
+		if p == abs {
+			found = true
+			break
+		}
+	}
+	if !found {
+		l.dirFiles[dir] = append(l.dirFiles[dir], abs)
+	}
+	l.lastFound = len(l.byPath)
+	l.mu.Unlock()
+
+	if err := l.SaveIndex(); err != nil {
+		fmt.Fprintf(os.Stderr, "[mplay] 写曲库索引失败（下次扫描会补上）: %v\n", err)
+	}
+	cp := *e
+	return cp, nil
+}

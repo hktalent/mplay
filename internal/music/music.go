@@ -8,6 +8,8 @@ package music
 
 import (
 	"context"
+	"crypto/sha1"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -48,14 +50,12 @@ type Searcher struct {
 	cfg  *config.Config
 	http *http.Client
 
-	mu    sync.Mutex
-	cache map[string]cacheEntry
-}
+	// cache 是落盘的搜索结果（v2.0.0）：命中就直接返回，不再打任何音源。
+	cache *SearchCache
 
-type cacheEntry struct {
-	at      time.Time
-	results []Result
-	errors  []string
+	// kuwoMu 保护直链缓存（签名地址约 1 小时过期，只缓存 30 分钟）。
+	kuwoMu   sync.Mutex
+	kuwoURLs map[string]kuwoURL
 }
 
 // New 创建搜索器。
@@ -73,8 +73,74 @@ func New(cfg *config.Config) *Searcher {
 				ResponseHeaderTimeout: 9 * time.Second,
 			},
 		},
-		cache: map[string]cacheEntry{},
+		kuwoURLs: map[string]kuwoURL{},
 	}
+}
+
+// SetCache 挂上持久化搜索缓存（server 启动时注入；测试里可以只留内存）。
+func (s *Searcher) SetCache(c *SearchCache) { s.cache = c }
+
+// ResetCache 丢弃全部搜索缓存（音源开关或自定义音源改了之后调用）。
+func (s *Searcher) ResetCache(stamp string) {
+	if s.cache != nil {
+		s.cache.Reset(stamp)
+	}
+}
+
+// Cached 只查缓存，不打音源：给「先看本地/对端有没有现成结果」用。
+func (s *Searcher) Cached(q string) (CacheEntry, bool) {
+	if s.cache == nil {
+		return CacheEntry{}, false
+	}
+	return s.cache.Get(q)
+}
+
+// SaveCached 把对端共享来的结果也记到本地缓存（下次自己搜就直接命中）。
+func (s *Searcher) SaveCached(q string, limit int, results []Result, errs []string) {
+	if s.cache != nil {
+		s.cache.Put(q, limit, results, errs)
+	}
+}
+
+// CacheSize 返回缓存条数。
+func (s *Searcher) CacheSize() int {
+	if s.cache == nil {
+		return 0
+	}
+	return s.cache.Size()
+}
+
+// FlushCache 立刻落盘（退出前/手动刷新时用）。
+func (s *Searcher) FlushCache() {
+	if s.cache != nil {
+		s.cache.Flush()
+	}
+}
+
+// CacheStamp 返回当前搜索链路的指纹：音源开关、查询模板或解析版本一变，
+// 旧缓存整体失效，避免用旧解析结果糊住新代码。
+func CacheStamp(cfg *config.Config) string {
+	var b strings.Builder
+	b.WriteString("mplay-search-3")
+	flag := func(name string, on bool) {
+		b.WriteByte('|')
+		b.WriteString(name)
+		b.WriteByte('=')
+		if on {
+			b.WriteByte('1')
+		} else {
+			b.WriteByte('0')
+		}
+	}
+	flag("itunes", cfg.EnableITunes)
+	flag("archive", cfg.EnableArchive)
+	flag("kuwo", cfg.EnableKuwo)
+	b.WriteString("|jam=" + cfg.JamendoClientID)
+	for _, src := range cfg.Sources {
+		b.WriteString("|src=" + src.ID + ":" + src.Search + ":" + src.Items)
+	}
+	sum := sha1.Sum([]byte(b.String()))
+	return hex.EncodeToString(sum[:8])
 }
 
 // Search 聚合搜索。某个音源失败不会影响其它音源，错误会一并返回给前端展示。
@@ -89,13 +155,13 @@ func (s *Searcher) Search(ctx context.Context, q string, limit int) ([]Result, [
 	if limit > 60 {
 		limit = 60
 	}
-	key := fmt.Sprintf("%s|%d", strings.ToLower(q), limit)
-	s.mu.Lock()
-	if c, ok := s.cache[key]; ok && time.Since(c.at) < 5*time.Minute {
-		s.mu.Unlock()
-		return c.results, c.errors
+	// 先看落盘缓存：Query → 结果永久保留，直到搜索链路指纹变化。
+	if s.cache != nil {
+		if e, ok := s.cache.Get(q); ok {
+			res, errs := TrimEntry(e, limit), e.Errors
+			return res, errs
+		}
 	}
-	s.mu.Unlock()
 
 	type part struct {
 		res    []Result
@@ -129,6 +195,9 @@ func (s *Searcher) Search(ctx context.Context, q string, limit int) ([]Result, [
 	if s.cfg.EnableArchive {
 		add("Internet Archive", func(c context.Context) ([]Result, error) { return s.searchArchive(c, q, limit) })
 	}
+	if s.cfg.EnableKuwo {
+		add("酷我音乐", func(c context.Context) ([]Result, error) { return s.searchKuwo(c, q, limit) })
+	}
 	if s.cfg.JamendoClientID != "" {
 		add("Jamendo", func(c context.Context) ([]Result, error) { return s.searchJamendo(c, q, limit) })
 	}
@@ -154,10 +223,20 @@ func (s *Searcher) Search(ctx context.Context, q string, limit int) ([]Result, [
 	if len(results) > limit {
 		results = results[:limit]
 	}
-	s.mu.Lock()
-	s.cache[key] = cacheEntry{at: time.Now(), results: results, errors: errs}
-	s.mu.Unlock()
+	// 有结果就永久落盘（哪怕个别音源报错：能放的那部分就是能放）；
+	// 一条都没有且全是错误时不写，免得一次网络抖动把「没有这首歌」钉死。
+	if s.cache != nil && (len(results) > 0 || len(errs) == 0) {
+		s.cache.Put(q, limit, results, errs)
+	}
 	return results, errs
+}
+
+// trimEntry 让缓存里的结果按本次请求的 limit 截断（缓存按 query 存，不按 limit）。
+func TrimEntry(e CacheEntry, limit int) []Result {
+	if limit <= 0 || len(e.Results) <= limit {
+		return e.Results
+	}
+	return e.Results[:limit]
 }
 
 func dedupe(in []Result) []Result {

@@ -288,7 +288,7 @@
   }
 
   /* ── 路由与视图 ───────────────────────────────────── */
-  const VIEWS = ['library', 'playlists', 'playlist', 'search', 'player', 'settings'];
+  const VIEWS = ['library', 'playlists', 'playlist', 'favorites', 'search', 'player', 'settings'];
   function parseHash() {
     const raw = (location.hash || '#/library').replace(/^#/, '');
     const qi = raw.indexOf('?');
@@ -312,6 +312,7 @@
     if (!opts.keepScroll) window.scrollTo(0, 0);
     if (view === 'settings') renderSettings();
     if (view === 'playlists' && window.MPList) window.MPList.render();
+    if (view === 'favorites' && window.MPFav) window.MPFav.render();
     if (view === 'playlist' && window.MPList) {
       const id = new URLSearchParams((location.hash.split('?')[1] || '')).get('id');
       if (id) window.MPList.renderDetail(id);
@@ -654,6 +655,25 @@
     dur.textContent = e.duration ? fmtTime(e.duration) : '';
     side.appendChild(dur);
 
+    // ❤️ / 下载 / 所在列表（v2.0.0）：曲库条目都是本地文件，不给下载按钮。
+    if (window.MPFav) {
+      const acts = document.createElement('div');
+      acts.className = 'track-acts';
+      const ref = refFromEntry(e);
+      const heart = window.MPFav.iconBtn('ico fav-ico', T('收藏这首歌'), window.MPFav.icons.heart, function (ev) {
+        ev.stopPropagation();
+        window.MPFav.toggle(ref);
+      });
+      heart.dataset.favId = e.id;
+      if (window.MPFav.isFav(e.id)) heart.classList.add('is-on');
+      acts.appendChild(heart);
+      acts.appendChild(window.MPFav.iconBtn('ico', T('查看所在列表'), window.MPFav.icons.list, function (ev) {
+        ev.stopPropagation();
+        window.MPFav.openLists(ref);
+      }));
+      side.appendChild(acts);
+    }
+
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'play-btn';
@@ -705,6 +725,71 @@
     });
     if (S.picked.has(e.id)) row.classList.add('is-picked');
     return row;
+  }
+
+  // 把一条曲库条目 / 一条在线结果 / 当前播放项统一成「歌的引用」：
+  // MPFav 只认这种形状（id/title/artist/album/duration/cover/stream/source）。
+  function refFromEntry(e) {
+    return {
+      id: e.id, title: e.title || e.name || '', artist: e.artist || '', album: e.album || '',
+      duration: e.duration || 0, cover: e.hasCover ? '/cover/' + encodeURIComponent(e.id) : '',
+      source: e.peer ? 'peer' : 'library', mode: 'library', kind: e.kind
+    };
+  }
+
+  function refFromResult(r) {
+    return {
+      id: r.key || r.stream || '', title: r.title || '', artist: r.artist || '',
+      album: r.album || '', duration: r.duration || 0, cover: r.cover || '',
+      stream: r.stream || '', page: r.page || '', source: r.source || r.sourceName || '',
+      sourceName: r.sourceName || '', mode: 'remote', kind: 'audio'
+    };
+  }
+
+  function refFromItem(item) {
+    if (!item) return null;
+    if (item.mediaId) {
+      return {
+        id: item.mediaId, title: item.title || '', artist: item.artist || '', album: item.album || '',
+        duration: item.duration || 0, cover: item.cover || '', source: 'library', mode: 'library', kind: item.kind
+      };
+    }
+    if (item.remoteKey) {
+      return {
+        id: item.remoteKey, title: item.title || '', artist: item.artist || '', album: item.album || '',
+        duration: item.duration || 0, cover: item.cover || '', stream: item.rawStream || item.url || '',
+        page: item.page || '', source: item.note || 'remote', sourceName: item.note || '',
+        mode: 'remote', kind: 'audio'
+      };
+    }
+    return null;
+  }
+
+  // 收藏页/列表里点开一首在线歌：不带队列，单独播。
+  function playRef(ref) {
+    const item = itemFromRef(ref);
+    if (!item || !item.url) { toast(T('这条没有可播放地址')); return; }
+    playItem(item, [item], 0);
+  }
+
+  function itemFromRef(ref) {
+    const url = ref.mode === 'library'
+      ? withToken('/media/' + encodeURIComponent(ref.id))
+      : withToken(ref.stream || '');
+    return {
+      key: ref.mode === 'library' ? 'lib:' + ref.id : 'remote:' + ref.id,
+      mediaId: ref.mode === 'library' ? ref.id : '',
+      remoteKey: ref.mode === 'library' ? '' : ref.id,
+      rawStream: ref.stream || '',
+      page: ref.page || '',
+      kind: ref.kind === 'video' ? 'video' : 'audio',
+      url: url,
+      title: ref.title || '', artist: ref.artist || '', album: ref.album || '',
+      duration: ref.duration || 0,
+      cover: ref.cover ? (ref.cover.indexOf('http') === 0 ? ref.cover : withToken(ref.cover)) : '',
+      source: ref.mode === 'library' ? 'library' : 'remote',
+      note: ref.sourceName || ref.source || ''
+    };
   }
 
   function itemFromEntry(e) {
@@ -811,6 +896,22 @@
     listenTimer = setInterval(function () { if (listenTrack) listenBeat(listenTrack, false); }, 15000);
   }
 
+  // 播放页右下的 ❤️ / 下载 / 列表：状态跟着当前这首走。
+  function syncTrackActions() {
+    if (!window.MPFav) return;
+    window.MPFav.paint();
+    const ref = refFromItem(S.current);
+    const dl = $('btn-download');
+    if (dl) {
+      const can = !!ref && (ref.mode === 'remote') &&
+        ((ref.id || '').indexOf('kuwo:') === 0 || (ref.stream || '').indexOf('http') === 0);
+      dl.hidden = !can;
+      dl.disabled = !can;
+    }
+    const tl = $('btn-tracklists');
+    if (tl) tl.disabled = !ref;
+  }
+
   function listenStop() {
     clearInterval(listenTimer);
     listenTimer = 0;
@@ -862,6 +963,7 @@
 
     $('art-title').textContent = item.title || '';
     $('art-artist').textContent = [item.artist, item.album].filter(Boolean).join(' · ');
+    syncTrackActions();
     renderArtCover(item);
     $('art-glow').style.backgroundImage = item.cover ? 'url("' + item.cover.replace(/"/g, '%22') + '")' : '';
 
@@ -1313,6 +1415,30 @@
 
     card.appendChild(thumb);
     card.appendChild(meta);
+    if (window.MPFav) {
+      const acts = document.createElement('div');
+      acts.className = 'card-acts';
+      const ref = refFromResult(r);
+      const heart = window.MPFav.iconBtn('ico fav-ico', T('收藏这首歌'), window.MPFav.icons.heart, function (ev) {
+        ev.stopPropagation();
+        window.MPFav.toggle(ref);
+      });
+      heart.dataset.favId = ref.id;
+      if (window.MPFav.isFav(ref.id)) heart.classList.add('is-on');
+      acts.appendChild(heart);
+      if (r.stream) {
+        acts.appendChild(window.MPFav.iconBtn('ico', T('下载到曲库'), window.MPFav.icons.download, function (ev) {
+          ev.stopPropagation();
+          window.MPFav.download(ref);
+        }));
+      }
+      acts.appendChild(window.MPFav.iconBtn('ico', T('查看所在列表'), window.MPFav.icons.list, function (ev) {
+        ev.stopPropagation();
+        window.MPFav.openLists(ref);
+      }));
+      card.appendChild(acts);
+    }
+
     card.appendChild(goBtn);
     if (r.stream) {
       card.addEventListener('click', function () { playRemote(r); });
@@ -1427,6 +1553,9 @@
     }
     const item = {
       key: 'remote:' + (r.key || r.stream),
+      remoteKey: r.key || r.stream,
+      rawStream: r.stream,
+      page: r.page || '',
       kind: 'audio',
       url: r.stream,
       title: r.title || '',
@@ -1779,6 +1908,7 @@
     set('sw-sidecar', c.writeSidecar);
     set('sw-itunes', c.enableITunes);
     set('sw-archive', c.enableArchive);
+    set('sw-kuwo', c.enableKuwo !== false);
 
     if ($('in-os-key') && !$('in-os-key').dataset.touched) {
       $('in-os-key').placeholder = c.subtitlesConfigured ? T('已配置（留空保持不变）') : T('未配置，视频无同名字幕时不会去字幕库检索');
@@ -2584,6 +2714,23 @@
       api('/api/open', { method: 'POST', body: { id: S.current.mediaId, action: 'player' } }).catch(function (e) { toastErr(e); });
     });
 
+    if (window.MPFav) {
+      $('btn-fav').addEventListener('click', function () {
+        const ref = refFromItem(S.current);
+        if (ref) window.MPFav.toggle(ref);
+      });
+      $('btn-download').addEventListener('click', function () {
+        const ref = refFromItem(S.current);
+        if (ref) window.MPFav.download(ref);
+      });
+      $('btn-tracklists').addEventListener('click', function () {
+        const ref = refFromItem(S.current);
+        if (ref) window.MPFav.openLists(ref);
+      });
+      const fr = $('btn-fav-refresh');
+      if (fr) fr.addEventListener('click', function () { window.MPFav.render(); });
+    }
+
     $('modal-close').addEventListener('click', closeModal);
     $('modal').addEventListener('click', function (ev) {
       if (ev.target === this) closeModal();
@@ -2608,9 +2755,24 @@
     toggle('sw-sidecar', 'writeSidecar');
     toggle('sw-itunes', 'enableITunes');
     toggle('sw-archive', 'enableArchive');
+    toggle('sw-kuwo', 'enableKuwo');
     toggle('sw-ai', 'aiIdentify');
     toggle('sw-ai-audio', 'aiUploadAudio');
     toggle('sw-share', 'share');
+
+    if ($('in-dl-dir') && !$('in-dl-dir').dataset.touched && S.config) {
+      $('in-dl-dir').value = S.config.downloadDir || '';
+    }
+    if ($('in-dl-dir')) {
+      $('in-dl-dir').addEventListener('input', function () { this.dataset.touched = '1'; });
+    }
+    if ($('btn-save-dl')) {
+      $('btn-save-dl').addEventListener('click', function () {
+        patchConfig({ downloadDir: $('in-dl-dir').value.trim() }, function (err) {
+          if (!err) { toast(T('已保存')); if (S.config) S.config.downloadDir = $('in-dl-dir').value.trim(); }
+        });
+      });
+    }
 
     ['in-os-key', 'in-jamendo', 'in-sources', 'in-token', 'in-ai-base', 'in-ai-model', 'in-ai-key',
       'in-peers', 'in-node-name'].forEach(function (id) {
@@ -3018,6 +3180,7 @@
         go: go,
         playItem: playItem,
         itemFromEntry: itemFromEntry,
+        itemFromRef: itemFromRef,
         openModal: openModal,
         closeModal: closeModal,
         fuzzyFilter: fuzzyFilter,
@@ -3025,6 +3188,26 @@
         dragIds: function () { return S.dragIds || []; }
       });
       window.MPList.load().catch(function () {});
+    }
+    // 收藏 / 下载 / 所在列表模块（v2.0.0）
+    if (window.MPFav) {
+      window.MPFav.boot({
+        api: api,
+        withToken: withToken,
+        T: T,
+        esc: esc,
+        fmtTime: fmtTime,
+        toast: toast,
+        toastErr: toastErr,
+        openModal: openModal,
+        closeModal: closeModal,
+        playItem: playItem,
+        itemFromRef: itemFromRef,
+        currentTrack: function () { return refFromItem(S.current); },
+        state: function () { return S; },
+        reloadLibrary: function () { return loadLibrary(); }
+      });
+      window.MPFav.load().then(function () { window.MPFav.paint(); }).catch(function () {});
     }
     paintEQ();
     applyAudioSettings();

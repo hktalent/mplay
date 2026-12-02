@@ -168,7 +168,7 @@ func (s *Server) proxyPeer(w http.ResponseWriter, r *http.Request, node *peer.No
 	if token != "" {
 		req.Header.Set(peer.TokenHeader, token)
 	}
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := s.peerHTTP.Do(req)
 	if err != nil {
 		writeJSON(w, http.StatusBadGateway, map[string]any{
 			"error": "连接对端「" + node.Config.Name + "」失败：" + err.Error(), "peer": node.Config.Name,
@@ -266,7 +266,7 @@ func (s *Server) proxyPeerBody(w http.ResponseWriter, r *http.Request, node *pee
 	if token != "" {
 		req.Header.Set(peer.TokenHeader, token)
 	}
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := s.peerHTTP.Do(req)
 	if err != nil {
 		writeJSON(w, http.StatusBadGateway, map[string]any{
 			"error": "连接对端「" + node.Config.Name + "」失败：" + err.Error(), "peer": node.Config.Name,

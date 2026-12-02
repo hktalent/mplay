@@ -1,0 +1,501 @@
+// download.go 处理「把在线歌曲存进曲库」（v2.0.0）。
+//
+// 三个必须守住的点：
+//  1. SSRF：只允许 http/https 的公网地址（netguard.CheckURL），也不接受 file://；
+//  2. 完整性：先写临时文件、确认是音频、补好 ID3 标签，最后 rename；失败一律清理；
+//  3. 可见性：落盘后立刻 media.Library.AddFile 进索引，别的实例下一次快照就能看到，
+//     不需要等全量扫描。
+package server
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"mime"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/hktalent/mplay/internal/media"
+	"github.com/hktalent/mplay/internal/music"
+	"github.com/hktalent/mplay/internal/netguard"
+)
+
+const (
+	maxDownloadBytes = 400 << 20 // 400MB：足以容纳无损单曲，也防被打爆磁盘
+	maxCoverBytes    = 4 << 20
+	downloadTimeout  = 5 * time.Minute
+)
+
+var downloadClient = &http.Client{
+	Timeout: downloadTimeout,
+	Transport: &http.Transport{
+		Proxy:                 http.ProxyFromEnvironment,
+		MaxIdleConns:          8,
+		IdleConnTimeout:       60 * time.Second,
+		TLSHandshakeTimeout:   10 * time.Second,
+		ResponseHeaderTimeout: 30 * time.Second,
+	},
+	// 跳转目标也要过 netguard：只检查第一跳的话，一个公网地址 302 到
+	// http://127.0.0.1/ 就能绕过 SSRF 防线。每一跳都验。
+	CheckRedirect: func(req *http.Request, via []*http.Request) error {
+		if len(via) >= 5 {
+			return errors.New("跳转次数过多")
+		}
+		return netguard.CheckURL(req.Context(), req.URL.String())
+	},
+}
+
+type downloadReq struct {
+	Kind     string  `json:"kind"` // kuwo | url
+	RID      string  `json:"rid"`
+	URL      string  `json:"url"`
+	Title    string  `json:"title"`
+	Artist   string  `json:"artist"`
+	Album    string  `json:"album"`
+	Cover    string  `json:"cover"`
+	Source   string  `json:"source"`
+	Duration float64 `json:"duration"`
+}
+
+// handleDownload 把一个在线地址落成本地文件，并立刻编进曲库。
+func (s *Server) handleDownload(w http.ResponseWriter, r *http.Request) {
+	var req downloadReq
+	if err := decodeBody(r, &req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "请求体格式错误: " + err.Error()})
+		return
+	}
+	if s.o.Lib == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": "当前实例没有曲库，无法下载入库"})
+		return
+	}
+
+	kind := strings.ToLower(strings.TrimSpace(req.Kind))
+	if kind == "" {
+		kind = "url"
+	}
+	var srcURL string
+	var err error
+	switch kind {
+	case "kuwo":
+		if !s.o.Cfg.EnableKuwo {
+			writeJSON(w, http.StatusForbidden, map[string]any{"error": "酷我音源已在设置里关闭"})
+			return
+		}
+		rid, ok := music.KuwoRID(req.RID)
+		if !ok {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "无效的酷我歌曲 ID"})
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+		defer cancel()
+		srcURL, err = s.o.Search.ResolveKuwo(ctx, rid)
+		if err != nil {
+			writeJSON(w, http.StatusBadGateway, map[string]any{"error": "解析酷我直链失败: " + err.Error()})
+			return
+		}
+		if req.Source == "" {
+			req.Source = "kuwo"
+		}
+	case "url":
+		srcURL = strings.TrimSpace(req.URL)
+		if srcURL == "" {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "缺少下载地址"})
+			return
+		}
+	default:
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "不支持的下载类型: " + kind})
+		return
+	}
+
+	if err := netguard.CheckURL(r.Context(), srcURL); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{
+			"error": "下载地址不可用: " + err.Error(),
+			"hint":  "只允许 http/https 公网地址；局域网地址被拒绝以防 SSRF",
+		})
+		return
+	}
+
+	// 已经下过同一首（同标题+同歌手且文件还在）就直接复用：
+	// 在线搜索是「永久共享」的，没必要每点一次下载就多一份重复文件。
+	if req.Title != "" {
+		if e, ok := s.findExistingDownload(req.Title, req.Artist); ok {
+			writeJSON(w, http.StatusOK, map[string]any{
+				"ok": true, "entry": e, "library": true, "existing": true,
+				"path": redactPath(e.Path, isLocal(r)),
+				"note": "这首歌已经在曲库里了，直接复用",
+			})
+			return
+		}
+	}
+
+	dir := s.downloadDir()
+	if dir == "" {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]any{
+			"error": "没有可写的下载目录",
+			"hint":  "在设置里指定一个媒体目录（下载会落在该目录下的 mplay-downloads）",
+		})
+		return
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		errJSON(w, http.StatusInternalServerError, err, "创建下载目录失败")
+		return
+	}
+
+	// 音源解析出来的直链什么都不带，这里从查询/结果里补齐元数据。
+	metaIn := media.ID3Meta{
+		Title:  strings.TrimSpace(req.Title),
+		Artist: strings.TrimSpace(req.Artist),
+		Album:  strings.TrimSpace(req.Album),
+		Extra:  map[string]string{"MPLAY_SOURCE": req.Source},
+	}
+	if kind == "kuwo" {
+		metaIn.Extra["KUWO_RID"] = req.RID
+		metaIn.Extra["KUWO_URL"] = srcURL
+	}
+
+	path, size, ext, err := s.fetchToFile(r.Context(), srcURL, dir, metaIn.Title, metaIn.Artist)
+	if err != nil {
+		writeJSON(w, http.StatusBadGateway, map[string]any{"error": "下载失败: " + err.Error()})
+		return
+	}
+
+	// mp3 才有必要补标签；其它格式原样保留（不冒险改写容器）。
+	if ext == ".mp3" {
+		if cover := s.fetchCover(r.Context(), req.Cover); len(cover) > 0 {
+			metaIn.Cover = cover
+			metaIn.CoverMIME = sniffImageMIME(cover)
+		}
+		if metaIn.Title == "" || metaIn.Artist == "" {
+			// 文件名里经常只有数字，标签里可能带真名：先读一遍再决定。
+			tags := media.ReadTags(path, ext)
+			if metaIn.Title == "" {
+				metaIn.Title = tags.Title
+			}
+			if metaIn.Artist == "" {
+				metaIn.Artist = tags.Artist
+			}
+			if metaIn.Album == "" {
+				metaIn.Album = tags.Album
+			}
+			if metaIn.Cover == nil && len(tags.Cover) > 0 {
+				metaIn.Cover = tags.Cover
+				metaIn.CoverMIME = tags.CoverMIME
+			}
+		}
+		if err := media.WriteMP3Tags(path, metaIn); err != nil {
+			// 标签补不上不算致命：音频已落盘、曲库仍能识别，记一条日志即可。
+			fmt.Fprintf(os.Stderr, "[mplay] 写入标签失败 %s: %v\n", path, err)
+		}
+	}
+
+	entry, err := s.o.Lib.AddFile(path)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]any{
+			"error": "已下载但入库失败: " + err.Error(), "path": redactPath(path, isLocal(r)),
+		})
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":      true,
+		"entry":   entry,
+		"size":    size,
+		"path":    redactPath(path, isLocal(r)),
+		"library": true,
+		"note":    "已入库，所有同令牌实例刷新曲库即可看到",
+	})
+}
+
+// findExistingDownload 在曲库里找同标题+同歌手的条目，且文件必须还在。
+// 标题/歌手比较前做统一清洗（大小写、空白、全角空格、常见标点差异都不算区别）。
+func (s *Server) findExistingDownload(title, artist string) (media.Entry, bool) {
+	if s.o.Lib == nil {
+		return media.Entry{}, false
+	}
+	nt := normName(title)
+	na := normName(artist)
+	if nt == "" {
+		return media.Entry{}, false
+	}
+	for _, e := range s.o.Lib.List() {
+		if normName(e.Title) != nt {
+			continue
+		}
+		if na != "" && normName(e.Artist) != na {
+			continue
+		}
+		if st, err := os.Stat(e.Path); err == nil && !st.IsDir() {
+			return e, true
+		}
+	}
+	return media.Entry{}, false
+}
+
+func normName(s string) string {
+	s = strings.ToLower(strings.TrimSpace(s))
+	s = strings.NewReplacer("　", " ", "’", "'", "‘", "'", "“", "\"", "”", "\"", "（", "(", "）", ")", "－", "-", "—", "-").Replace(s)
+	return strings.Join(strings.Fields(s), " ")
+}
+
+// downloadDir 决定落盘目录：优先 downloadDir，其次第一个媒体目录下的 mplay-downloads。
+func (s *Server) downloadDir() string {
+	if d := strings.TrimSpace(s.o.Cfg.DownloadDir); d != "" {
+		return d
+	}
+	for _, root := range s.o.Cfg.MediaDirs {
+		if strings.TrimSpace(root) == "" {
+			continue
+		}
+		if st, err := os.Stat(root); err == nil && st.IsDir() {
+			return filepath.Join(root, "mplay-downloads")
+		}
+	}
+	return ""
+}
+
+// fetchToFile 下载到临时文件，校验像音频后改名成可读文件名。
+func (s *Server) fetchToFile(ctx context.Context, srcURL, dir, title, artist string) (string, int64, string, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, srcURL, nil)
+	if err != nil {
+		return "", 0, "", err
+	}
+	req.Header.Set("User-Agent", "Mozilla/5.0 (compatible; mplay/2.0; +https://m.51pwn.com)")
+	req.Header.Set("Accept", "audio/*,*/*;q=0.8")
+
+	resp, err := downloadClient.Do(req)
+	if err != nil {
+		return "", 0, "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return "", 0, "", fmt.Errorf("HTTP %d", resp.StatusCode)
+	}
+	if resp.ContentLength > maxDownloadBytes {
+		return "", 0, "", fmt.Errorf("文件太大（%s），已超过 %dMB 上限", resp.Header.Get("Content-Length"), maxDownloadBytes>>20)
+	}
+
+	ext := pickAudioExt(resp.Header.Get("Content-Type"), srcURL)
+	tmp, err := os.CreateTemp(dir, ".mplay-dl-*"+ext)
+	if err != nil {
+		return "", 0, "", err
+	}
+	tmpName := tmp.Name()
+	ok := false
+	defer func() {
+		if !ok {
+			tmp.Close()
+			os.Remove(tmpName)
+		}
+	}()
+
+	n, err := io.Copy(tmp, io.LimitReader(resp.Body, maxDownloadBytes+1))
+	if err != nil {
+		return "", 0, "", err
+	}
+	if n > maxDownloadBytes {
+		return "", 0, "", fmt.Errorf("文件超过 %dMB 上限", maxDownloadBytes>>20)
+	}
+	if n < 8<<10 {
+		return "", 0, "", fmt.Errorf("文件太小（%d 字节），多半不是音频", n)
+	}
+	if err := tmp.Close(); err != nil {
+		return "", 0, "", err
+	}
+
+	// 头部嗅探：Content-Type 可能撒谎，真正的判据是字节。
+	head := make([]byte, 4096)
+	f, err := os.Open(tmpName)
+	if err != nil {
+		return "", 0, "", err
+	}
+	hn, _ := f.Read(head)
+	f.Close()
+	ctype := resp.Header.Get("Content-Type")
+	if !media.SniffAudio(head[:hn]) && !strings.HasPrefix(ctype, "audio/") && !strings.HasPrefix(ctype, "video/") {
+		return "", 0, "", fmt.Errorf("下载到的不是音频（Content-Type: %s）", ctype)
+	}
+
+	finalName := suggestName(title, artist, ext)
+	path, err := placeFile(tmpName, dir, finalName)
+	if err != nil {
+		return "", 0, "", err
+	}
+	// CreateTemp 默认 0600：下载的歌要能被同机其它用户/实例读到，给 0644。
+	_ = os.Chmod(path, 0o644)
+	ok = true
+	return path, n, ext, nil
+}
+
+func (s *Server) fetchCover(ctx context.Context, raw string) []byte {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return nil
+	}
+	if err := netguard.CheckURL(ctx, raw); err != nil {
+		return nil
+	}
+	cctx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(cctx, http.MethodGet, raw, nil)
+	if err != nil {
+		return nil
+	}
+	resp, err := downloadClient.Do(req)
+	if err != nil {
+		return nil
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil
+	}
+	b, err := io.ReadAll(io.LimitReader(resp.Body, maxCoverBytes))
+	if err != nil || len(b) < 1024 {
+		return nil
+	}
+	if sniffImageMIME(b) == "" {
+		return nil
+	}
+	return b
+}
+
+func sniffImageMIME(b []byte) string {
+	switch {
+	case len(b) >= 3 && b[0] == 0xFF && b[1] == 0xD8:
+		return "image/jpeg"
+	case len(b) >= 8 && string(b[0:8]) == "\x89PNG\r\n\x1a\n":
+		return "image/png"
+	case len(b) >= 12 && string(b[0:4]) == "RIFF" && string(b[8:12]) == "WEBP":
+		return "image/webp"
+	}
+	return ""
+}
+
+// pickAudioExt 从 Content-Type 推扩展名，推不出来再看 URL 尾巴。
+func pickAudioExt(ctype, rawURL string) string {
+	if mt, _, err := mime.ParseMediaType(ctype); err == nil {
+		switch mt {
+		case "audio/mpeg", "audio/mp3", "audio/x-mpeg":
+			return ".mp3"
+		case "audio/mp4", "audio/x-m4a", "audio/aac":
+			return ".m4a"
+		case "audio/flac", "audio/x-flac":
+			return ".flac"
+		case "audio/ogg", "audio/opus":
+			return ".ogg"
+		case "audio/wav", "audio/x-wav":
+			return ".wav"
+		}
+	}
+	if u, err := url.Parse(rawURL); err == nil {
+		switch strings.ToLower(filepath.Ext(u.Path)) {
+		case ".mp3", ".m4a", ".aac", ".flac", ".ogg", ".wav", ".opus":
+			return strings.ToLower(filepath.Ext(u.Path))
+		}
+	}
+	return ".mp3"
+}
+
+func suggestName(title, artist, ext string) string {
+	title = sanitizeName(title)
+	artist = sanitizeName(artist)
+	switch {
+	case title != "" && artist != "":
+		return artist + " - " + title + ext
+	case title != "":
+		return title + ext
+	case artist != "":
+		return artist + ext
+	default:
+		var b [4]byte
+		_, _ = rand.Read(b[:])
+		return "download-" + hex.EncodeToString(b[:]) + ext
+	}
+}
+
+// sanitizeName 去掉路径分隔符与 Windows 非法字符，防止写到目录外。
+func sanitizeName(s string) string {
+	s = strings.TrimSpace(s)
+	s = strings.Map(func(r rune) rune {
+		switch r {
+		case '/', '\\', ':', '*', '?', '"', '<', '>', '|', '\x00', '\n', '\r':
+			return -1
+		}
+		return r
+	}, s)
+	s = strings.Trim(strings.TrimSpace(s), ".")
+	if len([]rune(s)) > 120 {
+		s = string([]rune(s)[:120])
+	}
+	return s
+}
+
+// placeFile 把临时文件放到最终名字，绝不覆盖已有文件。
+// 用 link 而不是 rename：rename 在同名目标上会直接顶掉原文件（并发下载两首
+// 同名歌时就会丢一首），link 在目标已存在时返回 EEXIST，可以安全重试。
+func placeFile(tmpName, dir, name string) (string, error) {
+	base := strings.TrimSuffix(name, filepath.Ext(name))
+	ext := filepath.Ext(name)
+	var lastErr error
+	for i := 1; i <= 99; i++ {
+		cand := filepath.Join(dir, name)
+		if i > 1 {
+			cand = filepath.Join(dir, fmt.Sprintf("%s (%d)%s", base, i, ext))
+		}
+		err := os.Link(tmpName, cand)
+		if err == nil {
+			os.Remove(tmpName)
+			_ = os.Chmod(cand, 0o644)
+			return cand, nil
+		}
+		if errors.Is(err, os.ErrExist) {
+			continue
+		}
+		lastErr = err
+		// 文件系统不支持硬链接（部分网络盘）：退回 rename，但先抢一个独占的目标名。
+		f, oerr := os.OpenFile(cand, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
+		if oerr != nil {
+			if errors.Is(oerr, os.ErrExist) {
+				continue
+			}
+			return "", oerr
+		}
+		f.Close()
+		if rerr := os.Rename(tmpName, cand); rerr != nil {
+			os.Remove(cand)
+			return "", rerr
+		}
+		_ = os.Chmod(cand, 0o644)
+		return cand, nil
+	}
+	if lastErr != nil {
+		return "", lastErr
+	}
+	return "", errors.New("同名文件太多")
+}
+
+// uniquePath 避免覆盖同名文件：xxx.mp3 → xxx (2).mp3。
+func uniquePath(dir, name string) (string, error) {
+	base := strings.TrimSuffix(name, filepath.Ext(name))
+	ext := filepath.Ext(name)
+	for i := 1; i <= 99; i++ {
+		cand := filepath.Join(dir, name)
+		if i > 1 {
+			cand = filepath.Join(dir, fmt.Sprintf("%s (%d)%s", base, i, ext))
+		}
+		_, err := os.Stat(cand)
+		if errors.Is(err, os.ErrNotExist) {
+			return cand, nil
+		}
+		if err != nil {
+			return "", err
+		}
+	}
+	return "", errors.New("同名文件太多")
+}

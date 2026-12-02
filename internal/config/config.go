@@ -48,6 +48,7 @@ type Config struct {
 	EnableArchive       bool `json:"enableArchive"`
 	EnableLRCLIB        bool `json:"enableLRCLIB"`
 	EnableKugou         bool `json:"enableKugou"`         // LRCLIB 没结果时用酷狗兜底（华语曲库最全）
+	EnableKuwo          bool `json:"enableKuwo"`          // 在线搜索接入酷我音乐（v2.0.0，默认开）
 	EnableNeteaseSource bool `json:"enableNeteaseSource"` // 备用的网易云兜底（频控严，默认关）
 	EnableNeteaseLyric  bool `json:"enableNeteaseLyricSearch"`
 
@@ -86,6 +87,10 @@ type Config struct {
 	// 也用来拼远端条目的 ID 前缀（p<id8>-）。首次启动自动生成。
 	NodeID string `json:"nodeId,omitempty"`
 
+	// DownloadDir 是在线歌曲下载落盘目录（v2.0.0）。留空时用第一个媒体目录下的
+	// mplay-downloads，保证下载完的歌下一次扫描就在曲库里。
+	DownloadDir string `json:"downloadDir,omitempty"`
+
 	// Share 控制「默认把自己的曲库共享给同一在线池里的人」（v1.8.0，默认开）。
 	// 关掉后本实例的快照不再返回曲目，别人看不到、也点不了这里的歌；
 	// 自己仍然可以看/放别人的歌。
@@ -109,6 +114,7 @@ func Default() *Config {
 		EnableArchive:       true,
 		EnableLRCLIB:        true,
 		EnableKugou:         true,
+		EnableKuwo:          true,
 		EnableNeteaseSource: false,
 		EnableNeteaseLyric:  true,
 		LRCLIBBase:          "https://lrclib.net",

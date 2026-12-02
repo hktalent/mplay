@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/hktalent/mplay/internal/media"
+	"github.com/hktalent/mplay/internal/music"
 	"github.com/hktalent/mplay/internal/playlists"
 )
 
@@ -100,6 +101,17 @@ func (s *Server) playlistDetail(p playlists.Playlist) map[string]any {
 	out := make([]map[string]any, 0, len(p.Tracks))
 	for i := range p.Tracks {
 		t := p.Tracks[i]
+		// 酷我这类在线歌：列表里只存 rid，播放时现解析直链（签名会过期）。
+		if rid, ok := strings.CutPrefix(t.ID, "kuwo:"); ok {
+			row := map[string]any{
+				"title": t.Title, "artist": t.Artist, "album": t.Album,
+				"duration": t.Duration, "id": t.ID, "playable": true, "remote": true,
+				"stream": music.KuwoStreamURL(rid), "kind": "audio",
+				"sourceName": "酷我音乐",
+			}
+			out = append(out, row)
+			continue
+		}
 		l := s.linkTrack(&t)
 		row := map[string]any{
 			"title": t.Title, "artist": t.Artist, "album": t.Album,
@@ -161,7 +173,7 @@ func (s *Server) handlePlaylistCreate(w http.ResponseWriter, r *http.Request) {
 		IDs    []string          `json:"ids"`
 		Tracks []playlists.Track `json:"tracks"`
 	}
-	if err := decodeBody(r, &body); err != nil {
+	if err := decodeBodyLimit(r, &body, 64<<20); err != nil {
 		errJSON(w, http.StatusBadRequest, err, "请求体必须是 JSON")
 		return
 	}
@@ -191,6 +203,12 @@ func (s *Server) tracksFromIDs(ids []string) []playlists.Track {
 		byID[e.ID] = e
 	}
 	for _, id := range ids {
+		// 在线歌（kuwo:<rid>）没有本地条目，先按 rid 建一条快照；
+		// 标题/歌手由前端在同一次请求的 tracks 里补全（见 MPList.addTracks）。
+		if rid, ok := strings.CutPrefix(id, "kuwo:"); ok {
+			out = append(out, playlists.Track{ID: "kuwo:" + rid, Title: "酷我 " + rid})
+			continue
+		}
 		e, ok := byID[id]
 		if !ok {
 			continue
@@ -362,7 +380,7 @@ func (s *Server) handlePlaylistImport(w http.ResponseWriter, r *http.Request) {
 		// 免得每张 m3u 都叫「导入的 M3U」，用户回头分不清。
 		Name string `json:"name"`
 	}
-	if err := decodeBody(r, &body); err != nil {
+	if err := decodeBodyLimit(r, &body, 64<<20); err != nil {
 		errJSON(w, http.StatusBadRequest, err, "请求体必须是 JSON")
 		return
 	}

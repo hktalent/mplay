@@ -143,6 +143,11 @@ func parseAPIC(payload []byte, v22 bool) ([]byte, string) {
 	}
 	mime := string(payload[mimeStart:i])
 	i++ // 跳过 0
+	// 图片类型（1 字节）：v2.3/2.4 规范在这里，老代码漏跳了它，
+	// 结果把类型字节和描述字节一起当成图片数据，封面永远嗅探失败。
+	if i < len(payload) {
+		i++
+	}
 	// 描述
 	if enc == 1 || enc == 2 {
 		for i+1 < len(payload) && !(payload[i] == 0 && payload[i+1] == 0) {
