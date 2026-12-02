@@ -1903,3 +1903,53 @@ input[type="range"]:hover::-moz-range-thumb {
   .path-now { max-width: 100%; order: 10; flex: 1 1 100%; padding: 2px 7px 0; }
   .path-back { order: 11; margin-left: 0; }
 }
+
+/* ── v2.2.7：各页标题与统计摘要吸顶 ─────────────────
+   列表「共 N 张列表 · M 首」、收藏「共 N 首…」、搜索说明、单张列表标题
+   与设置标题都随内容滚动固定在顶栏下方；曲库由 #lib-pin 整块处理。 */
+.view > .view-head {
+  position: sticky;
+  top: calc(var(--header-h) + 8px);
+  z-index: 28;
+  margin: -8px -10px 10px;
+  padding: 8px 10px;
+  border: 1px solid transparent;
+  border-radius: 14px;
+  background: transparent;
+  transition: background 0.18s, border-color 0.18s, box-shadow 0.18s;
+}
+.view > .view-head.is-stuck {
+  background: rgba(10, 12, 16, 0.93);
+  border-color: var(--line);
+  box-shadow: 0 16px 36px rgba(0, 0, 0, 0.4), 0 1px 0 rgba(255, 255, 255, 0.05) inset;
+  backdrop-filter: saturate(140%) blur(16px);
+  -webkit-backdrop-filter: saturate(140%) blur(16px);
+}
+@media (max-width: 760px) {
+  .view > .view-head { top: calc(var(--header-h) + 4px); }
+  .view > .view-head.is-stuck { max-height: calc(100dvh - var(--header-h) - 16px); overflow-y: auto; overscroll-behavior: contain; }
+}
+
+/* 搜索页：标题 + 歌曲/歌词类型 + 官方试听说明整块吸顶 */
+#search-pin {
+  position: sticky;
+  top: calc(var(--header-h) + 8px);
+  z-index: 28;
+  margin: -8px -10px 10px;
+  padding: 8px 10px 8px;
+  border: 1px solid transparent;
+  border-radius: 14px;
+  background: transparent;
+  transition: background 0.18s, border-color 0.18s, box-shadow 0.18s;
+}
+#search-pin > .view-head { position: static; margin: 0 0 12px; padding: 0; border: 0; box-shadow: none; background: none; }
+#search-pin.is-stuck {
+  background: rgba(10, 12, 16, 0.93);
+  border-color: var(--line);
+  box-shadow: 0 16px 36px rgba(0, 0, 0, 0.4), 0 1px 0 rgba(255, 255, 255, 0.05) inset;
+  backdrop-filter: saturate(140%) blur(16px);
+  -webkit-backdrop-filter: saturate(140%) blur(16px);
+}
+@media (max-width: 760px) {
+  #search-pin { top: calc(var(--header-h) + 4px); max-height: calc(100dvh - var(--header-h) - 16px); overflow-y: auto; overscroll-behavior: contain; }
+}

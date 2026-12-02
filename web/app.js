@@ -3012,6 +3012,34 @@
     });
   }
 
+  /* v2.2.7：各页标题 + 统计摘要整块吸顶（列表 / 收藏 / 搜索 / 单张列表 / 设置），
+     长内容滚动时页头与「共 N 首」一类信息始终可见。曲库由 #lib-pin 统一处理。 */
+  function bindViewHeads() {
+    const heads = Array.prototype.slice.call(document.querySelectorAll('.view > .view-head'));
+    const searchPin = $('search-pin');
+    if (!heads.length && !searchPin) return;
+    let raf = 0;
+    const update = function () {
+      raf = 0;
+      const hh = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--header-h')) || 64;
+      heads.forEach(function (head) {
+        const view = head.closest('.view');
+        const stuck = view && !view.hidden &&
+          head.getBoundingClientRect().top <= hh + 12 && window.scrollY > 8;
+        head.classList.toggle('is-stuck', stuck);
+      });
+      if (searchPin) {
+        const view = $('view-search');
+        const stuck = view && !view.hidden &&
+          searchPin.getBoundingClientRect().top <= hh + 12 && window.scrollY > 8;
+        searchPin.classList.toggle('is-stuck', stuck);
+      }
+    };
+    window.addEventListener('scroll', function () { if (!raf) raf = requestAnimationFrame(update); }, { passive: true });
+    window.addEventListener('resize', update);
+    update();
+  }
+
   /* v2.2.6：曲库页头 / 筛选 / 对端状态整块吸顶；只在真正吸住时加深背景。 */
   function bindLibraryPin() {
     const pin = $('lib-pin');
@@ -4039,6 +4067,7 @@
     bind();
     bindPointerGlow();
     bindLibraryPin();
+    bindViewHeads();
     setInterval(paintSeekWave, 700);
     // 播放列表模块：注入它需要的少数几个能力，避免两个文件互相引用内部函数
     if (window.MPList) {

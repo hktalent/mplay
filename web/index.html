@@ -223,17 +223,20 @@
 
   <!-- 搜索 -->
   <section class="view" id="view-search" hidden>
-    <div class="view-head">
-      <div class="head-text">
-        <h1>搜索</h1>
-        <p class="sub" id="search-sub">在线找歌，或输入一句歌词反查歌曲</p>
+    <!-- v2.2.7：搜索标题、搜索类型与说明一起吸顶，结果滚动时仍能看当前模式 -->
+    <div class="search-pin" id="search-pin">
+      <div class="view-head">
+        <div class="head-text">
+          <h1>搜索</h1>
+          <p class="sub" id="search-sub">在线找歌，或输入一句歌词反查歌曲</p>
+        </div>
       </div>
+      <div class="segmented" id="search-mode" role="tablist" aria-label="搜索类型">
+        <button type="button" data-mode="song" class="is-on" role="tab">歌曲</button>
+        <button type="button" data-mode="lyric" role="tab">歌词片段</button>
+      </div>
+      <div class="search-hint" id="search-hint"></div>
     </div>
-    <div class="segmented" id="search-mode" role="tablist" aria-label="搜索类型">
-      <button type="button" data-mode="song" class="is-on" role="tab">歌曲</button>
-      <button type="button" data-mode="lyric" role="tab">歌词片段</button>
-    </div>
-    <div class="search-hint" id="search-hint"></div>
     <div id="search-results" class="results" aria-live="polite"></div>
   </section>
 
