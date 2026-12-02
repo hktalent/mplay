@@ -106,7 +106,11 @@ type Library struct {
 	scanned  time.Time
 	scanning atomic.Bool
 	errMsg   string
-	scanMu   sync.Mutex
+	// 上一轮扫描的「看得见但进不来」计数：找到了多少候选文件、有多少个解析
+	// 失败被跳过。曲库明明有文件却搜不到时，这两个数字就是分界线。
+	lastFound   int
+	lastSkipped int
+	scanMu      sync.Mutex
 
 	// OnScanned 在每次扫描结束后被调用（server 用它启动后台歌词缓存）。
 	OnScanned func()
@@ -410,6 +414,8 @@ func (l *Library) Scan(ctx context.Context) error {
 	l.dirFiles = dirFiles
 	l.scanned = time.Now()
 	l.errMsg = ""
+	l.lastFound = len(files)
+	l.lastSkipped = len(files) - len(newEntries)
 	l.mu.Unlock()
 	err := l.SaveIndex()
 	// 扫描结束通知上层（server 据此启动后台歌词缓存）；放在锁外，避免回调里再读库时死锁。
@@ -743,6 +749,8 @@ func (l *Library) Stats() map[string]any {
 		"bytes":          bytes,
 		"roots":          len(l.dirs()),
 		"scannedAt":      l.scanned.Unix(),
+		"scanFound":      l.lastFound,
+		"scanSkipped":    l.lastSkipped,
 		"scanning":       l.scanning.Load(),
 		"error":          l.errMsg,
 	}

@@ -1186,3 +1186,36 @@ h1 { margin: 0; font-size: clamp(24px, 2.4vw, 30px); letter-spacing: -0.02em; fo
 }
 .swarm-chip.is-off { color: var(--dim); border-color: var(--line); }
 .swarm-chip.is-off::before { box-shadow: none; }
+
+/* 搜索页里的「曲库命中」：本地先给结果，在线音源在下（v1.8.2） */
+.lib-hits { margin-bottom: 18px; }
+.lib-hits-head {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 10px; margin-bottom: 8px;
+}
+.lib-hits-head h3 { margin: 0; font-size: 13px; color: var(--muted); font-weight: 600; }
+.lib-hit-row {
+  display: flex; align-items: center; gap: 12px;
+  padding: 9px 12px; margin-bottom: 6px;
+  border: 1px solid var(--line); border-radius: 12px;
+  background: var(--card); cursor: pointer;
+  transition: border-color 0.15s, background 0.15s;
+}
+.lib-hit-row:hover { border-color: var(--line-strong); }
+.lib-hit-row .meta { flex: 1 1 auto; min-width: 0; }
+.lib-hit-row .t-title {
+  font-size: 14px; color: var(--text);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.lib-hit-row .t-artist {
+  margin-top: 2px; font-size: 12px; color: var(--muted);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.lib-hits .row-play {
+  flex: none; width: 34px; height: 34px; border-radius: 50%;
+  border: 1px solid var(--line); background: transparent; color: var(--text);
+  display: grid; place-items: center; cursor: pointer;
+}
+.lib-hits .row-play:hover { border-color: var(--accent); color: var(--accent); }
+.lib-hits .row-play svg { width: 16px; height: 16px; fill: currentColor; }
+.search-note { margin: 6px 0 0; }

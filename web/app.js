@@ -1040,8 +1040,14 @@
         const data = await api('/api/search/lyrics?q=' + encodeURIComponent(q));
         renderLyricSearch(data);
       } else {
-        const data = await api('/api/search?q=' + encodeURIComponent(q) + '&limit=30');
-        renderSongSearch(data);
+        // 曲库命中与在线音源一起拉：搜「牡丹亭」时本机明明有，却在搜索页只看到
+        // 音源结果（或者一句「没有搜到」），是这个页面最容易让人误判的地方。
+        const libP = api('/api/library?q=' + encodeURIComponent(q) + '&limit=24')
+          .catch(function () { return { items: [], total: 0 }; });
+        const data = await api('/api/search?q=' + encodeURIComponent(q) + '&limit=30')
+          .catch(function (e) { return { query: q, results: [], errors: [e.message || '在线音源不可用'] }; });
+        const lib = await libP;
+        renderSongSearch(data, lib);
       }
     } catch (e) {
       box.innerHTML = T('<div class="empty"><h2>搜索失败</h2><p>') + esc(e.message || '') + '</p></div>';
@@ -1114,19 +1120,86 @@
     return card;
   }
 
-  function renderSongSearch(data) {
+  // 直接播一条曲库里已有的条目（搜索页不依赖曲库页的 S.lib.items）。
+  function playLibraryEntry(e, list) {
+    const queue = (list || [e]).map(itemFromEntry);
+    const idx = Math.max(0, queue.findIndex(function (x) { return x.mediaId === e.id; }));
+    playItem(queue[idx], queue, idx);
+  }
+
+  function renderLibraryHits(lib, q) {
+    const items = (lib && lib.items) || [];
+    const wrap = document.createElement('div');
+    wrap.className = 'result-section lib-hits';
+    const head = document.createElement('div');
+    head.className = 'lib-hits-head';
+    head.innerHTML = '<h3>' + T('曲库命中 ') + ((lib && lib.total) || items.length) + T(' 条') + '</h3>';
+    const more = document.createElement('button');
+    more.type = 'button';
+    more.className = 'chip';
+    more.textContent = T('在曲库中查看全部');
+    more.addEventListener('click', function () {
+      S.q = q;
+      S.filter = 'all';
+      go('library');
+      loadLibrary().catch(function (e) { toast(e.message, true); });
+    });
+    head.appendChild(more);
+    wrap.appendChild(head);
+
+    items.slice(0, 12).forEach(function (e) {
+      const row = document.createElement('div');
+      row.className = 'lib-hit-row';
+      row.dataset.id = e.id;
+      const meta = document.createElement('div');
+      meta.className = 'meta';
+      const t = document.createElement('div');
+      t.className = 't-title';
+      t.textContent = e.title || e.name || '';
+      const a = document.createElement('div');
+      a.className = 't-artist';
+      a.textContent = [e.artist, e.album, e.duration ? fmtTime(e.duration) : ''].filter(Boolean).join(' · ') || T('本地文件');
+      meta.appendChild(t);
+      meta.appendChild(a);
+      const play = document.createElement('button');
+      play.type = 'button';
+      play.className = 'row-play';
+      play.setAttribute('aria-label', T('播放'));
+      play.innerHTML = '<svg viewBox="0 0 24 24"><path d="M8 5l11 7-11 7z"/></svg>';
+      play.addEventListener('click', function (ev) { ev.stopPropagation(); playLibraryEntry(e, items); });
+      row.appendChild(meta);
+      row.appendChild(play);
+      row.addEventListener('click', function () { playLibraryEntry(e, items); });
+      wrap.appendChild(row);
+    });
+    return wrap;
+  }
+
+  function renderSongSearch(data, lib) {
     const box = $('search-results');
     box.innerHTML = '';
     const results = data.results || [];
+    const libItems = (lib && lib.items) || [];
+    if (libItems.length) box.appendChild(renderLibraryHits(lib, data.query || S.lastQuery));
     window.__lastSongResults = results;
     const sources = (data.sources || []).filter(function (x) { return !x || x.enabled !== false; })
       .map(function (x) { return (x && (x.name || x.id)) || String(x); }).join(' · ');
-    $('search-sub').textContent = '「' + esc(data.query || '') + '」 ' + results.length + T(' 条结果') + (sources ? T(' · 音源：') + sources : '');
+    $('search-sub').textContent = '「' + esc(data.query || '') + '」' +
+      (libItems.length ? T(' 曲库 ') + libItems.length + T(' 条 ·') : '') +
+      ' ' + results.length + T(' 条在线结果') + (sources ? T(' · 音源：') + sources : '');
 
     if (!results.length) {
-      box.innerHTML = T('<div class="empty"><div class="empty-art">∅</div><h2>没有搜到</h2><p>') +
-        esc((data.errors && data.errors.length) ? data.errors.join('；') : T('换个写法，或者到设置里填一个自定义音源。')) + '</p>' +
-        '<div class="empty-actions"><a class="btn" href="#/search?mode=lyric&q=' + encodeURIComponent(S.lastQuery) + T('">改用歌词片段搜</a></div></div>');
+      if (!libItems.length) {
+        box.innerHTML = T('<div class="empty"><div class="empty-art">∅</div><h2>没有搜到</h2><p>') +
+          esc((data.errors && data.errors.length) ? data.errors.join('；') : T('曲库里也没有这首歌；刚加的文件请点「重新扫描曲库」。')) + '</p>' +
+          '<div class="empty-actions"><button class="btn" type="button" id="sr-rescan">' + T('重新扫描曲库') + '</button>' +
+          '<a class="btn ghost" href="#/search?mode=lyric&q=' + encodeURIComponent(S.lastQuery) + T('">改用歌词片段搜</a></div></div>');
+        const rb = $('sr-rescan');
+        if (rb) rb.addEventListener('click', function () { runRescan(); });
+      } else {
+        box.insertAdjacentHTML('beforeend', T('<p class="tiny search-note">在线音源没有结果，上面的曲库命中可以直接播放。</p>') +
+          ((data.errors && data.errors.length) ? T('<p class="tiny">') + esc(data.errors.join('；')) + '</p>' : ''));
+      }
       return;
     }
     const grid = document.createElement('div');
@@ -1851,6 +1924,8 @@
           scanning = !!st.scanning;
           if (!scanning) {
             const added = (st.total || 0) - before;
+            const skipped = st.scanSkipped || 0;
+            const found = st.scanFound || 0;
             if (added > 0) {
               // 新增的歌按标题排可能落在几百名之后，直接切到「最近添加」最直观。
               S.sort = 'newest';
@@ -1859,9 +1934,11 @@
               if (sel) sel.value = S.sort;
             }
             await loadLibrary();
-            toast(added > 0
+            let msg = added > 0
               ? (T('扫描完成：新增 ') + added + T(' 条，已切到「最近添加」'))
-              : T('扫描完成，没有发现新文件'));
+              : T('扫描完成，没有发现新文件');
+            if (skipped > 0) msg += T('（找到 ') + found + T(' 个文件，') + skipped + T(' 个解析失败已跳过）');
+            toast(msg);
             return;
           }
         } catch (e) { /* 扫描期间接口抖动不算失败，继续等 */ }
