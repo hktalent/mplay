@@ -3,10 +3,13 @@ package server
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
+	"os"
 	"os/exec"
 	"runtime"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -424,6 +427,13 @@ func (s *Server) handlePlaylistImport(w http.ResponseWriter, r *http.Request) {
 	names := make([]string, 0, len(imported.Playlists))
 	saved := make([]map[string]any, 0, len(imported.Playlists))
 	for _, p := range imported.Playlists {
+		// 「音乐」自带的 Library / Downloaded 是整库聚合，导进来只会重复，
+		// 只保留用户自己的命名列表。
+		if kind == "" || kind == "music" {
+			if p.Name == "Library" || p.Name == "Downloaded" {
+				continue
+			}
+		}
 		// 导入时顺手对齐曲库：能对上的直接带上 id，省掉前端二次匹配。
 		for i := range p.Tracks {
 			if l := s.linkTrack(&p.Tracks[i]); l.ok {
@@ -466,10 +476,23 @@ func (s *Server) importFromMusicApp(ctx context.Context) (playlists.Imported, er
 	if _, err := exec.LookPath("osascript"); err != nil {
 		return playlists.Imported{}, errors.New("找不到 osascript")
 	}
-	cctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	// Music 的逐首 AppleScript 取值极慢（上千首要两分钟）。官方 export 命令
+	// 直接导出一份 Library.xml，通常一秒内完成，再用同一条 XML 解析路径。
+	tmp, err := os.CreateTemp("", "mplay-music-*.xml")
+	if err != nil {
+		return playlists.Imported{}, errors.New("无法创建临时文件：" + err.Error())
+	}
+	tmpPath := tmp.Name()
+	tmp.Close()
+	defer os.Remove(tmpPath)
+
+	script := fmt.Sprintf(`tell application "Music"
+export source "Library" to POSIX file %s as XML
+end tell`, strconv.Quote(tmpPath))
+	cctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(cctx, "osascript", "-e", playlists.MusicScript)
-	out, err := cmd.Output()
+	cmd := exec.CommandContext(cctx, "osascript", "-e", script)
+	out, err := cmd.CombinedOutput()
 	if err != nil {
 		if cctx.Err() != nil {
 			return playlists.Imported{}, errors.New("读取「音乐」App 超时（可能正在弹授权窗口）")
@@ -480,11 +503,31 @@ func (s *Server) importFromMusicApp(ctx context.Context) (playlists.Imported, er
 		}
 		return playlists.Imported{}, errors.New("读取「音乐」App 失败：" + firstLine(msg))
 	}
-	imp := playlists.ParseMusicDump(string(out))
-	if len(imp.Playlists) == 0 {
-		return imp, errors.New("「音乐」里没有带曲目的普通播放列表")
+	data, err := os.ReadFile(tmpPath)
+	if err != nil {
+		return playlists.Imported{}, errors.New("读取「音乐」导出文件失败：" + err.Error())
 	}
-	return imp, nil
+	imp, err := playlists.ParseLibraryXML(data)
+	if err == nil && len(imp.Playlists) > 0 {
+		for i := range imp.Playlists {
+			imp.Playlists[i].Source = "music"
+		}
+		return imp, nil
+	}
+	// 老版本 iTunes 的 XML 字段偶尔不同，退回文本 dump 解析。
+	dumpCtx, dumpCancel := context.WithTimeout(ctx, 5*time.Second)
+	defer dumpCancel()
+	cmd = exec.CommandContext(dumpCtx, "osascript", "-e", playlists.MusicScript)
+	raw, dumpErr := cmd.Output()
+	if dumpErr == nil {
+		if dumpImp := playlists.ParseMusicDump(string(raw)); len(dumpImp.Playlists) > 0 {
+			return dumpImp, nil
+		}
+	}
+	if err != nil {
+		return playlists.Imported{}, err
+	}
+	return playlists.Imported{}, errors.New("「音乐」里没有带曲目的普通播放列表")
 }
 
 func firstLine(s string) string {

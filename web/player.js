@@ -735,6 +735,7 @@
     if (this.style === 'scope') this.drawScope(g, w, h, P, timeData, levels);
     else if (this.style === 'led') this.drawLED(g, w, h, P, levels);
     else if (this.style === 'waterfall') this.drawWaterfall(g, w, h, P, levels);
+    else if (this.style === 'speaker') this.drawSpeaker(g, w, h, P, levels, timeData);
     else this.drawRadar(g, w, h, P, levels);
 
     // CRT 扫描线 + 暗角，来自 phosphor 的玻璃质感
@@ -862,6 +863,169 @@
     g.globalAlpha = 1;
   };
 
+  /* 一拖二：左右两只音箱，低音驱动纸盆上下运动，tweeter 轻微反相。
+     封面在中间挡住箱体一部分，所以音箱贴左右下角、朝向中间。 */
+  Phosphor.prototype.drawSpeaker = function (g, w, h, P, levels, timeData) {
+    const self = this;
+    const lv = levels || [];
+    let bass = 0;
+    for (let i = 0; i < 8 && i < lv.length; i++) bass += lv[i] || 0;
+    bass = Math.min(1, bass / 8 * 1.7);
+    let rms = 0;
+    if (timeData && timeData.length) {
+      const step = Math.max(1, Math.floor(timeData.length / 256));
+      let sum = 0, n = 0;
+      for (let i = 0; i < timeData.length; i += step) {
+        const v = (timeData[i] - 128) / 128;
+        sum += v * v; n++;
+      }
+      rms = Math.sqrt(sum / Math.max(1, n));
+    }
+    const pulse = Math.min(1, bass * 0.8 + rms * 0.55);
+    self.spkPhase = (self.spkPhase || 0) + 0.09 + pulse * 0.22;
+
+    const sw = Math.max(w < 560 ? 86 : 118, Math.min(210, w * 0.235));
+    const sh = Math.max(200, Math.min(h - 18, h * 0.8));
+    const bottom = h - 8;
+    const side = Math.max(6, w * 0.012);
+    const cab = {
+      xl: side, xr: w - side - sw, y: bottom - sh, w: sw, h: sh
+    };
+
+    const rr = function (x, y, ww, hh, r) {
+      g.beginPath();
+      g.moveTo(x + r, y);
+      g.arcTo(x + ww, y, x + ww, y + hh, r);
+      g.arcTo(x + ww, y + hh, x, y + hh, r);
+      g.arcTo(x, y + hh, x, y, r);
+      g.arcTo(x, y, x + ww, y, r);
+      g.closePath();
+    };
+
+    const drawCab = function (x, dir) {
+      // 箱体
+      const grad = g.createLinearGradient(x, cab.y, x + sw, cab.y + sh);
+      grad.addColorStop(0, '#2a3039');
+      grad.addColorStop(0.55, '#141920');
+      grad.addColorStop(1, '#090c11');
+      rr(x, cab.y, sw, sh, 12);
+      g.fillStyle = grad;
+      g.fill();
+      g.strokeStyle = P.main;
+      g.globalAlpha = 0.78;
+      g.lineWidth = 2;
+      g.stroke();
+
+      // 木纹/格栅
+      g.globalAlpha = 0.12;
+      g.strokeStyle = P.main;
+      g.lineWidth = 1;
+      for (let yy = cab.y + 10; yy < cab.y + sh - 8; yy += 12) {
+        g.beginPath(); g.moveTo(x + 5, yy); g.lineTo(x + sw - 5, yy); g.stroke();
+      }
+      g.globalAlpha = 1;
+
+      // 单元中心
+      const woofer = { cx: x + sw / 2, cy: cab.y + sh * 0.64, r: sw * 0.36 };
+      const tweeter = { cx: x + sw / 2, cy: cab.y + sh * 0.23, r: sw * 0.15 };
+
+      // 高音单元
+      g.globalAlpha = 0.92;
+      g.fillStyle = '#04070c';
+      g.beginPath(); g.arc(tweeter.cx, tweeter.cy + Math.sin(self.spkPhase + Math.PI) * pulse * 2, tweeter.r, 0, Math.PI * 2); g.fill();
+      g.strokeStyle = P.main;
+      g.lineWidth = 1.5;
+      g.stroke();
+
+      // 低音单元外框
+      g.globalAlpha = 0.95;
+      g.fillStyle = '#02040a';
+      g.beginPath(); g.arc(woofer.cx, woofer.cy, woofer.r * 1.08, 0, Math.PI * 2); g.fill();
+      g.strokeStyle = P.bright;
+      g.lineWidth = 2;
+      g.beginPath(); g.arc(woofer.cx, woofer.cy, woofer.r * 1.06, 0, Math.PI * 2); g.stroke();
+
+      // 纸盆：上下位移 + 随响度轻微膨胀
+      const dy = Math.sin(self.spkPhase) * (3 + pulse * 15);
+      const scale = 1 + pulse * 0.055;
+      g.save();
+      g.translate(woofer.cx, woofer.cy + dy);
+      g.scale(1, scale);
+      g.globalAlpha = 0.55 + pulse * 0.3;
+      g.shadowColor = '#000';
+      g.shadowBlur = 12;
+      g.shadowOffsetY = 5;
+      g.fillStyle = P.main;
+      g.beginPath(); g.arc(0, 0, woofer.r * 0.98, 0, Math.PI * 2); g.fill();
+      g.shadowColor = 'transparent';
+      g.shadowBlur = 0;
+      g.shadowOffsetY = 0;
+      g.globalAlpha = 0.85;
+      g.fillStyle = '#241607';
+      g.beginPath(); g.arc(0, 0, woofer.r * 0.72, 0, Math.PI * 2); g.fill();
+      g.globalAlpha = 0.9;
+      g.fillStyle = P.bright;
+      g.beginPath(); g.arc(0, 0, woofer.r * 0.2, 0, Math.PI * 2); g.fill();
+      // 折环
+      g.globalAlpha = 0.9;
+      g.strokeStyle = P.bright;
+      g.lineWidth = 2.5;
+      g.beginPath(); g.arc(0, 0, woofer.r * 0.86, 0, Math.PI * 2); g.stroke();
+      g.beginPath(); g.arc(0, 0, woofer.r * 0.58, 0, Math.PI * 2); g.stroke();
+      // 防尘帽
+      g.globalAlpha = 0.9;
+      g.fillStyle = P.bright;
+      g.beginPath(); g.arc(0, 0, woofer.r * 0.18, 0, Math.PI * 2); g.fill();
+      g.restore();
+
+      // 单元背后的声波：越响越明显
+      g.globalAlpha = 0.28 + pulse * 0.4;
+      g.strokeStyle = P.main;
+      for (let k = 1; k <= 2; k++) {
+        g.beginPath();
+        g.arc(woofer.cx, woofer.cy, woofer.r * (1.08 + k * 0.12 + pulse * 0.05), 0, Math.PI * 2);
+        g.stroke();
+      }
+      g.globalAlpha = 1;
+
+      // L / R 铭牌
+      g.globalAlpha = 0.8;
+      g.fillStyle = P.main;
+      g.font = '600 11px system-ui, -apple-system, sans-serif';
+      g.fillText(dir < 0 ? 'L' : 'R', x + 8, cab.y + sh - 9);
+    };
+
+    drawCab(cab.xl, -1);
+    drawCab(cab.xr, 1);
+
+    // 中间的功放 + 两根喇叭线（一拖二）
+    const ampW = Math.min(130, w * 0.16), ampH = 18;
+    const ampX = (w - ampW) / 2, ampY = bottom - ampH;
+    g.globalAlpha = 0.5;
+    g.strokeStyle = P.dim;
+    g.lineWidth = 1.5;
+    g.beginPath();
+    g.moveTo(ampX + 6, ampY + 2);
+    g.quadraticCurveTo(ampX - sw * 0.2, ampY + 10, cab.xl + sw * 0.5, cab.y + sh - 4);
+    g.moveTo(ampX + ampW - 6, ampY + 2);
+    g.quadraticCurveTo(ampX + ampW + sw * 0.2, ampY + 10, cab.xr + sw * 0.5, cab.y + sh - 4);
+    g.stroke();
+    rr(ampX, ampY, ampW, ampH, 5);
+    g.globalAlpha = 0.55;
+    g.fillStyle = '#11151b';
+    g.fill();
+    g.strokeStyle = P.main;
+    g.globalAlpha = 0.45;
+    g.stroke();
+    g.globalAlpha = 0.85;
+    g.fillStyle = P.bright;
+    for (let i = 0; i < 3; i++) {
+      g.globalAlpha = 0.35 + pulse * 0.6;
+      g.beginPath(); g.arc(ampX + 10 + i * 8, ampY + 9, 2, 0, Math.PI * 2); g.fill();
+    }
+    g.globalAlpha = 1;
+  };
+
   Phosphor.prototype.drawRadar = function (g, w, h, P, levels) {
     const cx = w / 2, cy = h / 2, R = Math.min(w, h) * 0.98;
     const lv = levels || [];
@@ -931,7 +1095,7 @@
     if (main) {
       let r;
       if (style === 'neon') r = new Neon(main, VIZ_N);
-      else if (style === 'scope' || style === 'led' || style === 'waterfall' || style === 'radar') r = new Phosphor(main, VIZ_N, style);
+      else if (style === 'scope' || style === 'led' || style === 'waterfall' || style === 'radar' || style === 'speaker') r = new Phosphor(main, VIZ_N, style);
       else r = new Bars(main, VIZ_N, style);
       if (r.setColor) r.setColor(this.color || 'amber');
       this.bars.push(r);

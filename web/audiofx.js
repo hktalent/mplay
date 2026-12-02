@@ -13,10 +13,10 @@
 
   MPFX.boot = function (bridge) { B = bridge; };
 
-  const STYLES = ['neon', 'scope', 'led', 'waterfall', 'radar', 'bars', 'mirror', 'dots', 'bands3'];
+  const STYLES = ['neon', 'scope', 'led', 'waterfall', 'radar', 'speaker', 'bars', 'mirror', 'dots', 'bands3'];
   const STYLE_LABEL = {
     neon: '霓虹光晕', scope: '示波器（波形）', led: 'LED 峰值', waterfall: '频谱瀑布',
-    radar: '雷达扫描', bars: '竖条', mirror: '镜像', dots: '圆点', bands3: '三段'
+    radar: '雷达扫描', speaker: '双音箱（一拖二）', bars: '竖条', mirror: '镜像', dots: '圆点', bands3: '三段'
   };
   const EQ_PRESETS = {
     '平坦': { low: 0, mid: 0, high: 0 },

@@ -1084,9 +1084,67 @@
     }
     window.scrollTo(0, 0);
     if (typeof seekTo === 'number' && seekTo > 0) {
-      setTimeout(function () { player.seekTo(seekTo); }, 300);
+      const el = player.el;
+      const apply = function () { player.seekTo(seekTo); };
+      if (el && el.readyState >= 1) setTimeout(apply, 80);
+      else if (el) el.addEventListener('loadedmetadata', apply, { once: true });
     }
     LS.set('last', item.key);
+    saveSession(true);
+  }
+
+  /* ── 断点续播（v2.2.1）────────────────────────────
+     队列存成轻量 ref（library 只存 id，remote 存直链），刷新后重建；
+     进度每 3 秒落一次，pagehide 再补一刀，避免只丢最后几秒。 */
+  let sessionSaveAt = 0;
+
+  function saveSession(force) {
+    if (!S.current) return;
+    const cur = refFromItem(S.current);
+    if (!cur) return;
+    const queue = [];
+    let qi = 0;
+    // 当前曲目未必在队首：超长列表从当前曲目前 100 首开始截取，
+    // 保证恢复后前后切歌都还在，且当前曲目一定被保存。
+    const start = S.qi >= 400 ? Math.max(0, S.qi - 100) : 0;
+    for (let i = start; i < S.queue.length; i++) {
+      const r = refFromItem(S.queue[i]);
+      if (!r) continue;
+      if (i === S.qi) qi = queue.length;
+      queue.push(r);
+      if (queue.length >= 400) break;
+    }
+    if (!queue.length) return;
+    const now = Date.now();
+    if (!force && now - sessionSaveAt < 3000) return;
+    sessionSaveAt = now;
+    const t = (player.el && player.el.currentTime) || 0;
+    LS.set('session', {
+      v: 1, at: now, view: S.view, queue: queue, qi: qi,
+      time: t > 0 ? t : 0,
+      repeat: S.repeat
+    });
+  }
+
+  function restoreSession() {
+    const s = LS.get('session', null);
+    if (!s || !s.queue || !s.queue.length) return false;
+    if (s.at && Date.now() - s.at > 30 * 24 * 3600 * 1000) return false;
+    const queue = s.queue.map(function (r) {
+      try { return itemFromRef(r); } catch (e) { return null; }
+    }).filter(Boolean);
+    if (!queue.length) return false;
+    const qi = Math.max(0, Math.min(queue.length - 1, Number(s.qi) || 0));
+    if (s.repeat === 'one' || s.repeat === 'all' || s.repeat === 'off') S.repeat = s.repeat;
+    const at = Number(s.time) || 0;
+    playItem(queue[qi], queue, qi, at > 0 ? at : undefined, { keepView: true });
+    toast(T('已恢复上次播放') + (at > 1 ? T('，从 ') + fmtTime(at) + T(' 继续') : ''));
+    if (at > 1) {
+      setTimeout(function () {
+        if (Math.abs((player.el.currentTime || 0) - at) > 2) player.seekTo(at);
+      }, 1500);
+    }
+    return true;
   }
 
   function renderArtCover(item) {
@@ -1321,6 +1379,7 @@
   }
 
   function updatePlayhead(t) {
+    saveSession(false);
     const d = player.duration || (player.el && player.el.duration) || 0;
     const pct = d > 0 ? Math.min(100, (t / d) * 100) : 0;
     if (!S.seeking) {
@@ -2694,7 +2753,7 @@
     // 频谱双击：循环切换样式（霓虹 → 竖条 → 镜像 → 圆点 → 三段）
     const cycleViz = function (ev) {
       ev.preventDefault();
-      const list = ['neon', 'scope', 'led', 'waterfall', 'radar', 'bars', 'mirror', 'dots', 'bands3'];
+      const list = ['neon', 'scope', 'led', 'waterfall', 'radar', 'speaker', 'bars', 'mirror', 'dots', 'bands3'];
       const i = list.indexOf(S.vizStyle);
       const next = list[(i + 1) % list.length];
       setVizStyle(next);
@@ -3435,6 +3494,8 @@
       renderLibrary();
     });
 
+    window.addEventListener('pagehide', function () { saveSession(true); });
+    window.addEventListener('beforeunload', function () { saveSession(true); });
     window.addEventListener('resize', measureBars);
     if (window.ResizeObserver) {
       const ro = new ResizeObserver(measureBars);
@@ -3552,7 +3613,9 @@
     } catch (e) {
       toastErr(e || new Error(T('曲库读取失败')));
     }
-    deepPlay(r.params);
+    if (!deepPlay(r.params)) {
+      try { restoreSession(); } catch (e) { /* 旧数据损坏就当没有 */ }
+    }
   }
 
   if (document.readyState === 'loading') {
