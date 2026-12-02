@@ -3253,6 +3253,7 @@
     };
 
     const pickNativeFolder = function () {
+      toast(T('正在打开系统文件夹选择框…'));
       api('/api/pick/folder', { method: 'POST' }).then(function (res) {
         if (res && res.ok && res.path) {
           addDirAndScan(res.path);
@@ -3677,15 +3678,26 @@
       if (el) el.addEventListener('input', function () { this.dataset.touched = '1'; });
     });
 
-    $('dir-form').addEventListener('submit', function (ev) {
-      ev.preventDefault();
+    const addDirFromInput = function () {
       const v = $('dir-input').value.trim();
-      if (!v) return;
+      // 输入框空着就点「添加目录」时，直接走系统目录选择框；以前这里静默
+      // return，看起来像按钮没反应。
+      if (!v) { openFolder(); return; }
       const dirs = ((S.config && S.config.mediaDirs) || []).slice();
       if (dirs.indexOf(v) >= 0) { toast(T('这个目录已经在列表里')); return; }
       dirs.push(v);
       $('dir-input').value = '';
       saveDirs(dirs);
+    };
+    $('dir-form').addEventListener('submit', function (ev) {
+      ev.preventDefault();
+      addDirFromInput();
+    });
+    // 桌面 WebView 里表单的隐式提交偶尔不触发，按钮上再绑一次；空输入时
+    // 会落到 openFolder，等于「添加目录」就是选目录。
+    $('btn-add-dir').addEventListener('click', function (ev) {
+      ev.preventDefault();
+      addDirFromInput();
     });
 
     $('btn-save-peers').addEventListener('click', function () {

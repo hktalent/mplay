@@ -129,10 +129,11 @@ type Library struct {
 	// 但保证最后一次改动一定会被扫到，不会被「扫描进行中」直接丢掉。
 	scanQueue chan struct{}
 
-	watchMu    sync.Mutex
-	watcher    *fsnotify.Watcher
-	watchRoots string
-	watchDirs  int
+	watchMu      sync.Mutex
+	watchBuildMu sync.Mutex
+	watcher      *fsnotify.Watcher
+	watchRoots   string
+	watchDirs    int
 }
 
 // ErrScanBusy 表示已有扫描在跑。

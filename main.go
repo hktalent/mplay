@@ -20,6 +20,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -34,7 +35,7 @@ import (
 )
 
 // version 可在构建时用 -ldflags "-X main.version=..." 覆盖。
-var version = "2.2.8"
+var version = "2.2.9"
 
 type stringList []string
 
@@ -117,7 +118,6 @@ func main() {
 		}
 	}
 	peers := peer.New(nodeName, strings.TrimSpace(cfg.AuthToken))
-	peers.SetSelfURL(cfg.Addr)
 	peers.SetPeers(cfg.Peers)
 	peers.SetIdentity(cfg.NodeID, cfg.Share)
 
@@ -145,6 +145,13 @@ func main() {
 	if err != nil {
 		log.Fatalf("[mplay] 监听 %s 失败: %v", cfg.Addr, err)
 	}
+	// 端口被占用时会顺延到下一个端口。自身地址必须用真实监听地址，否则
+	// 对端把 8737 转告回来时我们认不出自己；设置页也会显示一个没在监听的端口。
+	if actualAddr != cfg.Addr {
+		log.Printf("[mplay] 配置地址 %s 已占用，实际监听 %s（本次仅内存生效）", cfg.Addr, actualAddr)
+		cfg.Addr = actualAddr
+	}
+	peers.SetSelfURL(actualAddr)
 
 	httpSrv := &http.Server{
 		Handler:           srv.Handler(),
@@ -156,6 +163,11 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	// 对端曲库后台刷新：启动先拉一遍，之后每 45 秒一次；ctx 结束自动停。
 	peers.Start(ctx, 45*time.Second)
+	if _, portStr, e := net.SplitHostPort(actualAddr); e == nil {
+		if port, e2 := strconv.Atoi(portStr); e2 == nil {
+			peers.StartDiscovery(ctx, port, version)
+		}
+	}
 	defer stop()
 
 	if !*noScan {

@@ -185,9 +185,15 @@ func TestHTTPSPeerRedirectsWithToken(t *testing.T) {
 
 func TestConfigPatchAcceptsPeers(t *testing.T) {
 	dir := t.TempDir()
-	cfg := &config.Config{Addr: "127.0.0.1:8737", MediaDirs: []string{filepath.Join(dir, "Music")}}
 	cfgPath := filepath.Join(dir, "config.json")
-	// config.Path 是私有的，用 Save 先落一份到临时目录并确认可读回
+	// 必须走 config.Load：直接 &Config{} 的 path 为空，Save 会落到用户真实
+	// 配置目录，跑测试就把桌面版的媒体目录/令牌清掉。
+	cfg, err := config.Load(cfgPath)
+	if err != nil {
+		t.Fatalf("加载临时配置失败: %v", err)
+	}
+	cfg.Addr = "127.0.0.1:8737"
+	cfg.MediaDirs = []string{filepath.Join(dir, "Music")}
 	if err := cfg.Save(); err != nil {
 		t.Skipf("跳过：无法写配置（%v）", err)
 	}
@@ -201,7 +207,6 @@ func TestConfigPatchAcceptsPeers(t *testing.T) {
 	if len(cfg.Peers) != 1 || cfg.Peers[0].URL != "https://home.example.com:8737" {
 		t.Fatalf("对端地址清洗不对: %+v", cfg.Peers)
 	}
-	_ = cfgPath
 	_ = time.Now
 }
 

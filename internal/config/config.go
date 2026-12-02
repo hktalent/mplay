@@ -217,7 +217,9 @@ func (c *Config) Save() error {
 	defer c.mu.Unlock()
 
 	if c.path == "" {
-		c.path = filepath.Join(ConfigDir(), "config.json")
+		// Load/Default 都会给 path；零值 Config 直接 Save 不能猜默认路径，
+		// 否则测试里一个 &Config{} 就能把用户的真实配置覆盖掉。
+		return fmt.Errorf("配置未加载，拒绝写入默认路径")
 	}
 	if err := os.MkdirAll(filepath.Dir(c.path), 0o755); err != nil {
 		return err

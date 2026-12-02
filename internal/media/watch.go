@@ -39,25 +39,39 @@ func (l *Library) ensureWatch(roots []string) {
 	key := strings.Join(clean, "\x00")
 
 	l.watchMu.Lock()
-	defer l.watchMu.Unlock()
-	if l.watcher != nil && l.watchRoots == key {
+	same := l.watcher != nil && l.watchRoots == key
+	l.watchMu.Unlock()
+	if same {
 		return
 	}
-	if l.watcher != nil {
-		_ = l.watcher.Close()
-		l.watcher = nil
+
+	// 遍历媒体目录（可能挂在 SMB/外置盘上）不能持有 watchMu：否则
+	// /api/config 的 WatchStatus 会跟着卡几分钟，设置页的「添加目录」
+	// 看起来就像点了没反应。构建期间旧 watcher 继续工作，最后再原子替换。
+	l.watchBuildMu.Lock()
+	defer l.watchBuildMu.Unlock()
+	l.watchMu.Lock()
+	same = l.watcher != nil && l.watchRoots == key
+	l.watchMu.Unlock()
+	if same {
+		return
 	}
 	w, err := fsnotify.NewWatcher()
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "[mplay] 文件监听不可用: %v\n", err)
 		return
 	}
-	l.watcher, l.watchRoots = w, key
 	dirs := 0
 	for _, root := range clean {
 		dirs += l.addWatchTree(w, root)
 	}
-	l.watchDirs = dirs
+	l.watchMu.Lock()
+	old := l.watcher
+	l.watcher, l.watchRoots, l.watchDirs = w, key, dirs
+	l.watchMu.Unlock()
+	if old != nil {
+		_ = old.Close()
+	}
 	go l.watchLoop(w)
 }
 
