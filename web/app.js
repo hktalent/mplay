@@ -1261,7 +1261,8 @@
     // 别让 tick 把滑块位置抢回去。
     const miniSeek = $('mini-seek');
     if (miniSeek && !S.miniSeeking) miniSeek.value = String(Math.round(pct * 10));
-    $('mini-time').textContent = fmtTime(t);
+    // 迷你条显示「当前 / 总时长」，缩小时也能看到整首有多长
+    $('mini-time').textContent = fmtTime(t) + ' / ' + (isFinite(d) && d > 0 ? fmtTime(d) : '--:--');
   }
 
   function setPlayIcon(playing) {
@@ -2668,7 +2669,7 @@
         const pct = Number(miniSeek.value) / 10;
         const d = player.duration || 0;
         if ($('mini-bar')) $('mini-bar').style.width = pct.toFixed(1) + '%';
-        if ($('mini-time')) $('mini-time').textContent = fmtTime(d * pct / 100);
+        if ($('mini-time')) $('mini-time').textContent = fmtTime(d * pct / 100) + ' / ' + (isFinite(d) && d > 0 ? fmtTime(d) : '--:--');
       };
       miniSeek.addEventListener('pointerdown', function () { S.miniSeeking = true; });
       miniSeek.addEventListener('input', preview);

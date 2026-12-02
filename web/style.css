@@ -905,7 +905,17 @@ h1 { margin: 0; font-size: clamp(24px, 2.4vw, 30px); letter-spacing: -0.02em; fo
   width: 11px; height: 11px; border-radius: 50%; border: none; background: var(--accent); opacity: 0.55;
 }
 .mini-progress:hover .mini-seek::-moz-range-thumb { opacity: 1; }
-.mini-time { color: var(--dim); font-size: 11px; font-variant-numeric: tabular-nums; }
+.mini-time {
+  color: var(--dim); font-size: 11px; font-variant-numeric: tabular-nums;
+  flex: 0 0 auto; white-space: nowrap;
+}
+@media (max-width: 520px) {
+  /* 小屏优先保证「当前 / 总时长」完整可见：音量与循环先收掉 */
+  .mini { gap: 7px; padding: 7px 9px; }
+  .mini .mini-viz, .mini .mini-vol, .mini .mini-rp { display: none; }
+  .mini-time { font-size: 10.5px; }
+  .mini .ico { width: 30px; height: 30px; }
+}
 .mini .ico { width: 34px; height: 34px; }
 
 /* 最小化（迷你条）也要能听声看谱：小频谱 + 常驻音量 + 上一首/播放/下一首 */
@@ -1128,22 +1138,16 @@ h1 { margin: 0; font-size: clamp(24px, 2.4vw, 30px); letter-spacing: -0.02em; fo
   .stat-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
   .vol-inline { width: 104px; }
   .vol-num { display: none; }
-  .mini { width: calc(100vw - 20px); bottom: calc(var(--footer-h) + 8px); padding-top: 13px; }
+  .mini { width: calc(100vw - 20px); bottom: calc(var(--footer-h) + 8px); }
   .mini .ico { width: 32px; height: 32px; }
-  /* 窄屏也不放弃定位：进度条挪到迷你条顶边，横贯整条，指尖也好按 */
-  .mini-progress {
-    display: block; flex: none;
-    position: absolute; left: 10px; right: 10px; top: 3px; height: 13px;
-    /* 绝对定位后必须压在兄弟节点之上：封面/标题/音量在 DOM 里排在后面，
-       不加层级时它们会吃掉这条进度条的点击（点在 60% 处结果一点没动）。 */
-    z-index: 2;
-  }
+  /* 窄屏保留「当前 / 总时长」：进度条回到行内，频谱先让位 */
+  .mini-progress { flex: 1 1 64px; min-width: 48px; height: 16px; }
   .mini-progress::before, .mini-progress i { height: 2.5px; }
-  .mini-seek::-webkit-slider-runnable-track { height: 13px; }
-  .mini-seek::-webkit-slider-thumb { width: 11px; height: 11px; margin-top: 1px; }
-  .mini-time { display: none; }
-  .mini-meta { flex: 1 1 auto; }
-  .mini-viz { width: 40px; height: 16px; }
+  .mini-seek::-webkit-slider-runnable-track { height: 16px; }
+  .mini-seek::-webkit-slider-thumb { width: 11px; height: 11px; margin-top: 2.5px; }
+  .mini-time { display: block; }
+  .mini-meta { flex: 1 1 auto; min-width: 0; }
+  .mini-viz { display: none; }
   .mini-vol { width: 74px; }
   .mini .ico { width: 32px; height: 32px; }
   .segmented button { padding: 7px 14px; }
