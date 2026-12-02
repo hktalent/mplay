@@ -427,7 +427,11 @@
     <div class="mini-artist" id="mini-artist"></div>
   </div>
   <div class="mini-viz" id="mini-viz" aria-hidden="true"></div>
-  <div class="mini-progress"><i id="mini-bar"></i></div>
+  <div class="mini-progress" id="mini-progress">
+    <i id="mini-bar"></i>
+    <input type="range" class="mini-seek" id="mini-seek" min="0" max="1000" value="0" step="1"
+           aria-label="播放进度（迷你条）" title="点一下或拖动定位">
+  </div>
   <div class="mini-time" id="mini-time">0:00</div>
   <div class="mini-vol">
     <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9h4l5-4v14l-5-4H4z"/><path d="M17 8a6 6 0 0 1 0 8"/></svg>

@@ -843,8 +843,41 @@ h1 { margin: 0; font-size: clamp(24px, 2.4vw, 30px); letter-spacing: -0.02em; fo
 .mini-meta { min-width: 0; flex: 0 1 220px; cursor: pointer; }
 .mini-title { font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .mini-artist { color: var(--dim); font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.mini-progress { flex: 1 1 40px; height: 3px; background: rgba(255, 255, 255, 0.12); border-radius: 3px; overflow: hidden; }
-.mini-progress i { display: block; height: 100%; width: 0; background: var(--accent); }
+/* 迷你条上的进度：视觉上仍是 3px 的细线，但命中区撑到 16px，
+   因为曲库/搜索/设置页只有这一条能定位（v1.7.1 修「拖不动」）。 */
+.mini-progress {
+  position: relative; flex: 1 1 40px; height: 16px;
+  display: flex; align-items: center;
+}
+.mini-progress::before {
+  content: ''; position: absolute; left: 0; right: 0; height: 3px;
+  background: rgba(255, 255, 255, 0.14); border-radius: 3px;
+}
+.mini-progress i {
+  position: absolute; left: 0; height: 3px; width: 0;
+  background: var(--accent); border-radius: 3px;
+  pointer-events: none;
+}
+.mini-seek {
+  position: absolute; inset: 0; width: 100%; height: 100%;
+  margin: 0; padding: 0; background: transparent; cursor: pointer;
+  -webkit-appearance: none; appearance: none;
+}
+.mini-seek:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 3px; }
+.mini-seek::-webkit-slider-runnable-track { height: 16px; background: transparent; border: none; }
+.mini-seek::-webkit-slider-thumb {
+  -webkit-appearance: none; appearance: none;
+  width: 11px; height: 11px; border-radius: 50%; border: none;
+  background: var(--accent); opacity: 0.55; margin-top: 2.5px;
+  transition: opacity 0.15s ease, transform 0.15s ease;
+}
+.mini-progress:hover .mini-seek::-webkit-slider-thumb,
+.mini-seek:active::-webkit-slider-thumb { opacity: 1; transform: scale(1.1); }
+.mini-seek::-moz-range-track { height: 16px; background: transparent; border: none; }
+.mini-seek::-moz-range-thumb {
+  width: 11px; height: 11px; border-radius: 50%; border: none; background: var(--accent); opacity: 0.55;
+}
+.mini-progress:hover .mini-seek::-moz-range-thumb { opacity: 1; }
 .mini-time { color: var(--dim); font-size: 11px; font-variant-numeric: tabular-nums; }
 .mini .ico { width: 34px; height: 34px; }
 
@@ -1068,9 +1101,19 @@ h1 { margin: 0; font-size: clamp(24px, 2.4vw, 30px); letter-spacing: -0.02em; fo
   .stat-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
   .vol-inline { width: 104px; }
   .vol-num { display: none; }
-  .mini { width: calc(100vw - 20px); bottom: calc(var(--footer-h) + 8px); }
+  .mini { width: calc(100vw - 20px); bottom: calc(var(--footer-h) + 8px); padding-top: 13px; }
   .mini .ico { width: 32px; height: 32px; }
-  .mini-progress { display: none; }
+  /* 窄屏也不放弃定位：进度条挪到迷你条顶边，横贯整条，指尖也好按 */
+  .mini-progress {
+    display: block; flex: none;
+    position: absolute; left: 10px; right: 10px; top: 3px; height: 13px;
+    /* 绝对定位后必须压在兄弟节点之上：封面/标题/音量在 DOM 里排在后面，
+       不加层级时它们会吃掉这条进度条的点击（点在 60% 处结果一点没动）。 */
+    z-index: 2;
+  }
+  .mini-progress::before, .mini-progress i { height: 2.5px; }
+  .mini-seek::-webkit-slider-runnable-track { height: 13px; }
+  .mini-seek::-webkit-slider-thumb { width: 11px; height: 11px; margin-top: 1px; }
   .mini-time { display: none; }
   .mini-meta { flex: 1 1 auto; }
   .mini-viz { width: 40px; height: 16px; }

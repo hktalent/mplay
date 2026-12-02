@@ -24,6 +24,8 @@
     ["播放/暂停", "Play/pause"],
     ["播放/暂停（空格）", "Play/pause (Space)"],
     ["播放进度", "Playback progress"],
+    ["播放进度（迷你条）", "Playback progress (mini bar)"],
+    ["点一下或拖动定位", "Click or drag to seek"],
     ["播放速度", "Playback speed"],
     ["更多操作", "More actions"],
     ["在当前列表里模糊搜索", "Fuzzy search this list"],

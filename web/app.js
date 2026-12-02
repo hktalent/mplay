@@ -885,6 +885,10 @@
 
     const miniBar = $('mini-bar');
     if (miniBar) miniBar.style.width = pct.toFixed(1) + '%';
+    // 迷你条的进度条是可拖的（曲库/搜索/设置页唯一的定位入口）；拖的时候
+    // 别让 tick 把滑块位置抢回去。
+    const miniSeek = $('mini-seek');
+    if (miniSeek && !S.miniSeeking) miniSeek.value = String(Math.round(pct * 10));
     $('mini-time').textContent = fmtTime(t);
   }
 
@@ -2042,6 +2046,25 @@
       S.seeking = false;
     });
     $('seek').addEventListener('pointerup', function () { S.seeking = false; });
+
+    // 迷你条进度：点击/拖动都能定位（v1.7.1）
+    const miniSeek = $('mini-seek');
+    if (miniSeek) {
+      const preview = function () {
+        const pct = Number(miniSeek.value) / 10;
+        const d = player.duration || 0;
+        if ($('mini-bar')) $('mini-bar').style.width = pct.toFixed(1) + '%';
+        if ($('mini-time')) $('mini-time').textContent = fmtTime(d * pct / 100);
+      };
+      miniSeek.addEventListener('pointerdown', function () { S.miniSeeking = true; });
+      miniSeek.addEventListener('input', preview);
+      miniSeek.addEventListener('change', function () {
+        const d = player.duration || 0;
+        if (d > 0) player.seekTo(d * (Number(miniSeek.value) / 1000));
+        S.miniSeeking = false;
+      });
+      miniSeek.addEventListener('pointercancel', function () { S.miniSeeking = false; });
+    }
 
     const vol = LS.get('volume', 0.8);
     player.setVolume(vol);
