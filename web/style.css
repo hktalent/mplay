@@ -24,6 +24,13 @@
   --ink-rgb: 255, 255, 255;
   --shadow-rgb: 0, 0, 0;
   --float-rgb: 10, 12, 16;
+  /* 中性色不写死：全部由主题文字色 + 基础背景色算出来，
+     浅色主题（dawn）与深色主题共用同一套规则，避免白底白字。 */
+  --fg-mid: color-mix(in srgb, var(--text) 62%, var(--bg));
+  --fg-soft: color-mix(in srgb, var(--text) 46%, var(--bg));
+  --fg-faint: color-mix(in srgb, var(--text) 32%, var(--bg));
+  --fg-hover: color-mix(in srgb, var(--text) 78%, var(--bg));
+  --tint-35: color-mix(in srgb, var(--text) 3.5%, transparent);
   --knob: #ffffff;
   --on-accent: #1a0e05;
   --cover-text: #ffffff;
@@ -88,6 +95,11 @@
   --on-accent: #ffffff;
   --cover-text: #172033;
   --cover-dim: rgba(23, 32, 51, 0.72);
+  /* 浅色底上同样的“半透明文字”会掉到 2.8:1，读不清；按背景亮度提高文字
+     与背景的混合比例，仍然只从 --text/--bg 两个基色算出来。 */
+  --fg-soft: color-mix(in srgb, var(--text) 66%, var(--bg));
+  --fg-faint: color-mix(in srgb, var(--text) 58%, var(--bg));
+  --fg-hover: color-mix(in srgb, var(--text) 84%, var(--bg));
 }
 
 * { box-sizing: border-box; }
@@ -344,7 +356,7 @@ h1 { margin: 0; font-size: clamp(24px, 2.4vw, 30px); letter-spacing: -0.02em; fo
 .cache-tag .ring-bg { fill: none; stroke: rgba(var(--ink-rgb), 0.14); stroke-width: 3.2; }
 .cache-tag .ring-fg { fill: none; stroke: var(--accent); stroke-width: 3.2; stroke-linecap: round; }
 .cache-tag .cache-pct { color: var(--text); font-weight: 600; }
-.cache-tag.is-done .ring-fg { stroke: #6be3a3; }
+.cache-tag.is-done .ring-fg { stroke: var(--ok); }
 .select {
   appearance: none; -webkit-appearance: none;
   border: 1px solid var(--line); background: var(--panel);
@@ -440,17 +452,17 @@ h1 { margin: 0; font-size: clamp(24px, 2.4vw, 30px); letter-spacing: -0.02em; fo
 
 .thumb {
   position: relative; width: 58px; height: 58px; border-radius: 12px;
-  overflow: hidden; background: #161b24;
+  overflow: hidden; background: var(--panel2);
   display: grid; place-items: center;
 }
 .thumb img { width: 100%; height: 100%; object-fit: cover; }
 .thumb .ph {
   width: 100%; height: 100%;
   display: grid; place-items: center;
-  font-size: 22px; font-weight: 700; color: rgba(255, 255, 255, 0.82);
+  font-size: 22px; font-weight: 700; color: var(--cover-text);
   background:
-    radial-gradient(80% 90% at 25% 15%, hsl(var(--hue, 28) 62% 34%), transparent 70%),
-    linear-gradient(150deg, hsl(var(--hue, 28) 55% 22%), #10141b 90%);
+    radial-gradient(80% 90% at 25% 15%, hsl(var(--hue, 28) 62% 38%), transparent 70%),
+    linear-gradient(150deg, hsl(var(--hue, 28) 55% 30%), var(--panel2) 90%);
 }
 .thumb .kind {
   position: absolute; right: 4px; bottom: 4px;
@@ -479,14 +491,14 @@ h1 { margin: 0; font-size: clamp(24px, 2.4vw, 30px); letter-spacing: -0.02em; fo
 .badge.remote { color: var(--accent); border-color: rgba(var(--accent-rgb), 0.35); background: var(--accent-soft); }
 .badge.none { color: var(--dim); }
 /* 跨实例（v1.7.0）：这条歌在另一台机器上 */
-.badge.peer { color: #8ab4ff; border-color: rgba(138, 180, 255, 0.35); background: rgba(138, 180, 255, 0.08); }
+.badge.peer { color: var(--info); border-color: color-mix(in srgb, var(--info) 35%, transparent); background: color-mix(in srgb, var(--info) 8%, transparent); }
 .badge.peer.off { color: var(--dim); border-color: var(--line); background: transparent; }
 /* v2.2.3 同曲聊天状态 */
-.badge.chat { color: #8ab4ff; border-color: rgba(138, 180, 255, 0.42); background: rgba(138, 180, 255, 0.1); }
+.badge.chat { color: var(--info); border-color: color-mix(in srgb, var(--info) 42%, transparent); background: color-mix(in srgb, var(--info) 10%, transparent); }
 .badge.chat[hidden] { display: none; }
 .track-row.is-remote-offline .track-title { opacity: 0.62; }
 .track-row.is-remote-offline .thumb { opacity: 0.55; }
-.stats-line .peer-chip { color: #8ab4ff; border-color: rgba(138, 180, 255, 0.35); }
+.stats-line .peer-chip { color: var(--info); border-color: color-mix(in srgb, var(--info) 35%, transparent); }
 .stats-line .peer-chip.off { color: var(--dim); border-color: var(--line); }
 .track-side { display: flex; align-items: center; gap: 12px; }
 .track-dur { color: var(--dim); font-size: 12px; font-variant-numeric: tabular-nums; }
@@ -708,7 +720,7 @@ h1 { margin: 0; font-size: clamp(24px, 2.4vw, 30px); letter-spacing: -0.02em; fo
   background: rgba(var(--shadow-rgb), 0.62); backdrop-filter: blur(10px);
   border: 1px solid rgba(var(--ink-rgb), 0.14);
   border-radius: 12px; padding: 10px 12px;
-  font-size: 12.5px; color: #f3d4b8;
+  font-size: 12.5px; color: var(--text);
   display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
 }
 .stage-msg .mini-btn { border-color: rgba(var(--ink-rgb), 0.2); }
@@ -781,7 +793,7 @@ h1 { margin: 0; font-size: clamp(24px, 2.4vw, 30px); letter-spacing: -0.02em; fo
 .viz i {
   flex: 1 1 0; min-width: 2px; height: 8%;
   border-radius: 3px 3px 1px 1px;
-  background: linear-gradient(180deg, rgba(255, 196, 136, 0.95), rgba(255, 122, 48, 0.5));
+  background: linear-gradient(180deg, var(--accent), color-mix(in srgb, var(--accent) 50%, var(--bg)));
   box-shadow: 0 0 14px rgba(255, 140, 70, 0.28);
   transform-origin: bottom;
   transition: height 0.09s linear;
@@ -890,22 +902,22 @@ h1 { margin: 0; font-size: clamp(24px, 2.4vw, 30px); letter-spacing: -0.02em; fo
 .lyrics::-webkit-scrollbar-thumb { background: rgba(var(--ink-rgb), 0.14); border-radius: 3px; }
 .lyric-line {
   padding: 7px 12px; border-radius: 9px;
-  color: rgba(238, 241, 246, 0.46);
+  color: var(--fg-soft);
   font-size: 14.5px; line-height: 1.5;
   transition: color 0.22s, background 0.22s, transform 0.22s;
   cursor: pointer; transform-origin: left center;
 }
 .lyric-line .tr {
-  display: block; font-size: 12px; color: rgba(238, 241, 246, 0.32);
+  display: block; font-size: 12px; color: var(--fg-faint);
   margin-top: 2px; transition: color 0.22s;
 }
-.lyric-line:hover { color: rgba(238, 241, 246, 0.78); background: rgba(var(--ink-rgb), 0.035); }
+.lyric-line:hover { color: var(--fg-hover); background: var(--tint-35); }
 .lyric-line.is-active {
   color: var(--accent); background: var(--accent-soft);
   transform: scale(1.015);
   font-weight: 600;
 }
-.lyric-line.is-active .tr { color: rgba(var(--accent-rgb), 0.7); }
+.lyric-line.is-active .tr { color: color-mix(in srgb, var(--accent) 70%, var(--bg)); }
 .lyric-line.is-active .w.is-sung { color: var(--text); }
 .lyric-line .w { transition: color 0.15s; }
 .lyric-line .w.is-sung { color: var(--text); opacity: 0.9; }
@@ -915,7 +927,7 @@ h1 { margin: 0; font-size: clamp(24px, 2.4vw, 30px); letter-spacing: -0.02em; fo
 .lyric-empty p { margin: 0 0 6px; font-size: 13.5px; }
 
 .lyrics.is-big .lyric-line {
-  font-size: 18px; color: rgba(238, 241, 246, 0.3);
+  font-size: 18px; color: var(--fg-soft);
   text-align: center; padding: 10px 14px;
 }
 .lyrics.is-big .lyric-line.is-active { font-size: 23px; transform: none; }
@@ -1011,7 +1023,7 @@ h1 { margin: 0; font-size: clamp(24px, 2.4vw, 30px); letter-spacing: -0.02em; fo
 .mini-viz i {
   flex: 1 1 0; min-width: 1px; height: 8%;
   border-radius: 1.5px;
-  background: linear-gradient(180deg, rgba(255, 196, 136, 0.95), rgba(255, 122, 48, 0.5));
+  background: linear-gradient(180deg, var(--accent), color-mix(in srgb, var(--accent) 50%, var(--bg)));
   transition: height 0.1s linear;
 }
 .mini-viz.is-fake i {
@@ -1175,7 +1187,7 @@ h1 { margin: 0; font-size: clamp(24px, 2.4vw, 30px); letter-spacing: -0.02em; fo
   bottom: calc(var(--footer-h) + 76px + var(--mini-h));
   z-index: 70;
   max-width: min(560px, calc(100vw - 32px));
-  background: rgba(24, 29, 39, 0.96);
+  background: var(--panel2);
   border: 1px solid var(--line-strong);
   border-radius: 11px;
   padding: 10px 16px;
@@ -1185,7 +1197,7 @@ h1 { margin: 0; font-size: clamp(24px, 2.4vw, 30px); letter-spacing: -0.02em; fo
 }
 .toast[hidden] { display: none; }
 @keyframes toastIn { from { opacity: 0; transform: translate(-50%, 8px); } to { opacity: 1; transform: translate(-50%, 0); } }
-.toast.err { border-color: rgba(255, 111, 111, 0.45); color: #ffd9d9; }
+.toast.err { border-color: color-mix(in srgb, var(--danger) 45%, transparent); color: var(--danger); }
 
 /* 拖拽提示 */
 .drop-mask {
@@ -1289,8 +1301,8 @@ h1 { margin: 0; font-size: clamp(24px, 2.4vw, 30px); letter-spacing: -0.02em; fo
   flex: none;
   padding: 6px 11px;
   font-size: 12px;
-  color: #7ee0a8;
-  border-color: rgba(126, 224, 168, 0.35);
+  color: var(--ok);
+  border-color: color-mix(in srgb, var(--ok) 35%, transparent);
   white-space: nowrap;
 }
 .swarm-chip::before {
@@ -1433,7 +1445,7 @@ body.pick-on #lib-list, body.pick-on #sr-list, body.pick-on #track-list { paddin
 .pl-row.is-missing { opacity: 0.5; }
 .pl-row.is-missing .track-title { text-decoration: line-through; }
 .pl-rm { color: var(--muted); }
-.pl-rm:hover { color: #ff8a8a; }
+.pl-rm:hover { color: var(--danger); }
 
 /* ── v1.9.0 在听人数 ─────────────────────────────── */
 .listen-chip {
@@ -1445,7 +1457,7 @@ body.pick-on #lib-list, body.pick-on #sr-list, body.pick-on #track-list { paddin
 .listen-chip[hidden] { display: none; }
 .listen-chip::before {
   content: ''; width: 6px; height: 6px; border-radius: 50%;
-  background: #6ee7a8; box-shadow: 0 0 8px rgba(110, 231, 168, 0.9);
+  background: var(--ok); box-shadow: 0 0 8px color-mix(in srgb, var(--ok) 90%, transparent);
 }
 .listen-chip.is-solo { color: var(--muted); background: rgba(var(--ink-rgb), 0.05); border-color: var(--line); }
 .listen-chip.is-solo::before { background: var(--muted); box-shadow: none; }
@@ -1455,29 +1467,29 @@ body.pick-on #lib-list, body.pick-on #sr-list, body.pick-on #track-list { paddin
 .chat-chip, .chat-off {
   display: inline-flex; align-items: center; gap: 6px;
   padding: 2px 10px; border-radius: 999px; font-size: 12px; line-height: 1.6;
-  color: var(--info); background: rgba(138, 180, 255, 0.14);
-  border: 1px solid rgba(138, 180, 255, 0.45); cursor: pointer;
+  color: var(--info); background: color-mix(in srgb, var(--info) 14%, transparent);
+  border: 1px solid color-mix(in srgb, var(--info) 45%, transparent); cursor: pointer;
 }
-.chat-chip:hover, .chat-off:hover { background: rgba(138, 180, 255, 0.24); }
+.chat-chip:hover, .chat-off:hover { background: color-mix(in srgb, var(--info) 24%, transparent); }
 .chat-chip[hidden], .chat-off[hidden] { display: none; }
-.chat-chip.is-on { color: #fff; background: #3f6fd8; border-color: #6f9bff; box-shadow: 0 0 14px rgba(90, 140, 255, 0.45); }
+.chat-chip.is-on { color: var(--on-accent); background: var(--accent); border-color: color-mix(in srgb, var(--accent) 65%, var(--text)); box-shadow: 0 0 14px color-mix(in srgb, var(--accent) 45%, transparent); }
 .chat-off { color: var(--muted); border-color: var(--line); background: rgba(var(--ink-rgb), 0.05); }
 .chat-ico { position: relative; }
-.chat-ico.is-on { color: #8ab4ff; background: rgba(138, 180, 255, 0.16); border-color: rgba(138, 180, 255, 0.5); }
+.chat-ico.is-on { color: var(--info); background: color-mix(in srgb, var(--info) 16%, transparent); border-color: color-mix(in srgb, var(--info) 50%, transparent); }
 .chat-ico.has-chat .chat-dot { display: block; }
 .chat-dot {
   display: none; position: absolute; top: -3px; right: -3px;
   min-width: 14px; height: 14px; padding: 0 3px; border-radius: 999px;
-  background: #4f7ff0; color: #fff; font-size: 9px; line-height: 14px;
-  text-align: center; font-style: normal; box-shadow: 0 0 6px rgba(79, 127, 240, 0.8);
+  background: var(--accent); color: var(--on-accent); font-size: 9px; line-height: 14px;
+  text-align: center; font-style: normal; box-shadow: 0 0 6px color-mix(in srgb, var(--accent) 80%, transparent);
 }
 .watch-chip {
   display: inline-flex; align-items: center; gap: 6px;
   padding: 4px 10px; border-radius: 999px; font-size: 11.5px;
-  color: #9fd8b0; background: rgba(110, 231, 168, 0.08);
-  border: 1px solid rgba(110, 231, 168, 0.28);
+  color: var(--ok); background: color-mix(in srgb, var(--ok) 8%, transparent);
+  border: 1px solid color-mix(in srgb, var(--ok) 28%, transparent);
 }
-.watch-chip::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: #6ee7a8; }
+.watch-chip::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: var(--ok); }
 .watch-chip.is-off { color: var(--muted); border-color: var(--line); background: transparent; }
 .watch-chip.is-off::before { background: var(--muted); }
 .watch-chip[hidden] { display: none; }
@@ -1507,21 +1519,21 @@ body.pick-on #lib-list, body.pick-on #sr-list, body.pick-on #track-list { paddin
 .viz.viz-bands3 i { flex: 1; border-radius: 8px 8px 3px 3px; max-width: none; }
 .viz.viz-bands3 i::after {
   content: attr(data-label); position: absolute; bottom: 2px; left: 0; right: 0;
-  text-align: center; font-size: 10px; color: rgba(255, 255, 255, 0.6);
+  text-align: center; font-size: 10px; color: var(--fg-mid);
 }
 .viz.viz-bands3 i { position: relative; }
 
 /* ── v1.9.0 KTV 歌词 ─────────────────────────────── */
 .lyrics.is-ktv .lyric-line .k {
-  color: rgba(238, 241, 246, 0.42);
+  color: var(--fg-soft);
   transition: color 0.1s linear, text-shadow 0.12s linear;
 }
-.lyrics.is-ktv .lyric-line .k.is-sung { color: #fff; }
+.lyrics.is-ktv .lyric-line .k.is-sung { color: var(--text); }
 .lyrics.is-ktv .lyric-line.is-active .k.is-sung {
   color: var(--accent); text-shadow: 0 0 14px rgba(var(--accent-rgb), 0.55);
 }
 .lyrics.is-ktv .lyric-line.is-active .k.is-now {
-  color: #fff; text-shadow: 0 0 18px rgba(var(--accent-rgb), 0.85);
+  color: var(--accent); text-shadow: 0 0 18px color-mix(in srgb, var(--accent) 70%, transparent);
 }
 .lyrics.is-ktv .lyric-line.is-active { transform: scale(1.02); }
 .lyrics.is-ktv .lyric-line { letter-spacing: 0.01em; }
@@ -1586,7 +1598,7 @@ body.pick-on #lib-list, body.pick-on #sr-list, body.pick-on #track-list { paddin
 .viz.viz-neon canvas, .viz.viz-glow canvas, .viz-canvas {
   display: block; width: 100%; height: 100%; border-radius: 14px;
 }
-.viz.viz-glow { background: #0a0d12; }
+.viz.viz-glow { background: var(--bg); }
 
 /* v2.1.1：频谱不再单占一条横条，而是作为 #art 的背景层（在封面之下、光晕之上） */
 .art .viz.art-viz {
@@ -1603,7 +1615,7 @@ body.pick-on #lib-list, body.pick-on #sr-list, body.pick-on #track-list { paddin
 .fx-panel .fx-actions {
   position: sticky; bottom: -14px; z-index: 3;
   margin: 4px -16px -14px; padding: 10px 16px calc(10px + env(safe-area-inset-bottom));
-  background: linear-gradient(180deg, rgba(15, 17, 23, 0), rgba(15, 17, 23, 0.92) 38%, #0f1117 100%);
+  background: linear-gradient(180deg, transparent, color-mix(in srgb, var(--panel) 92%, transparent) 38%, var(--panel) 100%);
   backdrop-filter: blur(8px); border-top: 1px solid var(--line);
   display: flex; align-items: center; gap: 10px;
 }
@@ -1694,7 +1706,7 @@ main { position: relative; z-index: 1; }
   border-color: rgba(var(--ink-rgb), 0.22);
 }
 .modal-panel {
-  background: linear-gradient(180deg, #171c26, #10141c 60%, #0d1118);
+  background: linear-gradient(180deg, var(--panel), color-mix(in srgb, var(--panel) 70%, var(--bg)) 60%, var(--bg2));
   box-shadow: 0 50px 130px rgba(var(--shadow-rgb), 0.78), 0 0 0 1px rgba(var(--ink-rgb), 0.05) inset,
     0 0 70px rgba(var(--accent-rgb), 0.06);
 }
