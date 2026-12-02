@@ -13,10 +13,20 @@
 
   MPFX.boot = function (bridge) { B = bridge; };
 
-  const STYLES = ['neon', 'bars', 'mirror', 'dots', 'bands3'];
+  const STYLES = ['neon', 'scope', 'led', 'waterfall', 'radar', 'bars', 'mirror', 'dots', 'bands3'];
   const STYLE_LABEL = {
-    neon: '霓虹光晕', bars: '竖条', mirror: '镜像', dots: '圆点', bands3: '三段'
+    neon: '霓虹光晕', scope: '示波器（波形）', led: 'LED 峰值', waterfall: '频谱瀑布',
+    radar: '雷达扫描', bars: '竖条', mirror: '镜像', dots: '圆点', bands3: '三段'
   };
+  const EQ_PRESETS = {
+    '平坦': { low: 0, mid: 0, high: 0 },
+    '人声': { low: -1, mid: 3, high: 1 },
+    '低音增强': { low: 5, mid: 0, high: -2 },
+    '空气感': { low: 0, mid: 1, high: 4 },
+    '夜间': { low: -4, mid: 1, high: -2 }
+  };
+  const COLORS = ['amber', 'green', 'blue', 'white'];
+  const COLOR_LABEL = { amber: '琥珀（默认）', green: '荧光绿', blue: '电光蓝', white: '冷白' };
   const SPACE_LABEL = {
     off: '关闭（原声）', room: '录音棚', ktv: 'KTV', hall: '音乐厅',
     mall: '商场', square: '广场', stadium: '体育场'
@@ -52,6 +62,9 @@
       '<p class="tiny">' + esc(T('超过 100% 会经限制器，不会直接削波；跨域音源只能用原生音量（最高 100%）')) + '</p>' +
 
       '<div class="fx-sec"><h3>' + esc(T('均衡器 EQ')) + '</h3>' +
+      '<div class="fx-presets">' + Object.keys(EQ_PRESETS).map(function (k) {
+        return '<button class="btn ghost tiny-btn" type="button" data-eq-preset="' + k + '">' + esc(T(k)) + '</button>';
+      }).join('') + '</div>' +
       row(T('低频'), range('fx-eq-low', -12, 12, 0.5, eq.low, ' dB')) +
       row(T('中频'), range('fx-eq-mid', -12, 12, 0.5, eq.mid, ' dB')) +
       row(T('高频'), range('fx-eq-high', -12, 12, 0.5, eq.high, ' dB')) + '</div>' +
@@ -70,6 +83,10 @@
       row(T('空间音效'), '<select id="fx-space" class="select">' +
         Object.keys(SPACE_LABEL).map(function (k) {
           return '<option value="' + k + '"' + (S.space === k ? ' selected' : '') + '>' + esc(T(SPACE_LABEL[k])) + '</option>';
+        }).join('') + '</select>') +
+      row(T('频谱配色'), '<select id="fx-viz-color" class="select">' +
+        COLORS.map(function (k) {
+          return '<option value="' + k + '"' + (S.vizColor === k ? ' selected' : '') + '>' + esc(T(COLOR_LABEL[k])) + '</option>';
         }).join('') + '</select>') +
       row(T('频谱样式'), '<select id="fx-viz" class="select">' +
         STYLES.map(function (k) {
@@ -149,6 +166,14 @@
     if (space) space.addEventListener('change', function () {
       player.setSpace(this.value);
       B.saveSpace(this.value);
+    });
+    document.querySelectorAll('[data-eq-preset]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        const p = EQ_PRESETS[this.getAttribute('data-eq-preset')];
+        if (!p) return;
+        B.saveEQ(p);
+        MPFX.open();
+      });
     });
     const viz = $('fx-viz');
     if (viz) viz.addEventListener('change', function () {

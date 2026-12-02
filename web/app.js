@@ -75,6 +75,7 @@
     eq: LS.get('eq', { low: 0, mid: 0, high: 0 }),
     space: LS.get('space', 'off'),
     vizStyle: LS.get('vizStyle', 'neon'),
+    vizColor: LS.get('vizColor', 'amber'),
     fx: LS.get('fx', { upsample: true, loudness: true, comp: true, exciter: 45, gate: true, widen: 25 })
   };
   if (!S.listenCid) {
@@ -84,6 +85,7 @@
 
   const player = new window.MPPlay.Player($('video'));
   player.setupViz($('viz'), $('mini-viz'), S.vizStyle);
+  player.setVizColor(S.vizColor);
   player.setFx(S.fx);
   const LV = new L.LyricView($('lyrics'), { onSeek: function (t) { player.seekTo(t); } });
 
@@ -927,6 +929,90 @@
     player.setEQ(S.eq);
     player.setSpace(S.space);
     player.setVizStyle(S.vizStyle);
+    player.setVizColor(S.vizColor);
+  }
+
+  /* ── 波形进度条（v2.2.0）─────────────────────────
+     同源音源用 WebAudio 解码取峰值，画在进度条底下；跨域/过大直接跳过，
+     不阻塞播放，也不参与任何写操作。 */
+  const WAVE = { url: '', peaks: null, loading: false };
+
+  function paintSeekWave() {
+    const cv = $('seek-wave');
+    if (!cv) return;
+    const wrap = cv.parentElement;
+    if (!wrap) return;
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const w = Math.max(1, Math.round(wrap.clientWidth));
+    const h = Math.max(10, Math.round(wrap.clientHeight));
+    if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) {
+      cv.width = Math.round(w * dpr);
+      cv.height = Math.round(h * dpr);
+    }
+    const g = cv.getContext('2d');
+    if (!g) return;
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    g.clearRect(0, 0, w, h);
+    if (!WAVE.peaks || !WAVE.peaks.length) return;
+    const dur = (player.el && player.el.duration) || 0;
+    const cur = (player.el && player.el.currentTime) || 0;
+    const ratio = dur ? cur / dur : 0;
+    const bw = w / WAVE.peaks.length;
+    const mid = h / 2;
+    for (let i = 0; i < WAVE.peaks.length; i++) {
+      const p = WAVE.peaks[i];
+      const bh = Math.max(2, p * (h - 4));
+      const played = (i + 0.5) / WAVE.peaks.length <= ratio;
+      g.fillStyle = played ? 'rgba(255,138,64,0.95)' : 'rgba(255,255,255,0.22)';
+      g.fillRect(i * bw, mid - bh / 2, Math.max(1, bw - 1), bh);
+    }
+  }
+
+  async function loadSeekWave() {
+    WAVE.peaks = null;
+    paintSeekWave();
+    const el = player.el;
+    if (!el) return;
+    const url = el.currentSrc || el.src || '';
+    if (!url) return;
+    if (WAVE.url === url && WAVE.peaks) { paintSeekWave(); return; }
+    if (WAVE.loading) return;
+    const abs = new URL(url, location.href);
+    if (abs.origin !== location.origin) return;
+    WAVE.loading = true;
+    WAVE.url = url;
+    try {
+      const res = await fetch(url, { credentials: 'same-origin' });
+      if (!res.ok) throw new Error('http ' + res.status);
+      const buf = await res.arrayBuffer();
+      if (buf.byteLength > 60 * 1024 * 1024) throw new Error('too large');
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) throw new Error('no audio context');
+      const ac = new AC();
+      const audio = await ac.decodeAudioData(buf);
+      const ch = audio.getChannelData(0);
+      const n = 200;
+      const step = Math.max(1, Math.floor(ch.length / n));
+      const peaks = [];
+      for (let i = 0; i < n; i++) {
+        let peak = 0;
+        const start = i * step;
+        const end = Math.min(ch.length, start + step);
+        for (let j = start; j < end; j += 8) {
+          const v = Math.abs(ch[j]);
+          if (v > peak) peak = v;
+        }
+        peaks.push(peak);
+      }
+      const max = peaks.reduce(function (a, b) { return Math.max(a, b); }, 0) || 1;
+      WAVE.peaks = peaks.map(function (p) { return Math.min(1, p / max); });
+      ac.close && ac.close();
+      paintSeekWave();
+    } catch (e) {
+      WAVE.peaks = null;
+    } finally {
+      WAVE.loading = false;
+    }
   }
 
   function paintEQ() {
@@ -970,6 +1056,7 @@
     $('art-glow').style.backgroundImage = item.cover ? 'url("' + item.cover.replace(/"/g, '%22') + '")' : '';
 
     player.load(item, true);
+    setTimeout(loadSeekWave, 300);
     player.setVolume(player._volume);
     player.setRate(player._rate);
     applyAudioSettings();
@@ -1152,6 +1239,13 @@
     LS.set('vizStyle', style);
     player.setVizStyle(style);
     if ($('in-viz')) $('in-viz').value = style;
+  }
+  function setVizColor(color) {
+    S.vizColor = color || 'amber';
+    LS.set('vizColor', S.vizColor);
+    player.setVizColor(S.vizColor);
+    if ($('in-viz-color')) $('in-viz-color').value = S.vizColor;
+    if ($('fx-viz-color')) $('fx-viz-color').value = S.vizColor;
   }
 
   function renderFxSettings() {
@@ -2600,7 +2694,7 @@
     // 频谱双击：循环切换样式（霓虹 → 竖条 → 镜像 → 圆点 → 三段）
     const cycleViz = function (ev) {
       ev.preventDefault();
-      const list = ['neon', 'bars', 'mirror', 'dots', 'bands3'];
+      const list = ['neon', 'scope', 'led', 'waterfall', 'radar', 'bars', 'mirror', 'dots', 'bands3'];
       const i = list.indexOf(S.vizStyle);
       const next = list[(i + 1) % list.length];
       setVizStyle(next);
@@ -2776,6 +2870,10 @@
     if ($('in-viz')) {
       $('in-viz').value = S.vizStyle;
       $('in-viz').addEventListener('change', function () { setVizStyle(this.value); });
+    }
+    if ($('in-viz-color')) {
+      $('in-viz-color').value = S.vizColor;
+      $('in-viz-color').addEventListener('change', function () { setVizColor(this.value); });
     }
     // 音质增强卡片（与弹出面板共享同一份状态）
     renderFxSettings();
@@ -3157,8 +3255,16 @@
       api('/api/config', { method: 'POST', body: { language: v === 'zh' ? 'zh-CN' : 'en' } }).catch(function () {});
       I18N.localizeDOM(document.body);
       $('lang-select').value = v;
-      // 动态文案散在各渲染函数里，刷新一次最稳
-      setTimeout(function () { location.reload(); }, 60);
+      // 不重载页面：保住当前播放、队列与进度，只把当前视图的动态文案重画一遍
+      renderMini();
+      if (S.view === 'library') renderLibrary();
+      if (S.view === 'settings') { renderSettings(); renderFxSettings(); }
+      if (S.view === 'playlist' && window.MPList) window.MPList.render();
+      if (S.view === 'playlists' && window.MPList) window.MPList.render();
+      if (S.view === 'favorites' && window.MPFav) window.MPFav.render();
+      if (S.current) { renderBadges(S.current, LV.doc || null, S.lyricSource || ''); }
+      if (typeof updateNowLyric === 'function') updateNowLyric();
+      toast(v === 'zh' ? '语言已切换：中文' : 'Language switched: English');
     });
 
     const authGo = $('auth-banner-go');
@@ -3358,6 +3464,7 @@
     if (langSel) langSel.value = S.lang;
     measureBars();
     bind();
+    setInterval(paintSeekWave, 700);
     // 播放列表模块：注入它需要的少数几个能力，避免两个文件互相引用内部函数
     if (window.MPList) {
       window.MPList.boot({
@@ -3393,7 +3500,8 @@
         saveEQ: saveEQ,
         saveSpace: saveSpace,
         saveVolume: function (v) { LS.set('volume', v); syncVolumeUI(); },
-        setVizStyle: setVizStyle
+        setVizStyle: setVizStyle,
+        setVizColor: setVizColor
       });
     }
 

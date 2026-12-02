@@ -619,6 +619,291 @@
   }
 
   /* 频谱数据源：一个页面只建一份，首次真正需要时才建 AudioContext */
+  /* ── Phosphor 风格频谱（v2.2.0，借鉴 phosphor 的 CRT 示波器/瀑布/雷达）──
+     scope：真·时域波形（余辉拖尾 + 网格）
+     led：14 段 LED 柱 + 峰值保持
+     waterfall：滚动频谱瀑布
+     radar：圆形频谱 + 扫描线
+     颜色取自 phosphor 的荧光配色（amber / green / blue / white）。 */
+  const VIZ_PALETTES = {
+    amber: { main: '#ffb000', bright: '#ffe066', dim: 'rgba(255, 176, 0, 0.32)' },
+    green: { main: '#33ff66', bright: '#c8ffd6', dim: 'rgba(51, 255, 102, 0.30)' },
+    blue: { main: '#55a8ff', bright: '#d8efff', dim: 'rgba(85, 168, 255, 0.30)' },
+    white: { main: '#dfe9ff', bright: '#ffffff', dim: 'rgba(223, 233, 255, 0.26)' }
+  };
+
+  function Phosphor(el, n, style) {
+    this.el = el;
+    this.n = n;
+    this.style = style || 'scope';
+    this.palette = VIZ_PALETTES.amber;
+    this.playing = false;
+    this.fake = false;
+    this.raf = 0;
+    this.t0 = 0;
+    this.hist = [];
+    this.peaks = new Array(16).fill(0);
+    this.sweep = 0;
+    el.hidden = true;
+    el.className = el.className.replace(/\s*viz-(bars|mirror|dots|bands3|neon)/g, '') + ' viz-glow viz-' + this.style;
+    const cv = document.createElement('canvas');
+    cv.className = 'viz-canvas';
+    el.innerHTML = '';
+    el.appendChild(cv);
+    this.cv = cv;
+    this.g = cv.getContext('2d');
+    this.resize();
+    const self = this;
+    if (global.ResizeObserver) {
+      this.ro = new ResizeObserver(function () { self.resize(); });
+      this.ro.observe(el);
+    }
+  }
+
+  /* 对数分带：把 0..255 的频域数据压成 n 个 0..1 的带，低频更敏感 */
+  Phosphor.prototype.bands = function (n, levels) {
+    const lv = levels || [];
+    // Spectrum.loop 已经把频域压成 48 个 0..1 的对数带，直接复用，别再二次/255
+    if (lv.length === 48) return lv.map(function (v) { return Math.min(1, v * 1.15); });
+    const top = Math.max(2, Math.floor((lv.length || 1) * 0.55));
+    const out = [];
+    for (let i = 0; i < n; i++) {
+      const lo = Math.floor(Math.pow(top, i / n)) - (i ? 1 : 0);
+      const hi = Math.max(lo + 1, Math.floor(Math.pow(top, (i + 1) / n)));
+      let sum = 0, c = 0;
+      for (let j = Math.max(0, lo); j < hi && j < lv.length; j++) { sum += lv[j]; c++; }
+      out.push(c ? (sum / c) / 255 : 0);
+    }
+    return out;
+  };
+  Phosphor.prototype.resize = function () {
+    const r = this.el.getBoundingClientRect();
+    const dpr = Math.min(2, global.devicePixelRatio || 1);
+    const w = Math.max(80, Math.round(r.width));
+    const h = Math.max(40, Math.round(r.height));
+    this.w = w; this.h = h;
+    this.cv.width = Math.round(w * dpr);
+    this.cv.height = Math.round(h * dpr);
+    this.g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  };
+
+  Phosphor.prototype.setStyle = function (style) { this.style = style || 'scope'; };
+  Phosphor.prototype.setColor = function (name) {
+    this.palette = VIZ_PALETTES[name] || VIZ_PALETTES.amber;
+    this.clear();
+  };
+  Phosphor.prototype.setVisible = function (v) {
+    this.el.hidden = !v;
+    if (v && this.playing && this.fake) this.startFake();
+  };
+  Phosphor.prototype.setPlaying = function (p) {
+    this.playing = !!p;
+    if (this.playing && this.fake) this.startFake();
+  };
+  Phosphor.prototype.setFake = function (f) {
+    this.fake = !!f;
+    if (this.fake && this.playing) this.startFake();
+  };
+  Phosphor.prototype.clear = function () {
+    this.hist = [];
+    if (this.g) this.g.clearRect(0, 0, this.w, this.h);
+  };
+  Phosphor.prototype.startFake = function () {
+    const self = this;
+    if (this.raf) return;
+    const loop = function (t) {
+      if (!self.fake || !self.playing || self.el.hidden) { self.raf = 0; return; }
+      self.raf = requestAnimationFrame(loop);
+      const ph = t / 1000;
+      const lv = new Array(self.n);
+      for (let i = 0; i < self.n; i++) lv[i] = 0.05 + 0.25 * Math.abs(Math.sin(ph * 2.2 + i * 0.35)) * (0.6 + 0.4 * Math.sin(ph * 0.7));
+      self.draw(lv);
+    };
+    this.raf = requestAnimationFrame(loop);
+  };
+
+  function paletteFor(p) { return p || VIZ_PALETTES.amber; }
+
+  Phosphor.prototype.draw = function (levels, timeData) {
+    const g = this.g;
+    if (!g) return;
+    const w = this.w, h = this.h, P = paletteFor(this.palette);
+    g.clearRect(0, 0, w, h);
+    g.fillStyle = 'rgba(8, 10, 14, 0.55)';
+    g.fillRect(0, 0, w, h);
+
+    if (this.style === 'scope') this.drawScope(g, w, h, P, timeData, levels);
+    else if (this.style === 'led') this.drawLED(g, w, h, P, levels);
+    else if (this.style === 'waterfall') this.drawWaterfall(g, w, h, P, levels);
+    else this.drawRadar(g, w, h, P, levels);
+
+    // CRT 扫描线 + 暗角，来自 phosphor 的玻璃质感
+    g.save();
+    g.globalAlpha = 0.12;
+    g.fillStyle = '#000';
+    for (let y = 0; y < h; y += 4) g.fillRect(0, y, w, 1);
+    g.restore();
+
+    // 四角刻度
+    g.save();
+    g.globalAlpha = 0.35;
+    g.strokeStyle = P.main;
+    g.lineWidth = 1;
+    const tk = 10;
+    [[0,0,1,1],[w,0,-1,1],[0,h,1,-1],[w,h,-1,-1]].forEach(function (c) {
+      g.beginPath();
+      g.moveTo(c[0] + c[2] * tk, c[1] + c[3]);
+      g.lineTo(c[0] + c[2] * 0.5, c[1] + c[3] * 0.5);
+      g.lineTo(c[0] + c[2], c[1] + c[3] * tk);
+      g.stroke();
+    });
+    g.restore();
+  };
+
+  Phosphor.prototype.drawScope = function (g, w, h, P, timeData, levels) {
+    // 网格
+    g.save();
+    g.strokeStyle = P.dim;
+    g.lineWidth = 1;
+    for (let x = 0; x <= w; x += w / 8) { g.beginPath(); g.moveTo(x, 0); g.lineTo(x, h); g.stroke(); }
+    for (let y = 0; y <= h; y += h / 4) { g.beginPath(); g.moveTo(0, y); g.lineTo(w, y); g.stroke(); }
+    g.restore();
+
+    const pts = [];
+    const n = 220;
+    if (timeData && timeData.length) {
+      for (let i = 0; i < n; i++) {
+        const k = Math.floor(i / n * timeData.length);
+        pts.push((timeData[k] / 128.0) - 1);
+      }
+    } else {
+      const lv = levels || [];
+      for (let i = 0; i < n; i++) {
+        const a = lv.length ? lv[Math.floor(i / n * lv.length)] : 0.1;
+        pts.push(Math.sin(i / n * Math.PI * 8 + performance.now() / 600) * (0.2 + a * 1.4));
+      }
+    }
+    let amp = 0;
+    for (let i = 0; i < pts.length; i++) amp = Math.max(amp, Math.abs(pts[i]));
+    const cy = h * 0.52, scale = h * 0.36 * (1 + Math.min(0.5, amp));
+
+    // 余辉：先叠一层半透明旧帧
+    g.save();
+    g.globalAlpha = 0.55;
+    g.strokeStyle = P.main;
+    g.lineWidth = 6;
+    g.beginPath();
+    pts.forEach(function (v, i) {
+      const x = i / (pts.length - 1) * w;
+      const y = cy - v * scale;
+      if (i === 0) g.moveTo(x, y); else g.lineTo(x, y);
+    });
+    g.stroke();
+    g.restore();
+
+    g.save();
+    g.strokeStyle = P.bright;
+    g.lineWidth = 1.6;
+    g.shadowColor = P.main;
+    g.shadowBlur = 12;
+    g.beginPath();
+    pts.forEach(function (v, i) {
+      const x = i / (pts.length - 1) * w;
+      const y = cy - v * scale;
+      if (i === 0) g.moveTo(x, y); else g.lineTo(x, y);
+    });
+    g.stroke();
+    g.restore();
+
+    g.fillStyle = P.dim;
+    g.font = '10px ui-monospace, monospace';
+    g.fillText('TIME / 20ms', 8, 14);
+  };
+
+  Phosphor.prototype.drawLED = function (g, w, h, P, levels) {
+    const bands = 16, segs = 16;
+    const gap = 3, bw = (w - gap * (bands - 1)) / bands;
+    const vals = this.bands(bands, levels);
+    for (let i = 0; i < bands; i++) {
+      const v = vals[i];
+      this.peaks[i] = Math.max(v, this.peaks[i] * 0.92);
+      const lit = Math.floor(v * segs);
+      const segH = (h - 18) / segs;
+      for (let k = 0; k < segs; k++) {
+        const y = h - 10 - (k + 1) * segH;
+        const on = k < lit;
+        const hot = k >= segs - 3;
+        g.globalAlpha = on ? 0.95 : 0.10;
+        g.fillStyle = on ? (hot ? P.bright : P.main) : P.dim;
+        g.fillRect(i * (bw + gap), y + 1, bw, Math.max(2, segH - 2));
+      }
+      g.globalAlpha = 0.8;
+      g.fillStyle = P.bright;
+      g.fillRect(i * (bw + gap), h - 10 - this.peaks[i] * (h - 18) - 2, bw, 2);
+    }
+    g.globalAlpha = 1;
+  };
+
+  Phosphor.prototype.drawWaterfall = function (g, w, h, P, levels) {
+    const bands = 32;
+    const row = this.bands(bands, levels);
+    this.hist.unshift(row);
+    if (this.hist.length > 90) this.hist.pop();
+    const rh = h / this.hist.length, cw = w / bands;
+    for (let r = 0; r < this.hist.length; r++) {
+      const a = 1 - r / this.hist.length;
+      for (let i = 0; i < bands; i++) {
+        const v = this.hist[r][i];
+        g.globalAlpha = 0.18 + v * 0.72 * (0.5 + a * 0.5);
+        g.fillStyle = v > 0.55 ? P.bright : P.main;
+        g.fillRect(i * cw, r * rh, cw - 0.5, rh);
+      }
+    }
+    g.globalAlpha = 1;
+  };
+
+  Phosphor.prototype.drawRadar = function (g, w, h, P, levels) {
+    const cx = w / 2, cy = h / 2, R = Math.min(w, h) * 0.98;
+    const lv = levels || [];
+    g.save();
+    g.translate(cx, cy);
+    g.strokeStyle = P.dim;
+    for (let k = 1; k <= 4; k++) {
+      g.beginPath(); g.arc(0, 0, R * k / 4, 0, Math.PI * 2); g.stroke();
+    }
+    g.beginPath();
+    g.moveTo(-R, 0); g.lineTo(R, 0); g.moveTo(0, -R); g.lineTo(0, R);
+    g.stroke();
+    g.restore();
+
+    const n = 48;
+    const vals = this.bands(n, levels);
+    g.save();
+    g.translate(cx, cy);
+    for (let i = 0; i < n; i++) {
+      const a = -Math.PI / 2 + i / n * Math.PI * 2;
+      const v = Math.max(0.03, vals[i]);
+      const len = R * (0.16 + v * 0.8);
+      g.strokeStyle = v > 0.5 ? P.bright : P.main;
+      g.globalAlpha = 0.5 + v * 0.5;
+      g.lineWidth = Math.max(2, R * 0.03);
+      g.beginPath();
+      g.moveTo(Math.cos(a) * R * 0.08, Math.sin(a) * R * 0.08);
+      g.lineTo(Math.cos(a) * len, Math.sin(a) * len);
+      g.stroke();
+    }
+    // 扫描线
+    this.sweep = ((this.sweep || 0) + 1) % 360;
+    g.globalAlpha = 0.18;
+    g.fillStyle = P.main;
+    g.beginPath();
+    g.moveTo(0, 0);
+    g.arc(0, 0, R, (this.sweep - 8) * Math.PI / 180, this.sweep * Math.PI / 180);
+    g.closePath();
+    g.fill();
+    g.restore();
+  };
+
   function Spectrum(player) {
     this.player = player;
     this.levels = new Array(VIZ_N).fill(0);
@@ -644,13 +929,23 @@
     this.bars = [];
     const main = this.slots.main;
     if (main) {
-      const r = style === 'neon' ? new Neon(main, VIZ_N) : new Bars(main, VIZ_N, style);
+      let r;
+      if (style === 'neon') r = new Neon(main, VIZ_N);
+      else if (style === 'scope' || style === 'led' || style === 'waterfall' || style === 'radar') r = new Phosphor(main, VIZ_N, style);
+      else r = new Bars(main, VIZ_N, style);
+      if (r.setColor) r.setColor(this.color || 'amber');
       this.bars.push(r);
     }
     if (this.slots.mini) {
       const r = new Bars(this.slots.mini, 12, style === 'bands3' ? 'bands3' : 'bars');
       this.bars.push(r);
     }
+  };
+
+  Spectrum.prototype.setColor = function (name) {
+    this.color = name || 'amber';
+    this.bars.forEach(function (r) { if (r.setColor) r.setColor(this.color); }, this);
+    if (this.playing) this.bars.forEach(function (r) { r.draw(this.levels, this.timeData); }, this);
   };
 
   Spectrum.prototype.setStyle = function (style) {
@@ -795,13 +1090,16 @@
       const an = self.analyser;
       if (!an || !self.data) return;
       an.getByteFrequencyData(self.data);
+      if (!self.timeData || self.timeData.length !== an.fftSize) self.timeData = new Uint8Array(an.fftSize);
+      an.getByteTimeDomainData(self.timeData);
       const bins = self.data.length;
       // 对数频带：48 格覆盖 20Hz–约 12kHz，而不是把绝大多数格子浪费在没能量的高频
       const fMax = Math.max(8, Math.min(bins - 1, Math.round(bins * 0.55)));
       let peak = 0;
       for (let i = 0; i < VIZ_N; i++) {
-        const lo = Math.floor(Math.pow(fMax, i / VIZ_N));
-        const hi = Math.max(lo + 1, Math.floor(Math.pow(fMax, (i + 1) / VIZ_N)));
+        // 1.5 次幂：低频带窄、高频带宽，既不会几十格挤在 bin1，也不会丢掉高频
+        const lo = Math.floor(fMax * Math.pow(i / VIZ_N, 1.5));
+        const hi = Math.max(lo + 1, Math.floor(fMax * Math.pow((i + 1) / VIZ_N, 1.5)));
         let sum = 0, c = 0;
         for (let j = lo; j < hi; j++) { sum += self.data[j]; c++; }
         let v = c ? sum / c / 255 : 0;
@@ -810,7 +1108,7 @@
         const prev = self.levels[i];
         self.levels[i] = v > prev ? v : prev * 0.86; // 上升快、下落慢
       }
-      self.bars.forEach(function (r) { r.draw(self.levels); });
+      self.bars.forEach(function (r) { r.draw(self.levels, self.timeData); });
       // 连续 5 秒完全没有信号（多半是解码拿不到数据），退回装饰动画
       if (peak < 0.004) {
         if (++self.silent > 300) self.toFake();
@@ -1198,6 +1496,11 @@
   Player.prototype.setVizStyle = function (style) {
     if (!this.spectrum) return;
     this.spectrum.setStyle(style);
+  };
+
+  Player.prototype.setVizColor = function (name) {
+    if (!this.spectrum) return;
+    this.spectrum.setColor(name);
   };
 
   M.Neon = Neon;
