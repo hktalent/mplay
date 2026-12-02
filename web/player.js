@@ -372,6 +372,7 @@
   function Neon(el, n) {
     this.el = el;
     this.n = n;
+    this.transparent = el.classList.contains('art-viz');
     this.style = 'neon';
     this.peaks = new Array(n).fill(0);
     this.levels = new Array(n).fill(0);
@@ -468,10 +469,18 @@
     const w = this.w, h = this.h;
     if (!w || !h) { this.resize(); return; }
     const n = this.n;
-    // 拖尾：半透明覆盖，而不是整屏清空，移动看起来更顺
+    // 拖尾：半透明覆盖，而不是整屏清空，移动看起来更顺。
+    // 作为 #art 背景时用 destination-out 淡出旧像素，保持画布透明，别糊住封面。
+    if (this.transparent) {
+      g.globalCompositeOperation = 'destination-out';
+      g.fillStyle = 'rgba(0, 0, 0, 0.16)';
+      g.fillRect(0, 0, w, h);
+    } else {
+      g.globalCompositeOperation = 'source-over';
+      g.fillStyle = 'rgba(9, 10, 14, 0.16)';
+      g.fillRect(0, 0, w, h);
+    }
     g.globalCompositeOperation = 'source-over';
-    g.fillStyle = 'rgba(9, 10, 14, 0.16)';
-    g.fillRect(0, 0, w, h);
 
     let avg = 0;
     for (let i = 0; i < n; i++) avg += levels[i] || 0;
@@ -787,11 +796,12 @@
       if (!an || !self.data) return;
       an.getByteFrequencyData(self.data);
       const bins = self.data.length;
+      // 对数频带：48 格覆盖 20Hz–约 12kHz，而不是把绝大多数格子浪费在没能量的高频
+      const fMax = Math.max(8, Math.min(bins - 1, Math.round(bins * 0.55)));
       let peak = 0;
       for (let i = 0; i < VIZ_N; i++) {
-        // 低频占更多格子（人耳对低频更敏感，视觉上也更像频谱）
-        const lo = Math.floor(Math.pow(i / VIZ_N, 1.7) * bins);
-        const hi = Math.min(bins, Math.max(lo + 1, Math.floor(Math.pow((i + 1) / VIZ_N, 1.7) * bins)));
+        const lo = Math.floor(Math.pow(fMax, i / VIZ_N));
+        const hi = Math.max(lo + 1, Math.floor(Math.pow(fMax, (i + 1) / VIZ_N)));
         let sum = 0, c = 0;
         for (let j = lo; j < hi; j++) { sum += self.data[j]; c++; }
         let v = c ? sum / c / 255 : 0;

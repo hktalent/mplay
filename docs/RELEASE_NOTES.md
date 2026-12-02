@@ -1,3 +1,30 @@
+## v2.1.2 · 瓦片配色修复 + 频谱移入封面背景 + 面板底部按钮常驻
+
+### 改了什么
+- 统计瓦片：`.tile` 显式写死深色底（`#13161e`）与高对比文字（`#e8edf6 / #b3bccb / #f2f5fa`），
+  `.tile-main`/`.tile-play` 都加了 `appearance:none`、`background-color`、`font:inherit`，
+  盖掉不同 webview 里 button 的 UA 白底；▶ 底色 `#1b1f29`、图标橙色 `#ffb37a`。
+- 瓦片点击改成事件委托（`#lib-tiles` 上一个 click）：点 ▶、点 ▶ 里的 SVG 或按钮边缘都能命中；
+  点 ▶ 不再触发筛选。慢网时 450ms 后给「正在载入集合…」提示，失败走 toastErr，不再静默。
+- 频谱改成 `#art` 的背景层：`#viz` 从播放条下方移进 `.art` 内（`.art-viz`，绝对铺满、
+  `mix-blend-mode:screen`、opacity 0.66），Neon 画布改为透明拖尾（`destination-out`），
+  封面、标题、光晕都还在上层；视频播放时整层隐藏。
+- 频带映射由 `i^1.7` 改成对数频带（20Hz–约 12kHz），48 根柱子铺满整个宽度，
+  不再挤在左侧低频区。
+- 「音效与频谱」面板底部「恢复默认 / 完成」加了 `.fx-actions`：`position:sticky; bottom:0`，
+  长面板滚到任何位置都贴底可见（带毛玻璃与安全区内边距）。
+
+### 验证
+- 真实 Chrome：瓦片计算样式 `backgroundColor` 为 `rgba(0,0,0,0)`（main）与 `rgb(27,31,41)`（play），
+  文字 `rgb(232,237,246)`；点 ▶ 内 SVG 起播成功（toast `Playing collection: Audio · 4 tracks`）。
+- 频谱：`#art` 包含 `#viz`，canvas 784×460，播放中 `hidden:false`；桌面与 390×844 下背景柱子铺满宽度。
+- 面板滚到 200/到底时 `#fx-done` 的 y 恒在视口底部（桌面 754/900，移动 704/844）。
+- `go build ./...`、`go test ./...`、`node --check` 全过。
+
+### 已知限制
+- 频谱是真实音频数据的视觉化，极安静的频段仍会留空；不想看可切回其他样式或关闭动效。
+- 桌面壳若缓存了旧前端，需要重启一次 mplay 才会看到新样式（静态资源是 `no-cache` 重验证）。
+
 ## v2.1.1 · 统计瓦片一键连播 + 酷我后台爬虫分片库
 
 ### 改了什么

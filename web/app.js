@@ -1495,14 +1495,17 @@
     params.set('filter', filter || 'all');
     params.set('limit', '300');
     if (S.sort) params.set('sort', S.sort);
+    // 慢网下先给个反馈，避免「点了没反应」的错觉
+    const slow = setTimeout(function () { toast(T('正在载入集合…')); }, 450);
     try {
       const data = await api('/api/library?' + params.toString());
+      clearTimeout(slow);
       const items = (data && data.items) || [];
       if (!items.length) { toast(T('这个集合里还没有歌')); return; }
       const queue = items.map(itemFromEntry);
       playItem(queue[0], queue, 0);
       toast(T('播放集合：') + (label ? T(label) : '') + T(' · ') + queue.length + T(' 首'));
-    } catch (e) { toastErr(e); }
+    } catch (e) { clearTimeout(slow); toastErr(e); }
   }
 
   // 直接播一条曲库里已有的条目（搜索页不依赖曲库页的 S.lib.items）。
@@ -2450,15 +2453,21 @@
     $$('#lib-filters .chip').forEach(function (c) {
       c.addEventListener('click', function () { applyFilter(c.dataset.filter); });
     });
-    $$('#lib-tiles .tile-main').forEach(function (t) {
-      t.addEventListener('click', function () { applyFilter(t.dataset.filter); });
-    });
-    $$('#lib-tiles .tile-play').forEach(function (b) {
-      b.addEventListener('click', function (ev) {
-        ev.stopPropagation();
-        playCollection(b.dataset.play, b.dataset.collection);
+    // 用事件委托：点 ▶、点 ▶ 里的 svg、点到按钮边缘都能命中，不再依赖逐个绑定
+    const tiles = $('lib-tiles');
+    if (tiles) {
+      tiles.addEventListener('click', function (ev) {
+        const play = ev.target.closest ? ev.target.closest('.tile-play') : null;
+        if (play) {
+          ev.preventDefault();
+          ev.stopPropagation();
+          playCollection(play.dataset.play, play.dataset.collection);
+          return;
+        }
+        const main = ev.target.closest ? ev.target.closest('.tile-main') : null;
+        if (main) applyFilter(main.dataset.filter);
       });
-    });
+    }
 
     // 滚动到接近底部自动加载下一页（曲库上千条时不用一直点按钮）
     let scrollBusy = false;

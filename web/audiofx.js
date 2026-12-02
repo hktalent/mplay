@@ -78,7 +78,7 @@
       '<p class="tiny">' + esc(T('频谱上双击也能循环切换样式')) + '</p>' +
       '</div>' +
 
-      '<div class="row end"><button class="btn ghost" id="fx-reset" type="button">' + esc(T('恢复默认')) +
+      '<div class="row end fx-actions"><button class="btn ghost" id="fx-reset" type="button">' + esc(T('恢复默认')) +
       '</button><button class="btn" id="fx-done" type="button">' + esc(T('完成')) + '</button></div>' +
       '</div>';
 

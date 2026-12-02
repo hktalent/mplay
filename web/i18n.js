@@ -633,6 +633,7 @@
     ["已恢复默认音效", "Sound settings reset"],
     ["播放集合：", "Playing collection: "],
     ["这个集合里还没有歌", "This collection is empty"],
+    ["正在载入集合…", "Loading collection…"],
     ["按当前筛选播放这个集合", "Play this collection with the current filter"],
     ["播放全部音频", "Play all audio"],
     ["播放全部有歌词的音频", "Play all audio with lyrics"],
