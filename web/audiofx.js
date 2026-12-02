@@ -1,0 +1,179 @@
+/* mplay · 音效与频谱面板（v2.1.0）
+ *
+ * 播放器上的 EQ 按钮弹出这一层：全部是「全局」参数（跟着这台设备走，
+ * 不跟单曲走），所以和设置页里的音效卡片共用同一份状态与同一个应用函数。
+ * 面板每次打开都从当前状态重建，避免两份 UI 各存一个过期值。
+ */
+(function (global) {
+  'use strict';
+  const MPFX = (global.MPFX = global.MPFX || {});
+  let B = null;
+  const T = function (s) { return B ? B.T(s) : s; };
+  const esc = function (s) { return B ? B.esc(s) : String(s == null ? '' : s); };
+
+  MPFX.boot = function (bridge) { B = bridge; };
+
+  const STYLES = ['neon', 'bars', 'mirror', 'dots', 'bands3'];
+  const STYLE_LABEL = {
+    neon: '霓虹光晕', bars: '竖条', mirror: '镜像', dots: '圆点', bands3: '三段'
+  };
+  const SPACE_LABEL = {
+    off: '关闭（原声）', room: '录音棚', ktv: 'KTV', hall: '音乐厅',
+    mall: '商场', square: '广场', stadium: '体育场'
+  };
+
+  function row(label, control) {
+    return '<div class="field-row fx-row"><label>' + esc(label) + '</label>' + control + '</div>';
+  }
+
+  function range(id, min, max, step, val, unit) {
+    return '<span class="fx-range"><input type="range" id="' + id + '" min="' + min + '" max="' + max +
+      '" step="' + step + '" value="' + val + '"><b id="' + id + '-num">' + val + (unit || '') + '</b></span>';
+  }
+
+  function sw(id, on) {
+    return '<label class="switch"><input type="checkbox" id="' + id + '"' + (on ? ' checked' : '') +
+      '><i></i></label>';
+  }
+
+  MPFX.open = function () {
+    const S = B.state();
+    const fx = B.player().getFx ? B.player().getFx() : (S.fx || {});
+    const lufs = B.player().getLufs ? B.player().getLufs() : 0;
+    const vol = Math.round((B.player()._volume || 0) * 100);
+    const eq = S.eq || { low: 0, mid: 0, high: 0 };
+    const html =
+      '<div class="fx-panel">' +
+      '<div class="fx-meter"><span class="fx-meter-label">' + esc(T('当前响度')) + '</span>' +
+      '<b id="fx-lufs">' + (lufs > -60 && lufs !== 0 ? lufs.toFixed(1) : '—') + '</b><span class="tiny">LUFS · ' +
+      esc(T('目标 -16')) + '</span></div>' +
+
+      row(T('主音量（100% 以上为增益）'), range('fx-vol', 0, 500, 5, vol, '%')) +
+      '<p class="tiny">' + esc(T('超过 100% 会经限制器，不会直接削波；跨域音源只能用原生音量（最高 100%）')) + '</p>' +
+
+      '<div class="fx-sec"><h3>' + esc(T('均衡器 EQ')) + '</h3>' +
+      row(T('低频'), range('fx-eq-low', -12, 12, 0.5, eq.low, ' dB')) +
+      row(T('中频'), range('fx-eq-mid', -12, 12, 0.5, eq.mid, ' dB')) +
+      row(T('高频'), range('fx-eq-high', -12, 12, 0.5, eq.high, ' dB')) + '</div>' +
+
+      '<div class="fx-sec"><h3>' + esc(T('音质增强')) + '</h3>' +
+      row(T('超采样 / 升采样（推荐）'), sw('fx-up', fx.upsample !== false)) +
+      '<p class="tiny">' + esc(T('48kHz 上下文 + 4× 过采样激励器：不增加信息，但让后续滤波与限幅少混叠')) + '</p>' +
+      row(T('响度归一化（LUFS）'), sw('fx-loud', fx.loudness !== false)) +
+      row(T('多段压缩（低/中/高）'), sw('fx-comp', fx.comp !== false)) +
+      row(T('噪声门（压制编码底噪）'), sw('fx-gate', fx.gate !== false)) +
+      row(T('高清激励器（空气感）'), range('fx-exciter', 0, 100, 1, fx.exciter || 0, '%')) +
+      row(T('立体声拓宽（耳机）'), range('fx-widen', 0, 100, 1, fx.widen || 0, '%')) +
+      '</div>' +
+
+      '<div class="fx-sec"><h3>' + esc(T('空间与频谱')) + '</h3>' +
+      row(T('空间音效'), '<select id="fx-space" class="select">' +
+        Object.keys(SPACE_LABEL).map(function (k) {
+          return '<option value="' + k + '"' + (S.space === k ? ' selected' : '') + '>' + esc(T(SPACE_LABEL[k])) + '</option>';
+        }).join('') + '</select>') +
+      row(T('频谱样式'), '<select id="fx-viz" class="select">' +
+        STYLES.map(function (k) {
+          return '<option value="' + k + '"' + (S.vizStyle === k ? ' selected' : '') + '>' + esc(T(STYLE_LABEL[k])) + '</option>';
+        }).join('') + '</select>') +
+      '<p class="tiny">' + esc(T('频谱上双击也能循环切换样式')) + '</p>' +
+      '</div>' +
+
+      '<div class="row end"><button class="btn ghost" id="fx-reset" type="button">' + esc(T('恢复默认')) +
+      '</button><button class="btn" id="fx-done" type="button">' + esc(T('完成')) + '</button></div>' +
+      '</div>';
+
+    B.openModal(T('音效与频谱'), html);
+    bind();
+    MPFX._timer = setInterval(function () {
+      const el = document.getElementById('fx-lufs');
+      if (!el) { clearInterval(MPFX._timer); return; }
+      const l = B.player().getLufs ? B.player().getLufs() : 0;
+      el.textContent = l > -60 && l !== 0 ? l.toFixed(1) : '—';
+    }, 400);
+  };
+
+  function bind() {
+    const $ = function (id) { return document.getElementById(id); };
+    const player = B.player();
+
+    const vol = $('fx-vol');
+    if (vol) vol.addEventListener('input', function () {
+      const v = Number(this.value) / 100;
+      player.setVolume(v);
+      B.saveVolume(v);
+      $('fx-vol-num').textContent = this.value + '%';
+    });
+
+    ['low', 'mid', 'high'].forEach(function (band) {
+      const el = $('fx-eq-' + band);
+      if (!el) return;
+      el.addEventListener('input', function () {
+        const eq = Object.assign({ low: 0, mid: 0, high: 0 }, B.state().eq);
+        eq[band] = Number(this.value);
+        player.setEQ(eq);
+        B.saveEQ(eq);
+        $('fx-eq-' + band + '-num').textContent = this.value + ' dB';
+      });
+    });
+
+    const toggle = function (id, key) {
+      const el = $(id);
+      if (!el) return;
+      el.addEventListener('change', function () {
+        const fx = Object.assign({}, player.getFx(), { [key]: !!el.checked });
+        player.setFx(fx);
+        B.saveFx(fx);
+      });
+    };
+    toggle('fx-up', 'upsample');
+    toggle('fx-loud', 'loudness');
+    toggle('fx-comp', 'comp');
+    toggle('fx-gate', 'gate');
+
+    const exc = $('fx-exciter');
+    if (exc) exc.addEventListener('input', function () {
+      const fx = Object.assign({}, player.getFx(), { exciter: Number(this.value) });
+      player.setFx(fx);
+      B.saveFx(fx);
+      $('fx-exciter-num').textContent = this.value + '%';
+    });
+    const wid = $('fx-widen');
+    if (wid) wid.addEventListener('input', function () {
+      const fx = Object.assign({}, player.getFx(), { widen: Number(this.value) });
+      player.setFx(fx);
+      B.saveFx(fx);
+      $('fx-widen-num').textContent = this.value + '%';
+    });
+
+    const space = $('fx-space');
+    if (space) space.addEventListener('change', function () {
+      player.setSpace(this.value);
+      B.saveSpace(this.value);
+    });
+    const viz = $('fx-viz');
+    if (viz) viz.addEventListener('change', function () {
+      B.setVizStyle(this.value);
+    });
+
+    const reset = $('fx-reset');
+    if (reset) reset.addEventListener('click', function () {
+      const def = { upsample: true, loudness: true, comp: true, exciter: 45, gate: true, widen: 25 };
+      player.setFx(def);
+      B.saveFx(def);
+      const eq = { low: 0, mid: 0, high: 0 };
+      player.setEQ(eq);
+      B.saveEQ(eq);
+      player.setSpace('off');
+      B.saveSpace('off');
+      B.setVizStyle('neon');
+      B.toast(T('已恢复默认音效'));
+      MPFX.open();
+    });
+
+    const done = $('fx-done');
+    if (done) done.addEventListener('click', function () { B.closeModal(); clearInterval(MPFX._timer); });
+  }
+
+  MPFX.label = function (style) { return STYLE_LABEL[style] || style; };
+  MPFX.STYLES = STYLES;
+})(window);

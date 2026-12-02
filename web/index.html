@@ -255,7 +255,7 @@
               <button class="vol-mute" id="btn-mute" type="button" aria-label="静音" title="静音 / 取消静音（M）">
                 <svg viewBox="0 0 24 24" id="ico-vol"><path d="M4 9h4l5-4v14l-5-4H4z"/><path d="M17 8a6 6 0 0 1 0 8"/></svg>
               </button>
-              <input type="range" id="volume" min="0" max="100" value="80" aria-label="音量" title="音量">
+              <input type="range" id="volume" min="0" max="500" value="80" aria-label="音量" title="音量">
               <span class="vol-num" id="vol-num">80%</span>
             </div>
           </div>
@@ -287,6 +287,9 @@
             </button>
             <button class="ico" id="btn-tracklists" type="button" aria-label="查看所在列表" title="查看这首歌在哪些列表里">
               <svg viewBox="0 0 24 24"><path d="M5 7h14M5 12h14M5 17h9"/></svg>
+            </button>
+            <button class="ico" id="btn-eq" type="button" aria-label="音效与频谱" title="音效与频谱：EQ、响度、激励器、频谱样式">
+              <svg viewBox="0 0 24 24"><path d="M6 20V10M6 6v-2M12 20v-6M12 8V4M18 20v-9M18 7V4"/><circle cx="6" cy="8" r="1.6"/><circle cx="12" cy="10" r="1.6"/><circle cx="18" cy="9" r="1.6"/></svg>
             </button>
             <span class="btn-gap"></span>
             <select id="rate" class="select tiny" aria-label="播放速度">
@@ -511,6 +514,39 @@
         <div class="row end"><button class="btn ghost" id="btn-save-dl" type="button">保存下载目录</button></div>
       </section>
 
+      <section class="card" id="card-fx">
+        <header class="card-head">
+          <h2>音质增强</h2>
+          <span class="tag">升采样 · 响度 · 多段压缩</span>
+        </header>
+        <p class="card-desc">这条链路只作用于本机曲库流：升采样 → EQ → 多段压缩 → 激励器 → 噪声门 → 立体声拓宽 → 响度归一化 → 限制器。改完立即生效。</p>
+        <div class="switch-row">
+          <div><b>超采样 / 升采样（推荐默认开）</b><p class="tiny">48kHz 音频上下文 + 4× 过采样激励器。不能变出原本没有的信息，但能让后续滤波、限幅少混叠。</p></div>
+          <label class="switch"><input type="checkbox" id="sw-upsample"><i></i></label>
+        </div>
+        <div class="switch-row">
+          <div><b>响度归一化（LUFS）</b><p class="tiny">近似 BS.1770 K 加权测响度，目标 -16 LUFS，最多修 ±12dB；切歌不再忽大忽小。</p></div>
+          <label class="switch"><input type="checkbox" id="sw-loudness"><i></i></label>
+        </div>
+        <div class="switch-row">
+          <div><b>多段压缩（低 / 中 / 高）</b><p class="tiny">三段各自压缩再求和：压住轰头的低频，抬起埋在噪声里的人声与泛音。</p></div>
+          <label class="switch"><input type="checkbox" id="sw-comp"><i></i></label>
+        </div>
+        <div class="switch-row">
+          <div><b>噪声门（低码率底噪）</b><p class="tiny">-50dB 以下轻微下压 12dB，安静段不再沙沙响；不做硬切，避免吃字。</p></div>
+          <label class="switch"><input type="checkbox" id="sw-gate"><i></i></label>
+        </div>
+        <div class="field-row">
+          <label for="in-exciter">高清激励器（空气感）</label>
+          <input id="in-exciter" type="range" min="0" max="100" step="1" value="45">
+        </div>
+        <div class="field-row">
+          <label for="in-widen">立体声拓宽（耳机）</label>
+          <input id="in-widen" type="range" min="0" max="100" step="1" value="25">
+        </div>
+        <div class="row end"><button class="btn ghost" id="btn-open-fx" type="button">打开音效与频谱面板</button></div>
+      </section>
+
       <section class="card" id="card-audio">
         <header class="card-head">
           <h2>音效与频谱</h2>
@@ -550,7 +586,8 @@
         <div class="field-row">
           <label for="in-viz">频谱样式</label>
           <select id="in-viz" class="select">
-            <option value="bars">竖条（默认）</option>
+            <option value="neon">霓虹光晕（默认）</option>
+            <option value="bars">竖条</option>
             <option value="mirror">镜像 · 从中间向上下</option>
             <option value="dots">圆点 · 呼吸感</option>
             <option value="bands3">三段 · 低 / 中 / 高</option>
@@ -605,7 +642,7 @@
   <div class="mini-time" id="mini-time">0:00</div>
   <div class="mini-vol">
     <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9h4l5-4v14l-5-4H4z"/><path d="M17 8a6 6 0 0 1 0 8"/></svg>
-    <input type="range" id="mini-volume" min="0" max="100" value="80" aria-label="音量" title="音量">
+    <input type="range" id="mini-volume" min="0" max="500" value="80" aria-label="音量" title="音量">
   </div>
   <button class="ico mini-rp" id="mini-repeat" type="button" aria-label="循环模式" title="循环模式（R）">
     <svg viewBox="0 0 24 24" class="rp-ico"><path d="M17 3l3 3-3 3"/><path d="M20 6H8a4 4 0 0 0-4 4v1"/><path d="M7 21l-3-3 3-3"/><path d="M4 18h12a4 4 0 0 0 4-4v-1"/></svg>
@@ -660,6 +697,7 @@
 <script src="/player.js"></script>
 <script src="/playlists.js"></script>
 <script src="/favdl.js"></script>
+<script src="/audiofx.js"></script>
 <script src="/app.js"></script>
 </body>
 </html>

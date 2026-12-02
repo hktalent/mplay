@@ -74,7 +74,8 @@
     ktv: LS.get('ktv', false),
     eq: LS.get('eq', { low: 0, mid: 0, high: 0 }),
     space: LS.get('space', 'off'),
-    vizStyle: LS.get('vizStyle', 'bars')
+    vizStyle: LS.get('vizStyle', 'neon'),
+    fx: LS.get('fx', { upsample: true, loudness: true, comp: true, exciter: 45, gate: true, widen: 25 })
   };
   if (!S.listenCid) {
     S.listenCid = Math.random().toString(36).slice(2, 10);
@@ -82,7 +83,8 @@
   }
 
   const player = new window.MPPlay.Player($('video'));
-  player.setupViz($('viz'), $('mini-viz'));
+  player.setupViz($('viz'), $('mini-viz'), S.vizStyle);
+  player.setFx(S.fx);
   const LV = new L.LyricView($('lyrics'), { onSeek: function (t) { player.seekTo(t); } });
 
   /* ── 工具 ─────────────────────────────────────────── */
@@ -1126,6 +1128,43 @@
     }
   }
 
+  // 音效参数的唯一写入点：面板与设置页都走这里，保证两处不各存一份。
+  function saveFx(fx) {
+    S.fx = Object.assign({ upsample: true, loudness: true, comp: true, exciter: 45, gate: true, widen: 25 }, fx);
+    LS.set('fx', S.fx);
+    player.setFx(S.fx);
+    if (typeof renderFxSettings === 'function') renderFxSettings();
+  }
+  function saveEQ(eq) {
+    S.eq = { low: Number(eq.low) || 0, mid: Number(eq.mid) || 0, high: Number(eq.high) || 0 };
+    LS.set('eq', S.eq);
+    player.setEQ(S.eq);
+    paintEQ();
+  }
+  function saveSpace(name) {
+    S.space = window.MPPlay.SPACES[name] ? name : 'off';
+    LS.set('space', S.space);
+    player.setSpace(S.space);
+    if ($('in-space')) $('in-space').value = S.space;
+  }
+  function setVizStyle(style) {
+    S.vizStyle = style;
+    LS.set('vizStyle', style);
+    player.setVizStyle(style);
+    if ($('in-viz')) $('in-viz').value = style;
+  }
+
+  function renderFxSettings() {
+    const o = S.fx || {};
+    const set = function (id, v) { const el = $(id); if (el) el.checked = !!v; };
+    set('sw-upsample', o.upsample !== false);
+    set('sw-loudness', o.loudness !== false);
+    set('sw-comp', o.comp !== false);
+    set('sw-gate', o.gate !== false);
+    if ($('in-exciter')) $('in-exciter').value = String(o.exciter == null ? 45 : o.exciter);
+    if ($('in-widen')) $('in-widen').value = String(o.widen == null ? 25 : o.widen);
+  }
+
   /* 音量 UI：滑杆常驻在进度条同一行，静音按钮与百分比数字跟着状态走 */
   function syncVolumeUI() {
     const p = Math.round((player._volume || 0) * 100);
@@ -1133,7 +1172,8 @@
       const el = $(id);
       if (!el) return;
       el.value = String(p);
-      el.style.setProperty('--p', p + '%');
+      // --p 是滑杆填充百分比：0–500% 映射回 0–100%
+      el.style.setProperty('--p', Math.min(100, p / 5) + '%');
     });
     const num = $('vol-num');
     if (num) num.textContent = player._muted ? T('静音') : p + '%';
@@ -2456,6 +2496,21 @@
     });
 
     // 播放器
+    if ($('btn-eq')) $('btn-eq').addEventListener('click', function () { window.MPFX.open(); });
+    // 频谱双击：循环切换样式（霓虹 → 竖条 → 镜像 → 圆点 → 三段）
+    const cycleViz = function (ev) {
+      ev.preventDefault();
+      const list = ['neon', 'bars', 'mirror', 'dots', 'bands3'];
+      const i = list.indexOf(S.vizStyle);
+      const next = list[(i + 1) % list.length];
+      setVizStyle(next);
+      const label = window.MPFX && window.MPFX.label ? window.MPFX.label(next) : next;
+      toast(T('频谱样式：') + T(label));
+    };
+    ['viz', 'mini-viz'].forEach(function (id) {
+      const el = $(id);
+      if (el) el.addEventListener('dblclick', cycleViz);
+    });
     $('btn-play').addEventListener('click', function () { player.toggle(); });
     $('mini-play').addEventListener('click', function (ev) { ev.stopPropagation(); player.toggle(); });
     const miniPrev = $('mini-prev');
@@ -2529,12 +2584,17 @@
     const vol = LS.get('volume', 0.8);
     player.setVolume(vol);
     syncVolumeUI();
+    // 音量 0–500%：>100% 由 WebAudio 增益 + 限制器完成
     $('volume').addEventListener('input', function () {
       const v = Number(this.value) / 100;
       player.setVolume(v);
-      this.style.setProperty('--p', Number(this.value) + '%');
+      this.style.setProperty('--p', (Number(this.value) / 5) + '%');
       LS.set('volume', v);
       syncVolumeUI();
+      if (v > 1 && player.volumeLimited && !S.volWarned) {
+        S.volWarned = true;
+        toast(T('该音源不支持超过 100% 的增益（跨域音频无法接入 WebAudio）'), true);
+      }
     });
     player.on('volume', syncVolumeUI);
     $('btn-mute').addEventListener('click', function () {
@@ -2609,30 +2669,36 @@
     if ($('in-space')) {
       $('in-space').value = S.space;
       $('in-space').addEventListener('change', function () {
-        S.space = $('in-space').value;
-        LS.set('space', S.space);
-        player.setSpace(S.space);
-        toast(S.space === 'off' ? T('空间音效已关闭') : T('空间音效：') + $('in-space').selectedOptions[0].textContent);
+        saveSpace(this.value);
+        toast(S.space === 'off' ? T('空间音效已关闭') : T('空间音效：') + this.selectedOptions[0].textContent);
       });
     }
     if ($('in-viz')) {
       $('in-viz').value = S.vizStyle;
-      $('in-viz').addEventListener('change', function () {
-        S.vizStyle = $('in-viz').value;
-        LS.set('vizStyle', S.vizStyle);
-        player.setVizStyle(S.vizStyle);
-      });
+      $('in-viz').addEventListener('change', function () { setVizStyle(this.value); });
     }
+    // 音质增强卡片（与弹出面板共享同一份状态）
+    renderFxSettings();
+    [['sw-upsample', 'upsample'], ['sw-loudness', 'loudness'], ['sw-comp', 'comp'], ['sw-gate', 'gate']].forEach(function (p) {
+      const el = $(p[0]);
+      if (!el) return;
+      el.addEventListener('change', function () {
+        saveFx(Object.assign({}, S.fx, { [p[1]]: !!this.checked }));
+      });
+    });
+    ['in-exciter', 'in-widen'].forEach(function (id) {
+      const el = $(id);
+      if (!el) return;
+      el.addEventListener('input', function () {
+        const key = id === 'in-exciter' ? 'exciter' : 'widen';
+        saveFx(Object.assign({}, S.fx, { [key]: Number(this.value) }));
+      });
+    });
+    if ($('btn-open-fx')) $('btn-open-fx').addEventListener('click', function () { window.MPFX.open(); });
     if ($('btn-eq-reset')) {
       $('btn-eq-reset').addEventListener('click', function () {
-        S.eq = { low: 0, mid: 0, high: 0 };
-        LS.set('eq', S.eq);
-        paintEQ();
-        player.setEQ(S.eq);
-        S.space = 'off';
-        LS.set('space', 'off');
-        if ($('in-space')) $('in-space').value = 'off';
-        player.setSpace('off');
+        saveEQ({ low: 0, mid: 0, high: 0 });
+        saveSpace('off');
         toast(T('EQ 与空间音效已归零'));
       });
     }
@@ -3025,13 +3091,13 @@
       else if (ev.key === 'ArrowRight' && S.current) { ev.preventDefault(); player.nudge(5); }
       else if (ev.key === 'ArrowUp' && S.current) {
         ev.preventDefault();
-        const v = Math.min(1, player._volume + 0.05);
+        const v = Math.min(5, player._volume + 0.1);
         player.setVolume(v);
         LS.set('volume', v);
         syncVolumeUI();
       } else if (ev.key === 'ArrowDown' && S.current) {
         ev.preventDefault();
-        const v = Math.max(0, player._volume - 0.05);
+        const v = Math.max(0, player._volume - 0.1);
         player.setVolume(v);
         LS.set('volume', v);
         syncVolumeUI();
@@ -3189,6 +3255,23 @@
       });
       window.MPList.load().catch(function () {});
     }
+    if (window.MPFX) {
+      window.MPFX.boot({
+        T: T,
+        esc: esc,
+        state: function () { return S; },
+        player: function () { return player; },
+        openModal: openModal,
+        closeModal: closeModal,
+        toast: toast,
+        saveFx: saveFx,
+        saveEQ: saveEQ,
+        saveSpace: saveSpace,
+        saveVolume: function (v) { LS.set('volume', v); syncVolumeUI(); },
+        setVizStyle: setVizStyle
+      });
+    }
+
     // 收藏 / 下载 / 所在列表模块（v2.0.0）
     if (window.MPFav) {
       window.MPFav.boot({

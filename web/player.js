@@ -24,12 +24,17 @@
     this.handlers = Object.create(null);
     this.duration = 0;
     this.isVideo = false;
-    this._volume = 0.8;
+    this._volume = 0.8; // 0–5：100% 以上走 WebAudio 增益 + 限制器
     this._rate = 1;
     this._muted = false;
     // v1.9.0 音效：3 段 EQ + 空间音效（preset 名），只在「本机曲库」这条链上生效
     this.eq = { low: 0, mid: 0, high: 0 };
     this.space = 'off';
+    // v2.1.0 音质增强：升采样、响度归一化、多段压缩、激励器、噪声门、立体声拓宽、限制器
+    this.fxOpts = {
+      upsample: true, loudness: true, comp: true, exciter: 45, gate: true, widen: 25
+    };
+    this.lufs = 0;
     this.fx = null;
     this.fxActive = false;
     this._bind();
@@ -168,15 +173,41 @@
   };
   Player.prototype.nudge = function (delta) { this.seekTo((this.el.currentTime || 0) + delta); };
 
+  // 音量上限 500%：1 以上交给 WebAudio 的 boost + limiter，
+  // 原生 <video> 的 volume 只能到 1，所以 >100% 时必须先有音效链。
   Player.prototype.setVolume = function (v) {
-    this._volume = clamp(v, 0, 1);
-    this.el.volume = this._muted ? 0 : this._volume;
+    this._volume = clamp(v, 0, 5);
+    if (this._volume > 1 && !this.fx && this.item) this.fxActive = this.ensureFX(this.item);
+    this.applyVolume();
     this.emit('volume', this._volume);
     this.emit('state', this.state());
   };
+
+  Player.prototype.applyVolume = function () {
+    const muted = this._muted;
+    // >100% 需要 WebAudio 链路；跨域 / 对端曲目建不了链，只能停在原生 100%
+    this.volumeLimited = this._volume > 1 && !this.fx;
+    if (this.fx && this._volume > 1) {
+      this.el.volume = muted ? 0 : 1;
+      this.setNode(this.fx.boost, muted ? 0 : this._volume);
+    } else {
+      this.el.volume = muted ? 0 : Math.min(1, this._volume);
+      if (this.fx) this.setNode(this.fx.boost, 1);
+    }
+  };
+
+  Player.prototype.setNode = function (node, v) {
+    if (!node) return;
+    const fx = this.fx;
+    const t = fx && fx.ctx ? fx.ctx.currentTime : 0;
+    try {
+      if (node.gain.setTargetAtTime) node.gain.setTargetAtTime(v, t, 0.04);
+      else node.gain.value = v;
+    } catch (e) {}
+  };
   Player.prototype.toggleMute = function () {
     this._muted = !this._muted;
-    this.el.volume = this._muted ? 0 : this._volume;
+    this.applyVolume();
     this.emit('volume', this._muted ? 0 : this._volume);
     this.emit('state', this.state());
     return this._muted;
@@ -334,6 +365,250 @@
     this.el.classList.toggle('is-fake', !!fake);
   };
 
+  /* ── Neon：canvas 频谱（v2.1.0）─────────────────────
+     和 Bars 同样的接口（draw/clear/setVisible/setPlaying/setFake），但用一块
+     canvas 画：发光竖条 + 顶部峰值点 + 向下倒影 + 随响度呼吸的背景光晕。
+     canvas 只负责像素，尺寸跟着容器走；隐藏时不跑动画。 */
+  function Neon(el, n) {
+    this.el = el;
+    this.n = n;
+    this.style = 'neon';
+    this.peaks = new Array(n).fill(0);
+    this.levels = new Array(n).fill(0);
+    this.playing = false;
+    this.fake = false;
+    this.raf = 0;
+    this.t0 = 0;
+    el.hidden = true;
+    el.innerHTML = '';
+    el.className = el.className.replace(/\s*viz-(bars|mirror|dots|bands3|neon)/g, '') + ' viz-neon';
+    const cv = document.createElement('canvas');
+    cv.className = 'viz-canvas';
+    el.appendChild(cv);
+    this.cv = cv;
+    this.g = cv.getContext('2d');
+    this.resize();
+    const self = this;
+    if (global.ResizeObserver) {
+      this.ro = new ResizeObserver(function () { self.resize(); });
+      this.ro.observe(el);
+    }
+  }
+
+  Neon.prototype.resize = function () {
+    const r = this.el.getBoundingClientRect();
+    const dpr = Math.min(2.5, global.devicePixelRatio || 1);
+    const w = Math.max(80, Math.round(r.width));
+    const h = Math.max(40, Math.round(r.height));
+    this.w = w; this.h = h; this.dpr = dpr;
+    this.cv.width = Math.round(w * dpr);
+    this.cv.height = Math.round(h * dpr);
+    this.g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  };
+
+  Neon.prototype.setStyle = function (style) { this.style = 'neon'; };
+  Neon.prototype.setVisible = function (v) {
+    this.el.hidden = !v;
+    if (!v) { this.stopFake(); this.stopIdle(); }
+    else if (!this.playing) this.startIdle();
+  };
+  Neon.prototype.setPlaying = function (p) {
+    this.playing = !!p;
+    if (!this.playing) { this.stopFake(); this.startIdle(); }
+    else { this.stopIdle(); if (this.fake) this.startFake(); }
+  };
+  // 暂停时也慢慢呼吸，别让频谱区域变成一块死掉的空框
+  Neon.prototype.startIdle = function () {
+    if (this.idleRaf || this.playing || this.fake || this.el.hidden) return;
+    const self = this;
+    const loop = function (t) {
+      if (self.playing || self.fake || self.el.hidden) { self.idleRaf = 0; return; }
+      self.idleRaf = requestAnimationFrame(loop);
+      if (t - (self.lastIdle || 0) < 33) return;
+      self.lastIdle = t;
+      self.draw(self.levels);
+    };
+    this.idleRaf = requestAnimationFrame(loop);
+  };
+  Neon.prototype.stopIdle = function () {
+    if (this.idleRaf) { cancelAnimationFrame(this.idleRaf); this.idleRaf = 0; }
+  };
+  Neon.prototype.setFake = function (fake) {
+    this.fake = !!fake;
+    if (this.fake && this.playing) this.startFake(); else this.stopFake();
+  };
+  Neon.prototype.clear = function () {
+    this.levels = new Array(this.n).fill(0);
+    if (this.g) this.g.clearRect(0, 0, this.w, this.h);
+  };
+  Neon.prototype.startFake = function () {
+    const self = this;
+    if (this.raf) return;
+    this.t0 = this.t0 || performance.now();
+    const loop = function (t) {
+      if (!self.fake || !self.playing) { self.raf = 0; return; }
+      self.raf = requestAnimationFrame(loop);
+      const ph = (t - self.t0) / 1000;
+      const lv = new Array(self.n);
+      for (let i = 0; i < self.n; i++) {
+        const base = 0.28 + 0.22 * Math.sin(ph * 2.1 + i * 0.55);
+        lv[i] = Math.max(0.06, Math.min(1, base + 0.35 * Math.abs(Math.sin(ph * 3.3 + i * 0.9))));
+      }
+      self.draw(lv);
+    };
+    this.raf = requestAnimationFrame(loop);
+  };
+  Neon.prototype.stopFake = function () {
+    if (this.raf) { cancelAnimationFrame(this.raf); this.raf = 0; }
+  };
+
+  Neon.prototype.draw = function (levels) {
+    const g = this.g;
+    if (!g) return;
+    const w = this.w, h = this.h;
+    if (!w || !h) { this.resize(); return; }
+    const n = this.n;
+    // 拖尾：半透明覆盖，而不是整屏清空，移动看起来更顺
+    g.globalCompositeOperation = 'source-over';
+    g.fillStyle = 'rgba(9, 10, 14, 0.16)';
+    g.fillRect(0, 0, w, h);
+
+    let avg = 0;
+    for (let i = 0; i < n; i++) avg += levels[i] || 0;
+    avg /= n || 1;
+    // 暂停 / 无数据时也给一点低幅度的呼吸波形，避免整块看起来是死的
+    const t0 = performance.now() / 1000;
+    if (avg < 0.012) {
+      levels = levels.slice();
+      for (let i = 0; i < n; i++) {
+        const ph = t0 * 0.9 + i * 0.42;
+        levels[i] = 0.045 + 0.035 * Math.abs(Math.sin(ph)) + 0.02 * Math.abs(Math.sin(ph * 2.7 + i));
+      }
+      avg = 0.06;
+    }
+    // 自动增益：按当前整体响度做参照，安静的曲子也能看到起伏，响的曲子不糊成一片
+    this.agc = Math.max(0.07, (this.agc || 0.12) * 0.9 + avg * 0.1);
+    const agc = this.agc;
+    const pulse = Math.min(1, avg / (agc * 1.2));
+
+    // 背景光晕：跟着整体响度呼吸
+    const cx = w / 2, cy = h * 0.82;
+    const rad = g.createRadialGradient(cx, cy, 0, cx, cy, Math.max(w, h) * 0.75);
+    rad.addColorStop(0, 'rgba(255, 120, 50, ' + (0.05 + pulse * 0.12).toFixed(3) + ')');
+    rad.addColorStop(0.45, 'rgba(255, 70, 120, ' + (0.03 + pulse * 0.06).toFixed(3) + ')');
+    rad.addColorStop(1, 'rgba(8, 9, 13, 0)');
+    g.fillStyle = rad;
+    g.fillRect(0, 0, w, h);
+
+    // 地平线光带 + 竖向扫描光，给「光影」一层纵深
+    g.save();
+    g.globalCompositeOperation = 'lighter';
+    const hz = g.createLinearGradient(0, h - 12, 0, h - 4);
+    hz.addColorStop(0, 'rgba(255, 110, 60, 0)');
+    hz.addColorStop(0.5, 'rgba(255, 150, 90, ' + (0.10 + pulse * 0.30).toFixed(3) + ')');
+    hz.addColorStop(1, 'rgba(120, 220, 255, ' + (0.08 + pulse * 0.22).toFixed(3) + ')');
+    g.fillStyle = hz;
+    g.fillRect(0, h - 12, w, 8);
+
+    const sweepX = (t0 * 0.22 % 1) * w;
+    const sw = g.createLinearGradient(sweepX - 46, 0, sweepX + 46, 0);
+    sw.addColorStop(0, 'rgba(120, 235, 255, 0)');
+    sw.addColorStop(0.5, 'rgba(140, 240, 255, 0.07)');
+    sw.addColorStop(1, 'rgba(120, 235, 255, 0)');
+    g.fillStyle = sw;
+    g.fillRect(0, 0, w, h - 10);
+    g.restore();
+
+    // 竖条几何
+    const gap = Math.max(1.5, w / n * 0.22);
+    const bw = Math.max(2, (w - gap * (n + 1)) / n);
+    const base = h - 8;          // 地平线
+    const maxH = h * 0.72;
+    const t = performance.now() / 1000;
+
+    for (let i = 0; i < n; i++) {
+      const raw = Math.max(0, Math.min(1, levels[i] || 0));
+      const v = Math.min(1, Math.pow(Math.min(1, raw / (agc * 1.45)), 0.95));
+      const bh = Math.max(3, v * maxH);
+      const x = gap + i * (bw + gap);
+      const y = base - bh;
+
+      // 峰值点：上升立即跟，回落缓慢
+      const pk = Math.max(bh, this.peaks[i] * (this.fake ? 0.9 : 0.94));
+      this.peaks[i] = pk;
+
+      // 竖向渐变：底部品牌橙 → 中部暖白 → 顶部电光青
+      const grad = g.createLinearGradient(0, base, 0, y - 6);
+      const hueShift = (i / n) * 26;
+      grad.addColorStop(0, 'rgba(255, 92, 64, 0.95)');
+      grad.addColorStop(0.55, 'rgba(255, 150, ' + (80 + Math.round(hueShift)) + ', 0.95)');
+      grad.addColorStop(1, 'rgba(120, 235, 255, 0.98)');
+
+      // 发光：shadowBlur 比 CSS box-shadow 更贴合条的形状
+      g.save();
+      g.shadowColor = 'rgba(255, 130, 70, ' + (0.35 + v * 0.5).toFixed(2) + ')';
+      g.shadowBlur = 10 + v * 26;
+      g.fillStyle = grad;
+      const r = Math.min(bw / 2, 4);
+      roundRect(g, x, y, bw, bh, r);
+      g.fill();
+      g.restore();
+
+      // 顶部高光帽
+      g.save();
+      g.globalCompositeOperation = 'lighter';
+      g.fillStyle = 'rgba(230, 250, 255, ' + (0.35 + v * 0.5).toFixed(2) + ')';
+      g.shadowColor = 'rgba(160, 240, 255, 0.9)';
+      g.shadowBlur = 12;
+      g.fillRect(x, Math.max(0, base - pk - 2), bw, 2);
+      g.restore();
+
+      // 倒影：地平线以下，低透明度、渐隐
+      g.save();
+      g.globalAlpha = 0.20 + v * 0.20;
+      const rg = g.createLinearGradient(0, base, 0, base + bh * 0.55);
+      rg.addColorStop(0, 'rgba(255, 140, 90, 0.95)');
+      rg.addColorStop(1, 'rgba(255, 80, 60, 0)');
+      g.fillStyle = rg;
+      roundRect(g, x, base + 2, bw, Math.max(2, bh * 0.55), r);
+      g.fill();
+      g.restore();
+    }
+
+    // 几粒缓慢上升的光点：纯装饰，给「光影」一点动势
+    g.save();
+    g.globalCompositeOperation = 'lighter';
+    for (let k = 0; k < 9; k++) {
+      const seed = k * 1.7;
+      const px = ((seed * 137.5) % w + w) % w;
+      const py = base - ((t * (12 + k * 5) + seed * 61) % (h * 0.75));
+      const a = 0.05 + 0.16 * Math.abs(Math.sin(t * 0.8 + k));
+      g.fillStyle = 'rgba(255, 210, 170, ' + a.toFixed(3) + ')';
+      g.beginPath();
+      g.arc(px, py, 1.2 + (k % 3) * 0.6, 0, Math.PI * 2);
+      g.fill();
+    }
+    g.restore();
+
+    // 底部渐隐，避免条底生硬
+    const fade = g.createLinearGradient(0, base, 0, h);
+    fade.addColorStop(0, 'rgba(9, 10, 14, 0)');
+    fade.addColorStop(1, 'rgba(9, 10, 14, 0.75)');
+    g.fillStyle = fade;
+    g.fillRect(0, base, w, h - base);
+  };
+
+  function roundRect(g, x, y, w, h, r) {
+    r = Math.min(r, w / 2, h / 2);
+    g.beginPath();
+    g.moveTo(x + r, y);
+    g.arcTo(x + w, y, x + w, y + h, r);
+    g.arcTo(x + w, y + h, x, y + h, r);
+    g.arcTo(x, y + h, x, y, r);
+    g.arcTo(x, y, x + w, y, r);
+    g.closePath();
+  }
+
   /* 频谱数据源：一个页面只建一份，首次真正需要时才建 AudioContext */
   function Spectrum(player) {
     this.player = player;
@@ -347,7 +622,39 @@
     this.analyser = null;
     this.data = null;
     this.anEl = null;
+    this.slots = null;
   }
+
+  // 记录容器，切换样式时整组重建（DOM 竖条 ↔ canvas 霓虹不能共用元素）
+  Spectrum.prototype.setSlots = function (mainEl, miniEl) {
+    this.slots = { main: mainEl, mini: miniEl };
+  };
+
+  Spectrum.prototype.build = function (style) {
+    if (!this.slots) return;
+    this.bars = [];
+    const main = this.slots.main;
+    if (main) {
+      const r = style === 'neon' ? new Neon(main, VIZ_N) : new Bars(main, VIZ_N, style);
+      this.bars.push(r);
+    }
+    if (this.slots.mini) {
+      const r = new Bars(this.slots.mini, 12, style === 'bands3' ? 'bands3' : 'bars');
+      this.bars.push(r);
+    }
+  };
+
+  Spectrum.prototype.setStyle = function (style) {
+    const alive = this.playing;
+    if (this.slots && this.slots.main) this.slots.main.innerHTML = '';
+    this.build(style || 'neon');
+    const isAudio = this.player.item ? this.player.item.kind !== 'video' : true;
+    this.bars.forEach(function (r) {
+      r.setVisible(isAudio);
+      r.setPlaying(alive);
+      r.draw(this.levels);
+    }, this);
+  };
 
   Spectrum.prototype.attach = function (renderer) {
     this.bars.push(renderer);
@@ -555,46 +862,181 @@
   }
 
   Player.prototype.wantFX = function () {
-    return !!(this.eq.low || this.eq.mid || this.eq.high) || this.space !== 'off';
+    const o = this.fxOpts || {};
+    return !!(this.eq.low || this.eq.mid || this.eq.high) || this.space !== 'off' ||
+      this._volume > 1 || o.loudness || o.comp || (o.exciter > 0) || (o.widen > 0);
   };
 
+  // ── 音质增强链（v2.1.0）────────────────────────────
+  //  升采样 → EQ → 多段压缩 → 激励器 → 噪声门 → 立体声拓宽 → 混响 → 响度归一化
+  //  → 用户增益(0–500%) → 限制器 → 输出
+  //
+  // 「升采样」不是变出信息：把 AudioContext 开到 48kHz（44.1k 的源由浏览器
+  // 用带抗锯齿的重采样转过来），再把激励器波形整形器设为 4x 过采样，后续
+  // EQ / 激励 / 限幅都在更高网格上算，减少混叠——这正是它值得先做的原因。
   Player.prototype.ensureFX = function (item) {
     const AC = window.AudioContext || window.webkitAudioContext;
     item = item || this.item;
     if (!AC || !canFX(item)) return false;
     if (this.fx) return true;
     try {
-      const ctx = new AC();
+      const opts = { latencyHint: 'playback' };
+      const up = !!this.fxOpts.upsample;
+      if (up) opts.sampleRate = 48000; // 不支持时浏览器会忽略，不影响播放
+      const ctx = new AC(opts);
       const src = ctx.createMediaElementSource(this.el);
+
+      // 1) EQ（沿用 v1.9.0 的三段）
       const low = ctx.createBiquadFilter();
       low.type = 'lowshelf'; low.frequency.value = 220;
       const mid = ctx.createBiquadFilter();
       mid.type = 'peaking'; mid.frequency.value = 1100; mid.Q.value = 0.9;
       const high = ctx.createBiquadFilter();
       high.type = 'highshelf'; high.frequency.value = 4200;
+
+      // 2) 多段压缩：低 / 中 / 高三条并联，各自压缩后再求和
+      const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 250; lp.Q.value = 0.7;
+      const hp1 = ctx.createBiquadFilter(); hp1.type = 'highpass'; hp1.frequency.value = 250; hp1.Q.value = 0.7;
+      const lp2 = ctx.createBiquadFilter(); lp2.type = 'lowpass'; lp2.frequency.value = 2500; lp2.Q.value = 0.7;
+      const hp2 = ctx.createBiquadFilter(); hp2.type = 'highpass'; hp2.frequency.value = 2500; hp2.Q.value = 0.7;
+      const band = function (prev, next, makeup) {
+        const c = ctx.createDynamicsCompressor();
+        c.threshold.value = -30; c.knee.value = 6; c.ratio.value = 2.6;
+        c.attack.value = 0.012; c.release.value = 0.32;
+        const g = ctx.createGain(); g.gain.value = makeup;
+        prev.connect(c); c.connect(g); g.connect(next);
+        return { c: c, g: g };
+      };
+      const bus1 = ctx.createGain();
+      band(lp, bus1, 1.2);
+      hp1.connect(lp2); band(lp2, bus1, 1.6);
+      band(hp2, bus1, 1.1);
+
+      // 3) 激励器：抬 5kHz 以上，用 tanh 造谐波，再按强度混回
+      const hpX = ctx.createBiquadFilter();
+      hpX.type = 'highpass'; hpX.frequency.value = 5200; hpX.Q.value = 0.5;
+      const shaper = ctx.createWaveShaper();
+      const curve = new Float32Array(1024);
+      for (let i = 0; i < curve.length; i++) {
+        const x = i * 2 / (curve.length - 1) - 1;
+        curve[i] = Math.tanh(x * 2.6) * 0.55 + x * 0.45;
+      }
+      shaper.curve = curve;
+      // 超采样：让谐波生成在 4 倍网格上做，避免折叠回可听频段
+      shaper.oversample = up ? '4x' : 'none';
+      const xg = ctx.createGain(); xg.gain.value = 0; // applyFx 里按强度设
+
+      const bus2 = ctx.createGain(); // 激励后的汇总点（频谱也从这里取）
+      bus1.connect(bus2);
+      hpX.connect(shaper); shaper.connect(xg); xg.connect(bus2);
+
+      // 4) 噪声门：极弱信号时轻微下压（-12dB），安静段不再沙沙响
+      const gate = ctx.createGain();
+
+      // 5) 立体声拓宽：mid/side，侧信号按强度抬升；0 时完全等价原声
+      const wsplit = ctx.createChannelSplitter(2);
+      const wmerge = ctx.createChannelMerger(2);
+      const gLL = ctx.createGain(), gRL = ctx.createGain();
+      const gLR = ctx.createGain(), gRR = ctx.createGain();
+      gLL.gain.value = 1; gRR.gain.value = 1; gRL.gain.value = 0; gLR.gain.value = 0;
+      wsplit.connect(gLL); gLL.connect(wmerge, 0, 0);
+      wsplit.connect(gRL); gRL.connect(wmerge, 0, 1);
+      wsplit.connect(gLR); gLR.connect(wmerge, 0, 0);
+      wsplit.connect(gRR); gRR.connect(wmerge, 0, 1);
+
+      // 6) 混响（干/湿分路，沿用 v1.9.0 的空间预设）
       const dry = ctx.createGain(); dry.gain.value = 1;
       const wet = ctx.createGain(); wet.gain.value = 0;
       const conv = ctx.createConvolver();
+      const mix = ctx.createGain();
+
+      // 7) 响度归一化 + 用户增益 + 限制器（链路最后一级）
+      const norm = ctx.createGain();
+      const boost = ctx.createGain(); boost.gain.value = 1;
+      const lim = ctx.createDynamicsCompressor();
+      lim.threshold.value = -2; lim.knee.value = 0; lim.ratio.value = 20;
+      lim.attack.value = 0.002; lim.release.value = 0.18;
+
       const an = ctx.createAnalyser();
-      an.fftSize = 1024;
-      an.smoothingTimeConstant = 0.72;
+      an.fftSize = 2048;
+      an.smoothingTimeConstant = 0.7;
+      const kAn = ctx.createAnalyser();
+      kAn.fftSize = 2048;
+      const kHp = ctx.createBiquadFilter();
+      kHp.type = 'highpass'; kHp.frequency.value = 38; kHp.Q.value = 0.5;
+      const kShelf = ctx.createBiquadFilter();
+      kShelf.type = 'highshelf'; kShelf.frequency.value = 4000; kShelf.gain.value = 4;
+
+      // 连线
       src.connect(low); low.connect(mid); mid.connect(high);
-      high.connect(dry); dry.connect(ctx.destination);
-      high.connect(conv); conv.connect(wet); wet.connect(ctx.destination);
-      // 频谱在 EQ 之后、混响之前取样：看到的是「你调过的声音」
-      high.connect(an);
+      high.connect(lp); high.connect(hp1); high.connect(hp2);
+      bus2.connect(gate); gate.connect(wsplit);
+      wmerge.connect(dry); dry.connect(mix);
+      wmerge.connect(conv); conv.connect(wet); wet.connect(mix);
+      mix.connect(norm); norm.connect(boost); boost.connect(lim); lim.connect(ctx.destination);
+      bus2.connect(an);
+      bus2.connect(kHp); kHp.connect(kShelf); kShelf.connect(kAn);
+
       this.fx = {
-        ctx: ctx, src: src, low: low, mid: mid, high: high, dry: dry, wet: wet,
-        conv: conv, an: an, data: new Uint8Array(an.frequencyBinCount),
-        echo: null, space: null
+        ctx: ctx, src: src, low: low, mid: mid, high: high,
+        comp: { low: lp, hp1: hp1, lp2: lp2, hp2: hp2 },
+        bus1: bus1, bus2: bus2,
+        hpX: hpX, shaper: shaper, xg: xg,
+        gate: gate, wsplit: wsplit, wmerge: wmerge,
+        gLL: gLL, gRL: gRL, gLR: gLR, gRR: gRR,
+        dry: dry, wet: wet, conv: conv, mix: mix,
+        norm: norm, boost: boost, lim: lim,
+        an: an, data: new Uint8Array(an.frequencyBinCount),
+        kAn: kAn, kData: new Float32Array(kAn.fftSize),
+        echo: null, space: null, lufsMs: 0,
+        loopTimer: 0, upsample: up
       };
       this.applyEQ();
       this.applySpace(this.space);
+      this.applyFx(this.fxOpts);
+      this.applyVolume();
+      this.startDynamics();
       return true;
     } catch (e) {
       this.fx = null;
       return false;
     }
+  };
+
+  // 响度 / 噪声门每 120ms 算一次：慢速跟随，不做逐帧压缩，避免 Pumping。
+  Player.prototype.startDynamics = function () {
+    const self = this;
+    const fx = this.fx;
+    if (!fx) return;
+    clearInterval(fx.loopTimer);
+    fx.loopTimer = setInterval(function () {
+      if (!fx || !fx.ctx || fx.ctx.state === 'closed') return;
+      const o = self.fxOpts;
+      // K 加权后的积分响度（近似 BS.1770，按 120ms 块累计）
+      try { fx.kAn.getFloatTimeDomainData(fx.kData); } catch (e) {}
+      let sum = 0;
+      const d = fx.kData;
+      for (let i = 0; i < d.length; i++) sum += d[i] * d[i];
+      const ms = sum / (d.length || 1);
+      fx.lufsMs = fx.lufsMs ? fx.lufsMs * 0.82 + ms * 0.18 : ms;
+      const lufs = -0.691 + 10 * Math.log10(Math.max(fx.lufsMs, 1e-10));
+      self.lufs = lufs;
+      if (o.loudness && isFinite(lufs) && lufs > -60) {
+        // 目标 -16 LUFS（接近流媒体平台的口径），最多修 ±12dB
+        const db = Math.max(-12, Math.min(12, -16 - lufs));
+        self.setNode(fx.norm, Math.pow(10, db / 20));
+      } else {
+        self.setNode(fx.norm, 1);
+      }
+      // 噪声门：-50dB 以下（多半是编码底噪 / 空白段）拉低 12dB
+      if (o.gate) {
+        const db = 10 * Math.log10(Math.max(ms, 1e-10));
+        const floor = db < -50 ? 0.25 : 1;
+        self.setNode(fx.gate, floor);
+      } else {
+        self.setNode(fx.gate, 1);
+      }
+    }, 120);
   };
 
   Player.prototype.resumeFX = function () {
@@ -654,7 +1096,7 @@
         const d = ctx.createDelay(1);
         const fb = ctx.createGain();
         const g = ctx.createGain();
-        fx.high.connect(d); d.connect(fb); fb.connect(d); d.connect(g); g.connect(ctx.destination);
+        fx.high.connect(d); d.connect(fb); fb.connect(d); d.connect(g); g.connect(fx.mix);
         fx.echo = { d: d, fb: fb, g: g };
       }
       fx.echo.d.delayTime.setTargetAtTime(preset.echo.time, t, 0.05);
@@ -668,18 +1110,75 @@
 
   Player.prototype.setSpace = function (name) {
     this.space = SPACES[name] ? name : 'off';
-    if (this.space !== 'off' && !this.fx && this.item) this.fxActive = this.ensureFX(this.item);
+    if (this.wantFX() && !this.fx && this.item) this.fxActive = this.ensureFX(this.item);
     this.applySpace(this.space);
     this.emit('space', this.space);
   };
+
+  // 音质增强开关 / 强度：全部是全局参数，改完立即作用到当前播放。
+  Player.prototype.setFx = function (o) {
+    o = o || {};
+    const def = { upsample: true, loudness: true, comp: true, exciter: 45, gate: true, widen: 25 };
+    const n = {
+      upsample: o.upsample === undefined ? def.upsample : !!o.upsample,
+      loudness: o.loudness === undefined ? def.loudness : !!o.loudness,
+      comp: o.comp === undefined ? def.comp : !!o.comp,
+      exciter: clamp(Number(o.exciter === undefined ? def.exciter : o.exciter) || 0, 0, 100),
+      gate: o.gate === undefined ? def.gate : !!o.gate,
+      widen: clamp(Number(o.widen === undefined ? def.widen : o.widen) || 0, 0, 100)
+    };
+    this.fxOpts = n;
+    this.applyFx(n);
+    this.emit('fx', n);
+  };
+
+  Player.prototype.applyFx = function (o) {
+    const fx = this.fx;
+    if (!fx) return;
+    this.fxOpts = o;
+    const ctx = fx.ctx;
+    const t = ctx.currentTime;
+    // 多段压缩：关掉时阈值抬到 0（等价直通），并把补偿增益归 1
+    const on = !!o.comp;
+    const setC = function (node, v) {
+      try {
+        if (node.threshold.setTargetAtTime) node.threshold.setTargetAtTime(v, t, 0.05);
+        else node.threshold.value = v;
+      } catch (e) {}
+    };
+    setC(fx.comp.low, on ? -30 : 0);
+    setC(fx.comp.lp2, on ? -30 : 0);
+    setC(fx.comp.hp2, on ? -30 : 0);
+    // 激励器强度：0 → 0；100 → 0.55 的谐波量
+    this.setNode(fx.xg, (Number(o.exciter) || 0) / 100 * 0.55);
+    // 立体声拓宽：0 → 完全等价原声；100 → 侧信号 0.42
+    const w = (Number(o.widen) || 0) / 100 * 0.42;
+    const t2 = ctx.currentTime;
+    const setG = function (node, v) {
+      try { node.gain.setTargetAtTime(v, t2, 0.06); } catch (e) { node.gain.value = v; }
+    };
+    setG(fx.gLL, 1 + w * 0.5);
+    setG(fx.gRR, 1 + w * 0.5);
+    setG(fx.gRL, -w * 0.5);
+    setG(fx.gLR, -w * 0.5);
+    // 关掉时立即复位
+    if (!o.gate) this.setNode(fx.gate, 1);
+    if (!o.loudness) this.setNode(fx.norm, 1);
+    this.applyVolume();
+  };
+
+  Player.prototype.getFx = function () { return this.fxOpts; };
+  Player.prototype.getLufs = function () { return this.lufs || 0; };
 
   /* 把频谱接到若干容器上：main 是播放页大条带，mini 是最小化时的迷你条 */
   Player.prototype.setupViz = function (mainEl, miniEl, style) {
     if (!mainEl) return;
     const self = this;
     this.spectrum = new Spectrum(this);
-    const main = this.spectrum.attach(new Bars(mainEl, 48, style));
-    const mini = miniEl ? this.spectrum.attach(new Bars(miniEl, 12, style === 'bands3' ? 'bands3' : style)) : null;
+    this.spectrum.setSlots(mainEl, miniEl);
+    this.spectrum.build(style);
+    const main = this.spectrum.bars[0];
+    const mini = this.spectrum.bars[1] || null;
     this.on('load', function (item) { self.spectrum.reset(item); });
     this.on('playstate', function (playing) { if (playing) self.spectrum.start(); else self.spectrum.pause(); });
     this.on('ended', function () { self.spectrum.pause(); });
@@ -688,9 +1187,10 @@
 
   Player.prototype.setVizStyle = function (style) {
     if (!this.spectrum) return;
-    this.spectrum.bars.forEach(function (r) { r.setStyle(style); });
+    this.spectrum.setStyle(style);
   };
 
+  M.Neon = Neon;
   M.Viz = Spectrum;
   M.Bars = Bars;
   M.SPACES = SPACES;
