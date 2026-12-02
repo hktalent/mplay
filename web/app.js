@@ -39,6 +39,8 @@
   const S = {
     lang: bootLang,
     view: 'library',
+    // v2.2.6：进入播放页时的来源（曲库 / 列表 / 收藏 / 搜索），用于面包屑与返回
+    origin: null,
     token: (function () {
       const q = new URLSearchParams(location.search).get('token');
       // 从 ?token= 进来的一次性链接，落地到 localStorage，后续请求/媒体流才能带上
@@ -379,6 +381,78 @@
 
   /* ── 路由与视图 ───────────────────────────────────── */
   const VIEWS = ['library', 'playlists', 'playlist', 'favorites', 'search', 'player', 'settings'];
+
+  /* v2.2.6：记住「从哪来的」，播放页顶部显示多级路径并可一键返回。 */
+  function captureOrigin() {
+    const r = parseHash();
+    if (S.view === 'playlist') {
+      const id = r.params.get('id') || '';
+      const name = ($('pld-name') && $('pld-name').textContent.trim()) || T('列表');
+      return { view: 'playlist', id: id, label: name };
+    }
+    if (S.view === 'favorites') return { view: 'favorites', label: T('收藏') };
+    if (S.view === 'search') {
+      return {
+        view: 'search', label: T('搜索'),
+        q: S.lastQuery || ($('q') && $('q').value) || '', mode: S.searchMode
+      };
+    }
+    if (S.view === 'playlists') return { view: 'playlists', label: T('列表') };
+    return { view: 'library', label: T('曲库') };
+  }
+
+  function returnToOrigin() {
+    const o = S.origin;
+    if (!o || o.view === 'player') { go('library'); return; }
+    if (o.view === 'playlist' && o.id) { go('playlist', { id: o.id }); return; }
+    if (o.view === 'search' && o.q) { go('search', { q: o.q, mode: o.mode || 'song' }); return; }
+    go(o.view);
+  }
+
+  function renderPlayerPath() {
+    const nav = $('player-path');
+    if (!nav) return;
+    nav.innerHTML = '';
+    const o = S.origin || { view: 'library', label: T('曲库') };
+    const addLink = function (label, fn) {
+      const b = document.createElement('button');
+      b.type = 'button'; b.className = 'path-link'; b.textContent = label;
+      b.addEventListener('click', fn);
+      nav.appendChild(b);
+    };
+    const sep = function () {
+      const x = document.createElement('span');
+      x.className = 'path-sep'; x.setAttribute('aria-hidden', 'true'); x.textContent = '›';
+      nav.appendChild(x);
+    };
+    addLink(T('曲库'), function () { go('library'); });
+    if (o.view === 'playlist') {
+      sep(); addLink(T('列表'), function () { go('playlists'); });
+      sep();
+      addLink(o.label || T('列表'), function () {
+        if (o.id) go('playlist', { id: o.id }); else go('playlists');
+      });
+    } else if (o.view === 'favorites' || o.view === 'search') {
+      sep(); addLink(o.label, function () {
+        if (o.view === 'search' && o.q) go('search', { q: o.q, mode: o.mode || 'song' });
+        else go(o.view);
+      });
+    }
+    sep();
+    const cur = document.createElement('span');
+    cur.className = 'path-now';
+    cur.textContent = (S.current && S.current.title) || T('正在播放');
+    nav.appendChild(cur);
+    const back = document.createElement('button');
+    back.type = 'button'; back.className = 'btn ghost path-back';
+    back.id = 'btn-player-back';
+    back.textContent = '← ' + T('返回上一级');
+    back.title = T('回到进入播放页前的界面');
+    back.addEventListener('click', returnToOrigin);
+    nav.appendChild(back);
+  }
+
+
   function parseHash() {
     const raw = (location.hash || '#/library').replace(/^#/, '');
     const qi = raw.indexOf('?');
@@ -401,6 +475,7 @@
     renderMini();
     if (!opts.keepScroll) window.scrollTo(0, 0);
     if (view === 'settings') { renderSettings(); layoutSettingsMasonry(true); }
+    if (view === 'player') renderPlayerPath();
     if (view === 'playlists' && window.MPList) window.MPList.render();
     if (view === 'favorites' && window.MPFav) window.MPFav.render();
     if (view === 'playlist' && window.MPList) {
@@ -684,7 +759,9 @@
   }
 
   function peerChips(list) {
-    if (!list || !list.length) return '';
+    // v2.2.6：只显示手写配置的对端；本机自身与自动发现的节点不重复占一行。
+    list = (list || []).filter(function (p) { return p.url && !p.self && !p.discovered; });
+    if (!list.length) return '';
     return list.map(function (p) {
       const off = !p.online;
       const shared = p.shared !== false;
@@ -1393,8 +1470,13 @@
     renderBadges(item, null, '');
     renderMini();
     if (!(opts && opts.keepView)) {
-      if (S.view !== 'player') go('player');
-      else show('player');
+      if (S.view !== 'player') {
+        S.origin = captureOrigin();
+        go('player');
+      } else {
+        show('player');
+        renderPlayerPath();
+      }
     }
     window.scrollTo(0, 0);
     if (typeof seekTo === 'number' && seekTo > 0) {
@@ -1434,7 +1516,7 @@
     sessionSaveAt = now;
     const t = (player.el && player.el.currentTime) || 0;
     LS.set('session', {
-      v: 1, at: now, view: S.view, queue: queue, qi: qi,
+      v: 1, at: now, view: S.view, origin: S.origin, queue: queue, qi: qi,
       time: t > 0 ? t : 0,
       repeat: S.repeat
     });
@@ -1448,6 +1530,7 @@
       try { return itemFromRef(r); } catch (e) { return null; }
     }).filter(Boolean);
     if (!queue.length) return false;
+    if (s.origin && s.origin.view) S.origin = s.origin;
     const qi = Math.max(0, Math.min(queue.length - 1, Number(s.qi) || 0));
     if (s.repeat === 'one' || s.repeat === 'all' || s.repeat === 'off') S.repeat = s.repeat;
     const at = Number(s.time) || 0;
@@ -2929,6 +3012,23 @@
     });
   }
 
+  /* v2.2.6：曲库页头 / 筛选 / 对端状态整块吸顶；只在真正吸住时加深背景。 */
+  function bindLibraryPin() {
+    const pin = $('lib-pin');
+    if (!pin) return;
+    let raf = 0;
+    const update = function () {
+      raf = 0;
+      const view = $('view-library');
+      const hh = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--header-h')) || 64;
+      const top = pin.getBoundingClientRect().top;
+      pin.classList.toggle('is-stuck', !view.hidden && top <= hh + 12 && window.scrollY > 8);
+    };
+    window.addEventListener('scroll', function () { if (!raf) raf = requestAnimationFrame(update); }, { passive: true });
+    window.addEventListener('resize', update);
+    update();
+  }
+
   /* v2.2.5：设置页按「最短栏目」重新分栏，卡片按自身高度紧密堆叠，
      不再出现 CSS 多列因卡片不可拆而一边高一边低、整行留白的问题。 */
   let settingsMasonryTimer = 0;
@@ -3938,6 +4038,7 @@
     measureBars();
     bind();
     bindPointerGlow();
+    bindLibraryPin();
     setInterval(paintSeekWave, 700);
     // 播放列表模块：注入它需要的少数几个能力，避免两个文件互相引用内部函数
     if (window.MPList) {

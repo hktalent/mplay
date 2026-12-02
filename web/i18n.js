@@ -718,6 +718,10 @@
     ["-50dB 以下轻微下压 12dB，安静段不再沙沙响；不做硬切，避免吃字。", "Gently pulls 12 dB below -50 dB so quiet passages stop hissing; no hard gating, so no words get eaten."],
     ["这条链路只作用于本机曲库流：升采样 → EQ → 多段压缩 → 激励器 → 噪声门 → 立体声拓宽 → 响度归一化 → 限制器。改完立即生效。", "This chain only runs on local library streams: upsampling, EQ, multiband compression, exciter, noise gate, stereo widening, loudness normalization and a limiter. Changes apply instantly."],
     ["近似 BS.1770 K 加权测响度，目标 -16 LUFS，最多修 ±12dB；切歌不再忽大忽小。", "Approximate BS.1770 K-weighted loudness targeting -16 LUFS, correcting up to ±12 dB, so tracks stop jumping in volume."],
+    ["播放来源路径", "Playback source path"],
+    ["返回上一级", "Back"],
+    ["回到进入播放页前的界面", "Back to the previous screen"],
+    ["正在播放", "Now playing"],
 
   ];
 

@@ -41,6 +41,8 @@
   </div>
   <!-- 曲库 -->
   <section class="view" id="view-library" hidden>
+    <!-- v2.2.6：曲库页头、筛选、对端状态整块吸顶，滚动长列表时始终可见 -->
+    <div class="lib-pin" id="lib-pin">
     <div class="view-head">
       <div class="head-text">
         <h1>曲库</h1>
@@ -127,6 +129,7 @@
     </div>
 
     <div class="stats-line" id="lib-chips"></div>
+    </div>
     <div class="list" id="lib-list" aria-live="polite"></div>
     <div class="empty" id="lib-empty" hidden>
       <div class="empty-art">♪</div>
@@ -236,6 +239,8 @@
 
   <!-- 播放器 -->
   <section class="view" id="view-player" hidden>
+    <!-- v2.2.6：播放页多级路径，可点回曲库 / 列表 / 当前列表 -->
+    <nav class="player-path" id="player-path" aria-label="播放来源路径"></nav>
     <div class="player">
       <div class="stage-wrap">
         <div class="stage is-audio" id="stage">
