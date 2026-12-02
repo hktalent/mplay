@@ -159,6 +159,7 @@ func New(o Options) *Server {
 	s.mux.HandleFunc("POST /api/pick/folder", s.handlePickFolder)
 	s.mux.HandleFunc("POST /api/open", s.handleOpen)
 	s.mux.HandleFunc("GET /api/peer/snapshot", s.handlePeerSnapshot)
+	s.mux.HandleFunc("POST /api/peer/chat", s.handlePeerChat)
 	s.mux.HandleFunc("GET /api/peer/probe", s.handlePeerProbe)
 	s.mux.HandleFunc("GET /api/stats", s.handleStats)
 	// 播放列表 + 导入

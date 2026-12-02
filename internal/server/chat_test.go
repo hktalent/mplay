@@ -1,8 +1,15 @@
 package server
 
 import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/hktalent/mplay/internal/config"
+	"github.com/hktalent/mplay/internal/peer"
 )
 
 func TestChatPresenceCountsAndSwitch(t *testing.T) {
@@ -60,5 +67,132 @@ func TestChatPresenceStopAll(t *testing.T) {
 	}
 	if len(c.Counts()) != 0 {
 		t.Fatalf("counts not empty: %#v", c.Counts())
+	}
+}
+
+func TestChatRemoteMergeDedupAndExpiry(t *testing.T) {
+	c := NewChatPresence()
+	now := time.Unix(3000, 0)
+	c.now = func() time.Time { return now }
+
+	if !c.ApplyRemote("node-a", "song-x", 2) {
+		t.Fatalf("first remote state should change")
+	}
+	if c.Total("song-x") != 2 {
+		t.Fatalf("total = %d, want 2", c.Total("song-x"))
+	}
+	// 同一台机器重复转告同一份状态不能翻倍
+	if c.ApplyRemote("node-a", "song-x", 2) {
+		t.Fatalf("same origin same count should not change")
+	}
+	if !c.ApplyRemote("node-b", "song-x", 1) {
+		t.Fatalf("second origin should change")
+	}
+	if counts := c.Counts(); counts["song-x"] != 3 {
+		t.Fatalf("merged counts = %#v, want 3", counts)
+	}
+	if c.ApplyRemote("node-b", "song-x", 0) != true {
+		t.Fatalf("zero should clear remote state")
+	}
+	if c.Total("song-x") != 2 {
+		t.Fatalf("after remote stop total = %d, want 2", c.Total("song-x"))
+	}
+
+	now = now.Add(remoteChatTTL + time.Second)
+	if c.Total("song-x") != 0 {
+		t.Fatalf("stale remote state should expire, total = %d", c.Total("song-x"))
+	}
+}
+
+func TestChatPresenceBroadcastsAcrossPeers(t *testing.T) {
+	token := "chat-token"
+	cfgA := &config.Config{AuthToken: token, NodeID: "aaaa1111bbbb2222"}
+	cfgB := &config.Config{AuthToken: token, NodeID: "cccc3333dddd4444"}
+	sA := New(Options{Cfg: cfgA, Version: "test"})
+	sB := New(Options{Cfg: cfgB, Version: "test"})
+	tsA := httptest.NewServer(sA.Handler())
+	defer tsA.Close()
+	tsB := httptest.NewServer(sB.Handler())
+	defer tsB.Close()
+
+	poolA := peer.New("A", token)
+	poolA.SetIdentity(cfgA.NodeID, true)
+	poolA.SetPeers([]config.Peer{{Name: "B", URL: tsB.URL}})
+	sA.o.Peers = poolA
+
+	poolB := peer.New("B", token)
+	poolB.SetIdentity(cfgB.NodeID, true)
+	poolB.SetPeers([]config.Peer{{Name: "A", URL: tsA.URL}})
+	sB.o.Peers = poolB
+
+	postChat := func(t *testing.T, base, cid string) {
+		t.Helper()
+		body := strings.NewReader(`{"trackId":"song-1","cid":"` + cid + `","active":true}`)
+		req, err := http.NewRequest(http.MethodPost, base+"/api/chat", body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set(peer.TokenHeader, token)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("POST /api/chat = %d", resp.StatusCode)
+		}
+	}
+	count := func(t *testing.T, base string) int {
+		t.Helper()
+		req, _ := http.NewRequest(http.MethodGet, base+"/api/chat?track=song-1&cid=observer", nil)
+		req.Header.Set(peer.TokenHeader, token)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		var out struct {
+			Count int `json:"count"`
+		}
+		if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+			t.Fatal(err)
+		}
+		return out.Count
+	}
+
+	postChat(t, tsA.URL, "a-client")
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) && count(t, tsB.URL) < 1 {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if n := count(t, tsB.URL); n != 1 {
+		t.Fatalf("B should see A's chat, got %d", n)
+	}
+
+	postChat(t, tsB.URL, "b-client")
+	for time.Now().Before(deadline) && count(t, tsA.URL) < 2 {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if n := count(t, tsA.URL); n != 2 {
+		t.Fatalf("A should see both chats, got %d", n)
+	}
+	if n := count(t, tsB.URL); n != 2 {
+		t.Fatalf("B should see both chats, got %d", n)
+	}
+}
+
+func TestChatRemoteSweepReportsExpiry(t *testing.T) {
+	c := NewChatPresence()
+	now := time.Unix(4000, 0)
+	c.now = func() time.Time { return now }
+	c.ApplyRemote("node-a", "song-y", 2)
+	now = now.Add(remoteChatTTL + time.Second)
+	states := c.SweepRemote()
+	if len(states) != 1 || states[0].TrackID != "song-y" {
+		t.Fatalf("sweep remote = %#v, want song-y", states)
+	}
+	if c.Total("song-y") != 0 {
+		t.Fatalf("after sweep total = %d, want 0", c.Total("song-y"))
 	}
 }

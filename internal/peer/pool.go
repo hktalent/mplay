@@ -21,6 +21,7 @@
 package peer
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha1"
 	"encoding/hex"
@@ -377,6 +378,51 @@ func (p *Pool) fetch(ctx context.Context, base, token string) (*snapshot, error)
 		return nil, fmt.Errorf("返回内容无法解析：%v", err)
 	}
 	return &snap, nil
+}
+
+// PublishChat 把一帧聊天状态异步发给所有已知对端：手写地址与转告地址都发，
+// 在线与否都试一次（首次启动还没跑 Refresh 时也要能广播）。失败不重试，
+// 下一个 15 秒周期会再发一次；聊天不能被慢对端拖住播放请求。
+func (p *Pool) PublishChat(payload any) {
+	data, err := json.Marshal(payload)
+	if err != nil {
+		return
+	}
+	p.mu.RLock()
+	token := p.token
+	seen := make(map[string]bool, len(p.nodes)+len(p.discovered))
+	urls := make([]string, 0, len(p.nodes)+len(p.discovered))
+	for _, n := range p.allLocked() {
+		u := strings.TrimRight(strings.TrimSpace(n.Config.URL), "/")
+		if u == "" || seen[u] {
+			continue
+		}
+		seen[u] = true
+		urls = append(urls, u)
+	}
+	p.mu.RUnlock()
+
+	for _, base := range urls {
+		go p.postChat(base, token, data)
+	}
+}
+
+func (p *Pool) postChat(base, token string, data []byte) {
+	req, err := http.NewRequest(http.MethodPost, base+"/api/peer/chat", bytes.NewReader(data))
+	if err != nil {
+		return
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json")
+	if token != "" {
+		req.Header.Set(TokenHeader, token)
+	}
+	resp, err := p.http.Do(req)
+	if err != nil {
+		return
+	}
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64))
+	_ = resp.Body.Close()
 }
 
 // key 是拼远端 ID 用的稳定前缀：对端实例 ID 的前 8 位；老版本没有 ID 时退回

@@ -1786,3 +1786,43 @@ input[type="range"]:hover::-moz-range-thumb {
   .tile-play:hover, .chat-chip:hover, .chat-off:hover, .watch-chip:hover { transform: none; }
   .tile::after, .track-row::after, .card::after, .pl-row::after, .btn::after, .chip::after { display: none; }
 }
+
+/* ── v2.2.5 设置页：masonry 分栏，卡片按自身高度紧密排列 ── */
+#view-settings .cards {
+  display: block;
+  columns: 3 320px;
+  column-gap: 14px;
+}
+#view-settings .cards > .card {
+  width: 100%;
+  margin: 0 0 14px;
+  break-inside: avoid;
+  -webkit-column-break-inside: avoid;
+  page-break-inside: avoid;
+}
+#view-settings .cards.is-masonry {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  columns: auto;
+}
+#view-settings .cards.is-masonry > .masonry-col {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+#view-settings .cards.is-masonry .card {
+  width: 100%;
+  margin: 0;
+  break-inside: auto;
+  -webkit-column-break-inside: auto;
+  page-break-inside: auto;
+}
+@media (max-width: 1100px) {
+  #view-settings .cards { columns: 2 300px; }
+}
+@media (max-width: 760px) {
+  #view-settings .cards { columns: 1; }
+}

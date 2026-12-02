@@ -400,7 +400,7 @@
     });
     renderMini();
     if (!opts.keepScroll) window.scrollTo(0, 0);
-    if (view === 'settings') renderSettings();
+    if (view === 'settings') { renderSettings(); layoutSettingsMasonry(true); }
     if (view === 'playlists' && window.MPList) window.MPList.render();
     if (view === 'favorites' && window.MPFav) window.MPFav.render();
     if (view === 'playlist' && window.MPList) {
@@ -2526,7 +2526,9 @@
           : T('这个实例没有设令牌，这里可以留空；哪天开了令牌，再回来填一次。'));
     }
     if ($('in-peers') && !$('in-peers').dataset.touched) {
-      $('in-peers').value = (c.peers || []).map(function (p) { return p.name + '=' + p.url; }).join('\n');
+      $('in-peers').value = (c.peers || [])
+        .filter(function (p) { return p.url && !p.discovered; })
+        .map(function (p) { return p.name + '=' + p.url; }).join('\n');
     }
     if ($('in-node-name') && !$('in-node-name').dataset.touched) {
       $('in-node-name').value = c.nodeName || '';
@@ -2596,6 +2598,7 @@
     $('btn-reveal').hidden = !S.desktop;
     $('btn-open-player').hidden = !S.desktop;
     $('btn-clear-files').hidden = !S.files.length;
+    layoutSettingsMasonry(true);
   }
 
   function renderSettingsDirs() {
@@ -2924,6 +2927,45 @@
     $$('#lib-tiles .tile').forEach(function (t) {
       t.classList.toggle('is-on', t.dataset.filter === S.filter);
     });
+  }
+
+  /* v2.2.5：设置页按「最短栏目」重新分栏，卡片按自身高度紧密堆叠，
+     不再出现 CSS 多列因卡片不可拆而一边高一边低、整行留白的问题。 */
+  let settingsMasonryTimer = 0;
+  function layoutSettingsMasonry(force) {
+    const view = $('view-settings');
+    const box = view && view.querySelector('.cards');
+    if (!box || view.hidden) return;
+    if (!box.__order) box.__order = Array.prototype.slice.call(box.querySelectorAll('.card'));
+    const order = box.__order;
+    const w = box.clientWidth;
+    const n = w >= 1100 ? 3 : (w >= 760 ? 2 : 1);
+    if (!force && box.classList.contains('is-masonry') && box.__cols === n) return;
+    box.textContent = '';
+    box.classList.add('is-masonry');
+    const cols = [];
+    for (let i = 0; i < n; i++) {
+      const col = document.createElement('div');
+      col.className = 'masonry-col';
+      box.appendChild(col);
+      cols.push(col);
+    }
+    order.forEach(function (card) {
+      let shortest = cols[0];
+      for (let i = 1; i < cols.length; i++) {
+        if (cols[i].offsetHeight < shortest.offsetHeight) shortest = cols[i];
+      }
+      shortest.appendChild(card);
+    });
+    box.__cols = n;
+    box.__w = w;
+  }
+  function scheduleSettingsMasonry() {
+    if (settingsMasonryTimer) clearTimeout(settingsMasonryTimer);
+    settingsMasonryTimer = setTimeout(function () {
+      settingsMasonryTimer = 0;
+      layoutSettingsMasonry(false);
+    }, 80);
   }
 
   /* v2.2.4：所有按钮 / 卡片 / 曲库行的指针跟随柔光。
@@ -3866,6 +3908,7 @@
     window.addEventListener('pagehide', function () { saveSession(true); chatUnload(); });
     window.addEventListener('beforeunload', function () { saveSession(true); chatUnload(); });
     window.addEventListener('resize', measureBars);
+    window.addEventListener('resize', scheduleSettingsMasonry);
     if (window.ResizeObserver) {
       const ro = new ResizeObserver(measureBars);
       const head = document.querySelector('header.topbar');
