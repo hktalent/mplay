@@ -181,6 +181,11 @@
     if (viz) viz.addEventListener('change', function () {
       B.setVizStyle(this.value);
     });
+    // v2.2.4：面板里的配色下拉漏了监听，选了不生效。和设置页共用 setVizColor。
+    const vizColor = $('fx-viz-color');
+    if (vizColor) vizColor.addEventListener('change', function () {
+      B.setVizColor(this.value);
+    });
 
     const reset = $('fx-reset');
     if (reset) reset.addEventListener('click', function () {

@@ -2926,6 +2926,30 @@
     });
   }
 
+  /* v2.2.4：所有按钮 / 卡片 / 曲库行的指针跟随柔光。
+     只写 CSS 变量，不挂事件到具体元素，列表重渲染后也自动生效。 */
+  function bindPointerGlow() {
+    if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const SEL = '.btn,.chip,.ico,.tile,.tile-play,.track-row,.card,.pl-row,.chat-chip,.chat-off,.watch-chip,.dir-list li,.pl-rm';
+    let cur = null, mx = '50%', my = '50%', raf = 0;
+    const flush = function () {
+      raf = 0;
+      if (!cur) return;
+      cur.style.setProperty('--mx', mx);
+      cur.style.setProperty('--my', my);
+    };
+    document.addEventListener('pointermove', function (ev) {
+      const t = ev.target && ev.target.closest ? ev.target.closest(SEL) : null;
+      if (!t) { cur = null; return; }
+      const r = t.getBoundingClientRect();
+      if (!r.width || !r.height) return;
+      cur = t;
+      mx = ((ev.clientX - r.left) / r.width * 100).toFixed(1) + '%';
+      my = ((ev.clientY - r.top) / r.height * 100).toFixed(1) + '%';
+      if (!raf) raf = requestAnimationFrame(flush);
+    }, { passive: true });
+  }
+
   function bind() {
     $('search-form').addEventListener('submit', function (ev) {
       ev.preventDefault();
@@ -3870,6 +3894,7 @@
     if (langSel) langSel.value = S.lang;
     measureBars();
     bind();
+    bindPointerGlow();
     setInterval(paintSeekWave, 700);
     // 播放列表模块：注入它需要的少数几个能力，避免两个文件互相引用内部函数
     if (window.MPList) {

@@ -1587,3 +1587,202 @@ body.pick-on #lib-list, body.pick-on #sr-list, body.pick-on #track-list { paddin
 .crawl-shard .bytes { color: var(--dim); }
 .crawl-shard .count { color: var(--muted); }
 .crawl-shard.is-full { border-color: rgba(255, 154, 77, 0.35); }
+
+/* ── v2.2.4 立体光影 / 指针动态高光 ─────────────────
+   目标：板块有真实厚度，按钮与可操作区域在鼠标下浮起并出现跟随指针的柔光。
+   所有效果只用 transform / box-shadow / opacity，不改布局尺寸。 */
+:root {
+  --elev-1: inset 0 1px 0 rgba(255, 255, 255, 0.07), 0 14px 30px -18px rgba(0, 0, 0, 0.9), 0 2px 6px rgba(0, 0, 0, 0.28);
+  --elev-2: inset 0 1px 0 rgba(255, 255, 255, 0.1), 0 22px 48px -22px rgba(0, 0, 0, 0.95), 0 4px 10px rgba(0, 0, 0, 0.32);
+  --elev-glow: 0 0 0 1px rgba(255, 154, 77, 0.18), 0 16px 34px -16px rgba(0, 0, 0, 0.95), 0 0 22px rgba(255, 154, 77, 0.16);
+  --ring-accent: 0 0 0 3px rgba(255, 154, 77, 0.14);
+}
+
+/* 页面层次：主内容轻微抬起，背景有不抢眼的纵深 */
+main { position: relative; z-index: 1; }
+.topbar {
+  background: linear-gradient(180deg, rgba(18, 22, 30, 0.9), rgba(10, 12, 16, 0.76));
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.06) inset, 0 14px 36px -24px rgba(0, 0, 0, 0.95);
+}
+.site-footer {
+  box-shadow: 0 -1px 0 rgba(255, 255, 255, 0.05) inset, 0 -12px 30px -24px rgba(0, 0, 0, 0.9);
+}
+
+/* 大板块：顶部高光 + 底部暗边，像浮在背景上 */
+.card, .lyric-side, .player-bar, .modal-panel {
+  background-image:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.055), rgba(255, 255, 255, 0.018) 36%, rgba(0, 0, 0, 0.1));
+  box-shadow: var(--elev-1);
+}
+.card, .lyric-side, .player-bar { transition: box-shadow 0.25s ease, border-color 0.25s ease; }
+.card:hover, .lyric-side:hover, .player-bar:hover {
+  border-color: rgba(255, 255, 255, 0.12);
+  box-shadow: var(--elev-2);
+}
+.art-inner img {
+  box-shadow: 0 34px 90px rgba(0, 0, 0, 0.7), 0 10px 28px rgba(0, 0, 0, 0.42);
+  border-color: rgba(255, 255, 255, 0.22);
+}
+.modal-panel {
+  background: linear-gradient(180deg, #171c26, #10141c 60%, #0d1118);
+  box-shadow: 0 50px 130px rgba(0, 0, 0, 0.78), 0 0 0 1px rgba(255, 255, 255, 0.05) inset,
+    0 0 70px rgba(255, 154, 77, 0.06);
+}
+
+/* 搜索框：内凹 + 聚焦时外发光 */
+.searchbox, .lib-search {
+  box-shadow: inset 0 2px 8px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.04);
+  transition: border-color 0.2s, box-shadow 0.2s, background 0.2s;
+}
+.searchbox:focus-within, .lib-search:focus-within {
+  border-color: rgba(255, 154, 77, 0.55);
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.3), 0 0 0 3px rgba(255, 154, 77, 0.12), 0 0 26px rgba(255, 154, 77, 0.15);
+}
+
+/* 统计卡片：从平面变成有厚度的按键 */
+.tile {
+  position: relative; overflow: hidden;
+  background-image: linear-gradient(165deg, rgba(255, 255, 255, 0.075), rgba(255, 255, 255, 0.012) 38%, rgba(0, 0, 0, 0.12));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.09), inset 0 -1px 0 rgba(0, 0, 0, 0.45),
+    0 12px 26px -18px rgba(0, 0, 0, 0.95), 0 2px 5px rgba(0, 0, 0, 0.3);
+  transition: transform 0.2s cubic-bezier(0.2, 0.8, 0.2, 1), box-shadow 0.22s, border-color 0.2s;
+}
+.tile:hover {
+  transform: translateY(-3px);
+  border-color: rgba(255, 154, 77, 0.32);
+  box-shadow: var(--elev-glow);
+}
+.tile.is-on {
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 16px 34px -20px rgba(0, 0, 0, 0.95),
+    0 0 22px rgba(255, 154, 77, 0.16);
+}
+
+/* 曲库行：悬停浮起，边缘带一点暖光 */
+.list { perspective: 1200px; }
+.track-row {
+  position: relative; overflow: hidden;
+  background-image: linear-gradient(110deg, rgba(255, 255, 255, 0.045), rgba(255, 255, 255, 0.012) 45%, rgba(0, 0, 0, 0.08));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05), 0 6px 16px -14px rgba(0, 0, 0, 0.9);
+  transition: transform 0.2s cubic-bezier(0.2, 0.8, 0.2, 1), box-shadow 0.22s, border-color 0.18s, background 0.18s;
+}
+.track-row:hover {
+  transform: translateY(-2px);
+  border-color: rgba(255, 255, 255, 0.16);
+  box-shadow: 0 18px 34px -20px rgba(0, 0, 0, 0.95), 0 0 18px rgba(255, 154, 77, 0.08);
+}
+.track-row.is-playing:hover {
+  border-color: rgba(255, 154, 77, 0.55);
+  box-shadow: 0 18px 36px -20px rgba(0, 0, 0, 0.95), 0 0 24px rgba(255, 154, 77, 0.2);
+}
+.thumb { box-shadow: 0 8px 18px -10px rgba(0, 0, 0, 0.9), inset 0 0 0 1px rgba(255, 255, 255, 0.05); }
+
+/* 按钮：渐变位移 + 浮起 + 光晕 */
+.btn, .chip, .ico, .tile-play, .chat-chip, .chat-off, .watch-chip, .pl-rm {
+  transition: transform 0.18s cubic-bezier(0.2, 0.8, 0.2, 1), box-shadow 0.2s, background 0.18s,
+    border-color 0.18s, color 0.18s;
+}
+.btn {
+  position: relative; overflow: hidden;
+  background-image: linear-gradient(110deg, rgba(255, 255, 255, 0.09), rgba(255, 255, 255, 0.035) 46%, rgba(255, 154, 77, 0.1));
+  background-size: 180% 100%;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1), 0 6px 16px -12px rgba(0, 0, 0, 0.9);
+}
+.btn:hover {
+  transform: translateY(-2px);
+  background-position: 100% 0;
+  border-color: rgba(255, 185, 130, 0.48);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16), 0 14px 26px -14px rgba(0, 0, 0, 0.95),
+    0 0 20px rgba(255, 154, 77, 0.18);
+}
+.btn.ghost:hover {
+  color: var(--text);
+  background-image: linear-gradient(110deg, rgba(255, 255, 255, 0.08), rgba(255, 154, 77, 0.09));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1), 0 10px 24px -16px rgba(0, 0, 0, 0.95),
+    0 0 18px rgba(255, 154, 77, 0.12);
+}
+.btn:active { transform: translateY(0) scale(0.985); }
+.chip:hover {
+  transform: translateY(-2px);
+  border-color: rgba(255, 154, 77, 0.4);
+  box-shadow: 0 10px 20px -14px rgba(0, 0, 0, 0.95), 0 0 16px rgba(255, 154, 77, 0.12);
+}
+.chip.is-on:hover { box-shadow: 0 10px 22px -14px rgba(0, 0, 0, 0.95), 0 0 20px rgba(255, 154, 77, 0.22); }
+.ico:hover {
+  transform: translateY(-2px);
+  border-color: rgba(255, 255, 255, 0.12);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.09), 0 10px 20px -14px rgba(0, 0, 0, 0.95),
+    0 0 18px rgba(255, 154, 77, 0.14);
+}
+.ico.play:hover {
+  transform: translateY(-2px) scale(1.06);
+  background: linear-gradient(180deg, #ffb26e, #ff8b3d);
+  box-shadow: 0 16px 34px -10px rgba(255, 120, 40, 0.55), 0 0 28px rgba(255, 154, 77, 0.4);
+}
+.ico:active, .chat-chip:active, .chat-off:active { transform: translateY(0) scale(0.97); }
+.tile-play:hover {
+  transform: translateY(-1px) scale(1.06);
+  box-shadow: 0 8px 20px -10px rgba(0, 0, 0, 0.9), 0 0 14px rgba(255, 154, 77, 0.22);
+}
+.chat-chip:hover, .chat-off:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 8px 18px -12px rgba(0, 0, 0, 0.9), 0 0 16px rgba(138, 180, 255, 0.24);
+}
+.watch-chip:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 8px 18px -12px rgba(0, 0, 0, 0.9), 0 0 14px rgba(110, 231, 168, 0.16);
+}
+.pl-rm:hover {
+  background: rgba(255, 110, 110, 0.12);
+  box-shadow: 0 0 12px rgba(255, 110, 110, 0.18);
+}
+
+/* 下拉框 / 可操作表单 */
+.select, select, .lib-search input, .searchbox input {
+  transition: border-color 0.18s, box-shadow 0.18s, background 0.18s, transform 0.18s;
+}
+.select:hover, select:hover {
+  border-color: rgba(255, 154, 77, 0.38);
+  box-shadow: 0 6px 16px -12px rgba(0, 0, 0, 0.95), 0 0 14px rgba(255, 154, 77, 0.1);
+}
+input[type="range"]:hover::-webkit-slider-thumb {
+  box-shadow: 0 0 0 5px rgba(255, 154, 77, 0.14), 0 0 16px rgba(255, 154, 77, 0.5);
+}
+input[type="range"]:hover::-moz-range-thumb {
+  box-shadow: 0 0 0 5px rgba(255, 154, 77, 0.14), 0 0 16px rgba(255, 154, 77, 0.5);
+}
+
+/* 指针跟随高光：JS 写入 --mx/--my，不拦截点击 */
+.tile::after, .track-row::after, .card::after, .pl-row::after, .btn::after, .chip::after,
+.dir-list li::after, .ico::after, .tile-play::after, .chat-chip::after, .chat-off::after,
+.watch-chip::after, .pl-rm::after {
+  content: '';
+  position: absolute; inset: 0; z-index: 2; pointer-events: none;
+  border-radius: inherit;
+  background: radial-gradient(circle var(--glow-r, 84px) at var(--mx, 50%) var(--my, 50%),
+    rgba(255, 240, 220, 0.075), rgba(255, 170, 100, 0.028) 45%, transparent 72%);
+  opacity: 0; transition: opacity 0.28s ease;
+  mix-blend-mode: soft-light;
+}
+.tile:hover::after, .track-row:hover::after, .card:hover::after, .pl-row:hover::after,
+.btn:hover::after, .chip:hover::after, .dir-list li:hover::after, .ico:hover::after,
+.tile-play:hover::after, .chat-chip:hover::after, .chat-off:hover::after,
+.watch-chip:hover::after, .pl-rm:hover::after { opacity: 0.72; }
+.card, .pl-row, .dir-list li, .ico, .tile-play, .chat-chip, .chat-off, .watch-chip, .pl-rm {
+  position: relative;
+}
+.ico, .tile-play, .chat-chip, .chat-off, .watch-chip, .pl-rm { --glow-r: 42px; overflow: hidden; }
+.card, .pl-row { overflow: hidden; }
+
+/* 键盘可达性：焦点仍要一眼看到 */
+.btn:focus-visible, .chip:focus-visible, .ico:focus-visible, .tile:focus-visible,
+.track-row:focus-visible, .chat-chip:focus-visible, .chat-off:focus-visible,
+.select:focus-visible, select:focus-visible, input:focus-visible {
+  outline: none;
+  box-shadow: var(--ring-accent), 0 0 0 1px rgba(255, 154, 77, 0.6) inset;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tile:hover, .track-row:hover, .btn:hover, .chip:hover, .ico:hover,
+  .tile-play:hover, .chat-chip:hover, .chat-off:hover, .watch-chip:hover { transform: none; }
+  .tile::after, .track-row::after, .card::after, .pl-row::after, .btn::after, .chip::after { display: none; }
+}
