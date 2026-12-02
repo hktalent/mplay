@@ -76,12 +76,12 @@
   --panel2: #f1f5fa;
   --text: #172033;
   --muted: #56657a;
-  --dim: #78879a;
+  --dim: #5f6e81;
   --accent: #3563e9;
   --accent-rgb: 53, 99, 233;
   --accent-deep: #2447c4;
-  --accent2: #009c96;
-  --accent2-rgb: 0, 156, 150;
+  --accent2: #007a75;
+  --accent2-rgb: 0, 122, 117;
   --accent-soft: rgba(var(--accent-rgb), 0.11);
   --danger: #d64545;
   --info: #2f63c8;
@@ -2064,7 +2064,7 @@ input[type="range"]:hover::-moz-range-thumb {
 .theme-sw-ocean i:nth-child(3) { background: #7c8bff; }
 .theme-sw-dawn i:nth-child(1) { background: #eef2f8; }
 .theme-sw-dawn i:nth-child(2) { background: #3563e9; }
-.theme-sw-dawn i:nth-child(3) { background: #009c96; }
+.theme-sw-dawn i:nth-child(3) { background: #007a75; }
 .theme-txt { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
 .theme-txt b { font-size: 13px; font-weight: 600; }
 .theme-txt small { color: var(--muted); font-size: 11.5px; }
