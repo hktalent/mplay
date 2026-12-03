@@ -5,7 +5,8 @@
 [![ci](https://github.com/hktalent/mplay/actions/workflows/ci.yml/badge.svg)](https://github.com/hktalent/mplay/actions/workflows/ci.yml)
 [![release](https://github.com/hktalent/mplay/actions/workflows/release.yml/badge.svg)](https://github.com/hktalent/mplay/actions/workflows/release.yml)
 [![license](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-<img width="800" alt="image" src="https://github.com/user-attachments/assets/0f73b802-a12e-4760-b381-23d5f1f23710" />
+<img width="800"  src="https://github.com/user-attachments/assets/df8b8341-875b-4e41-a3e8-9f85d0b1d979" />
+
 
 Download builds: [Releases](https://github.com/hktalent/mplay/releases) — macOS universal (Intel + Apple Silicon), Linux x64, Windows x64. Unpack and run.
 
