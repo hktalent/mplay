@@ -270,7 +270,7 @@
     this.n = this.style === 'bands3' ? 3 : n;
     this.bars = [];
     this.el.hidden = true;
-    this.el.className = this.el.className.replace(/\s*viz-(bars|mirror|dots|bands3)/g, '') + ' viz-' + this.style;
+    this.el.className = this.el.className.replace(/\s*viz-(bars|mirror|dots|bands3|sand)/g, '') + ' viz-' + this.style;
     const frag = document.createDocumentFragment();
     const labels = ['低', '中', '高'];
     for (let i = 0; i < this.n; i++) {
@@ -295,7 +295,7 @@
     this.style = style;
     this.n = style === 'bands3' ? 3 : n;
     this.bars = [];
-    el.className = el.className.replace(/\s*viz-(bars|mirror|dots|bands3)/g, '') + ' viz-' + style;
+    el.className = el.className.replace(/\s*viz-(bars|mirror|dots|bands3|sand)/g, '') + ' viz-' + style;
     const labels = ['低', '中', '高'];
     for (let i = 0; i < this.n; i++) {
       const b = document.createElement('i');
@@ -382,7 +382,7 @@
     this.t0 = 0;
     el.hidden = true;
     el.innerHTML = '';
-    el.className = el.className.replace(/\s*viz-(bars|mirror|dots|bands3|neon)/g, '') + ' viz-neon';
+    el.className = el.className.replace(/\s*viz-(bars|mirror|dots|bands3|neon|sand)/g, '') + ' viz-neon';
     const cv = document.createElement('canvas');
     cv.className = 'viz-canvas';
     el.appendChild(cv);
@@ -645,7 +645,7 @@
     this.peaks = new Array(16).fill(0);
     this.sweep = 0;
     el.hidden = true;
-    el.className = el.className.replace(/\s*viz-(bars|mirror|dots|bands3|neon)/g, '') + ' viz-glow viz-' + this.style;
+    el.className = el.className.replace(/\s*viz-(bars|mirror|dots|bands3|neon|sand)/g, '') + ' viz-glow viz-' + this.style;
     const cv = document.createElement('canvas');
     cv.className = 'viz-canvas';
     el.innerHTML = '';
@@ -1215,6 +1215,441 @@
     g.restore();
   };
 
+  /* ── Sand：克拉尼沙盘（v2.3.7）────────────────────────
+     真实沙盘（Chladni plate / cymatics）的二维近似：
+     方形板以某个频率驱动，板面驻波位移
+         Z = cos(mπx)·cos(nπy) − cos(nπx)·cos(mπy)
+     波腹振动最猛，沙粒被抖离波腹，最后停在几乎不动的节线（nodal line）上，
+     图样随驱动频率变化：低频 m,n 小 → 十字 / 蝶形这类简单图形，
+     高频 → 细密网格。频谱质心决定 m,n，总能量决定沙粒跳多高、成线多快。
+
+     每粒沙独立记账：板内坐标 (u,v)、离板高度 h、水平/垂直速度。
+     空中只受重力与气流，落地后才被节线「吸」过去——先跳、后成线，
+     和真沙盘一个节奏。 */
+  function Sand(el, n) {
+    this.el = el;
+    this.n = n;
+    this.style = 'sand';
+    this.palette = VIZ_PALETTES.amber;
+    this.playing = false;
+    this.fake = false;
+    this.raf = 0;
+    this.w = 0; this.h = 0;
+    this.t = 0; this.last = 0;
+    this.energy = 0; this.energyPrev = 0; this.impulse = 0;
+    this.mode = { m: 3, n: 4 };
+    this.candidateMode = null;
+    this.modeHold = 0;
+    this.modeClock = 0;
+    this.grains = [];
+    this.fw = 96; this.fh = 96;
+    const cell = this.fw * this.fh;
+    this.field = new Float32Array(cell);
+    this.gx = new Float32Array(cell);
+    this.gy = new Float32Array(cell);
+    this.fieldPeak = 1;
+    el.hidden = true;
+    el.className = el.className.replace(/\s*viz-(bars|mirror|dots|bands3|neon|glow|sand|scope|led|waterfall|radar|vu|lissajous|ripples|speaker)/g, '') + ' viz-sand';
+    const cv = document.createElement('canvas');
+    cv.className = 'viz-canvas';
+    el.innerHTML = '';
+    el.appendChild(cv);
+    this.cv = cv;
+    this.g = cv.getContext('2d');
+    this.resize();
+    const self = this;
+    if (global.ResizeObserver) {
+      this.ro = new ResizeObserver(function () { self.resize(); });
+      this.ro.observe(el);
+    }
+  }
+
+  Sand.prototype.resize = function () {
+    const r = this.el.getBoundingClientRect();
+    const dpr = Math.min(2, global.devicePixelRatio || 1);
+    const w = Math.max(80, Math.round(r.width || 240));
+    const h = Math.max(60, Math.round(r.height || 160));
+    this.w = w; this.h = h; this.dpr = dpr;
+    this.cv.width = Math.round(w * dpr);
+    this.cv.height = Math.round(h * dpr);
+    this.g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const side = Math.max(60, Math.min(w, h) - Math.min(w, h) * 0.06);
+    this.ps = side;
+    // 宽舞台上把沙盘略偏右，左边留给曲名/歌手，避免长标题压在沙纹上
+    this.px = w > 620 ? (w - side) * 0.66 : (w - side) / 2;
+    this.py = (h - side) / 2;
+    const want = Math.max(2200, Math.min(12000, Math.round(side * side / 16)));
+    this.seed(want);
+    this.buildField();
+    if (!this.playing) {
+      this.settle(160);
+      this.render();
+    }
+  };
+
+  // 铺沙：六成先落在节线附近，四成随机撒（真沙盘第一次起振往往已经有旧纹）
+  Sand.prototype.seed = function (want) {
+    const list = this.grains;
+    while (list.length > want) list.pop();
+    while (list.length < want) {
+      let u = Math.random(), v = Math.random();
+      // 六成沙先落在节线附近，剩下四成随机撒：暂停时也有像样的沙纹，
+      // 不是一盘均匀的噪点。等真实音频来了再重新分布。
+      if (list.length % 10 < 6) {
+        for (let k = 0; k < 36; k++) {
+          u = Math.random(); v = Math.random();
+          if (this.sampleField(u, v) < 0.06) break;
+        }
+      }
+      list.push({
+        u: u, v: v, h: 0, vh: 0, vu: 0, vv: 0,
+        w: 0.7 + Math.random() * 0.9,
+        ph: Math.random() * 6.283
+      });
+    }
+  };
+
+  // 暂停/刚创建时先让沙在节线上落定，避免第一眼是一盘随机噪点
+  Sand.prototype.settle = function (steps) {
+    const keep = this.energy;
+    this.energy = 0.05;
+    for (let i = 0; i < (steps || 80); i++) this.step(0.02);
+    this.energy = keep;
+  };
+
+  /* 驻波场 + 梯度：重建一次给几千粒沙查表，只在模式变化时重算。
+     单一模态才对应「一个驱动频率下的真实沙盘」；叠加多组模态会得到
+     现实中不存在的合成节线，所以这里只保留一组 (m,n)。 */
+  Sand.prototype.buildField = function () {
+    const fw = this.fw, fh = this.fh, f = this.field, PI = Math.PI;
+    const m = this.mode.m, n = this.mode.n;
+    let peak = 0.0001;
+    for (let j = 0; j < fh; j++) {
+      const y = (j + 0.5) / fh;
+      for (let i = 0; i < fw; i++) {
+        const x = (i + 0.5) / fw;
+        const z = Math.cos(m * PI * x) * Math.cos(n * PI * y) -
+                  Math.cos(n * PI * x) * Math.cos(m * PI * y);
+        const a = Math.abs(z);
+        f[j * fw + i] = a;
+        if (a > peak) peak = a;
+      }
+    }
+    this.fieldPeak = peak;
+    for (let j = 0; j < fh; j++) {
+      for (let i = 0; i < fw; i++) {
+        const idx = j * fw + i;
+        const im = i > 0 ? idx - 1 : idx, ip = i < fw - 1 ? idx + 1 : idx;
+        const jm = j > 0 ? idx - fw : idx, jp = j < fh - 1 ? idx + fw : idx;
+        this.gx[idx] = (f[ip] - f[im]) * fw * 0.5 / peak;
+        this.gy[idx] = (f[jp] - f[jm]) * fh * 0.5 / peak;
+        f[idx] = f[idx] / peak;
+      }
+    }
+  };
+
+  Sand.prototype.sampleField = function (u, v) {
+    const fw = this.fw, fh = this.fh;
+    const x = Math.max(0, Math.min(0.99999, u)) * fw - 0.5;
+    const y = Math.max(0, Math.min(0.99999, v)) * fh - 0.5;
+    const i0 = Math.max(0, Math.floor(x)), j0 = Math.max(0, Math.floor(y));
+    const i1 = Math.min(fw - 1, i0 + 1), j1 = Math.min(fh - 1, j0 + 1);
+    const tx = Math.max(0, x - i0), ty = Math.max(0, y - j0);
+    const a = j0 * fw + i0, b = j0 * fw + i1, c = j1 * fw + i0, d = j1 * fw + i1;
+    const top = this.field[a] * (1 - tx) + this.field[b] * tx;
+    const bot = this.field[c] * (1 - tx) + this.field[d] * tx;
+    return top * (1 - ty) + bot * ty;
+  };
+
+  Sand.prototype.gradAt = function (u, v) {
+    const fw = this.fw, fh = this.fh;
+    const i = Math.max(0, Math.min(fw - 1, Math.round(u * fw - 0.5)));
+    const j = Math.max(0, Math.min(fh - 1, Math.round(v * fh - 0.5)));
+    const idx = j * fw + i;
+    return { x: this.gx[idx], y: this.gy[idx] };
+  };
+
+  /* 频谱质心 → 模态号。查表比「m=k, n=k+1」更像真实沙盘：
+     不同频段能量落到不同 (m,n)，图形有十字、蝶形、网格、花瓣等变化，
+     而不是永远沿对角线一族。表按频率大致从低到高排列。 */
+  const SAND_MODES = [
+    { m: 2, n: 3 }, { m: 1, n: 4 }, { m: 3, n: 4 }, { m: 2, n: 5 },
+    { m: 4, n: 5 }, { m: 1, n: 6 }, { m: 3, n: 6 }, { m: 5, n: 6 },
+    { m: 2, n: 7 }, { m: 4, n: 7 }, { m: 6, n: 7 }, { m: 3, n: 8 },
+    { m: 5, n: 8 }, { m: 7, n: 8 }, { m: 4, n: 9 }, { m: 6, n: 9 },
+    { m: 5, n: 10 }, { m: 7, n: 10 }
+  ];
+
+  Sand.prototype.pickMode = function (levels) {
+    const lv = levels || [];
+    const N = lv.length;
+    if (!N) return;
+    let total = 0, wsum = 0, low = 0, mid = 0, high = 0;
+    for (let i = 0; i < N; i++) {
+      const w = lv[i];
+      total += w; wsum += w * i;
+      if (i < N * 0.20) low += w;
+      else if (i < N * 0.64) mid += w;
+      else high += w;
+    }
+    if (total < 0.02) return;
+    const cen = wsum / total / (N - 1);       // 0（低频）→ 1（高频）
+    const tilt = (high - low) / total;        // 偏亮 / 偏闷
+    // 质心决定主档位，亮度偏差最多再挪一格：同一首歌不会来回跳图，
+    // 换一首歌（配器、人声亮度不同）就会换一组节线。
+    let idx = Math.round(Math.pow(cen, 0.72) * (SAND_MODES.length - 1) + tilt * 1.6);
+    idx = Math.max(0, Math.min(SAND_MODES.length - 1, idx));
+    const next = SAND_MODES[idx];
+    if (next.m === this.mode.m && next.n === this.mode.n) {
+      this.candidateMode = null;
+      return;
+    }
+    if (!this.candidateMode || this.candidateMode.m !== next.m || this.candidateMode.n !== next.n) {
+      this.candidateMode = next;
+      this.candidateTicks = 1;
+      return;
+    }
+    this.candidateTicks++;
+    if (this.candidateTicks < 4 || this.modeHold < 2.2) return;
+    this.mode = { m: next.m, n: next.n };
+    this.modeHold = 0;
+    this.candidateMode = null;
+    this.candidateTicks = 0;
+    this.buildField();
+  };
+
+  Sand.prototype.step = function (dt) {
+    dt = Math.max(0.001, Math.min(0.05, dt));
+    const e = Math.max(0, Math.min(1, this.energy));
+    const G = 2.6;             // 重力（归一化板高/秒²）
+    const margin = 0.012;
+    for (let k = 0; k < this.grains.length; k++) {
+      const p = this.grains[k];
+      const f = this.sampleField(p.u, p.v);
+      if (p.h > 0) {
+        // 腾空：只受重力，水平速度保持惯性；沙粒真的被「抛」起来
+        p.vh -= G * dt;
+        p.h += p.vh * dt;
+        p.u += p.vu * dt;
+        p.v += p.vv * dt;
+        if (p.h <= 0) {
+          p.h = 0; p.vh = 0;
+          p.vu *= 0.35; p.vv *= 0.35;
+        }
+      } else {
+        // 贴板：向 |Z| 更小的节线方向滑；波腹处振动强，会把沙抛起来
+        const gd = this.gradAt(p.u, p.v);
+        const gn = Math.hypot(gd.x, gd.y) + 1e-6;
+        const pull = (0.25 + f * 1.15) * (0.35 + e * 0.65);
+        p.vu += (-gd.x / gn) * pull * dt;
+        p.vv += (-gd.y / gn) * pull * dt;
+        const jitter = (0.12 + f * 0.85) * (0.20 + e * 0.80);
+        p.vu += (Math.random() - 0.5) * jitter * dt;
+        p.vv += (Math.random() - 0.5) * jitter * dt;
+        // 节线上摩擦极大，沙才会「停成线」，而不是一路滑到板角堆成一坨
+        const friction = 4.0 + Math.max(0, 1 - f * 6) * 34;
+        const damp = Math.exp(-friction * dt);
+        p.vu *= damp; p.vv *= damp;
+        const sp = Math.hypot(p.vu, p.vv);
+        if (sp > 0.8) { p.vu = p.vu / sp * 0.8; p.vv = p.vv / sp * 0.8; }
+        p.u += p.vu * dt;
+        p.v += p.vv * dt;
+        // 起跳：波腹越强、能量越大、瞬态越猛，跳得越高
+        // 板一振，整盘沙都会轻轻跳；波腹处跳得最高，节线上的只是微颤。
+        // 这样即使沙已经收成线，也一直有「沙粒被震起来」的动感。
+        if (e > 0.06 && Math.random() < ((0.20 + 1.15 * f) * e + this.impulse * 0.8) * dt) {
+          p.vh = (0.24 + Math.random() * 0.46) * (0.45 + e * 0.6) * (0.42 + 0.58 * Math.sqrt(f));
+          p.h = 0.0001;
+          p.vu += (Math.random() - 0.5) * 0.13;
+          p.vv += (Math.random() - 0.5) * 0.13;
+        }
+      }
+      if (p.u < margin) { p.u = margin; p.vu = Math.abs(p.vu) * 0.35; }
+      else if (p.u > 1 - margin) { p.u = 1 - margin; p.vu = -Math.abs(p.vu) * 0.35; }
+      if (p.v < margin) { p.v = margin; p.vv = Math.abs(p.vv) * 0.35; }
+      else if (p.v > 1 - margin) { p.v = 1 - margin; p.vv = -Math.abs(p.vv) * 0.35; }
+    }
+  };
+
+  Sand.prototype.render = function () {
+    const g = this.g;
+    if (!g || !this.w) return;
+    const w = this.w, h = this.h, ps = this.ps, P = this.palette;
+    g.clearRect(0, 0, w, h);
+
+    // 托盘底：四周暗、中央略亮，像一块压实的金属沙盘
+    g.fillStyle = 'rgba(5, 6, 8, 0.96)';
+    g.fillRect(0, 0, w, h);
+    const grd = g.createRadialGradient(w / 2, h / 2, ps * 0.05, w / 2, h / 2, ps * 0.78);
+    grd.addColorStop(0, '#211d18');
+    grd.addColorStop(0.58, '#171410');
+    grd.addColorStop(1, '#0a0a0c');
+    g.fillStyle = grd;
+    g.fillRect(this.px, this.py, ps, ps);
+
+    // 边框内侧的一圈暗角，让沙盘显得有深度
+    const vg = g.createRadialGradient(this.px + ps / 2, this.py + ps / 2, ps * 0.34, this.px + ps / 2, this.py + ps / 2, ps * 0.72);
+    vg.addColorStop(0, 'rgba(0,0,0,0)');
+    vg.addColorStop(1, 'rgba(0,0,0,0.46)');
+    g.fillStyle = vg;
+    g.fillRect(this.px, this.py, ps, ps);
+
+    // 边框 + 振动高光
+    g.strokeStyle = 'rgba(190, 166, 126, 0.42)';
+    g.lineWidth = 1;
+    g.strokeRect(this.px + 0.5, this.py + 0.5, ps - 1, ps - 1);
+    g.save();
+    g.globalAlpha = 0.32 + this.impulse * 0.55;
+    g.strokeStyle = P.main;
+    g.shadowColor = P.main;
+    g.shadowBlur = 10 * (0.4 + this.impulse);
+    g.strokeRect(this.px + 1.5, this.py + 1.5, ps - 3, ps - 3);
+    g.restore();
+
+    // 贴板沙粒：先在板上铺一层暖沙，再把节线附近提亮。
+    // 分层画、不逐粒换 fillStyle，几千粒也不会拖慢 60fps。
+    const n = this.grains.length;
+    g.fillStyle = 'rgba(205, 184, 146, 0.45)';
+    for (let i = 0; i < n; i++) {
+      const p = this.grains[i];
+      if (p.h > 0) continue;
+      const x = this.px + p.u * ps;
+      const y = this.py + p.v * ps;
+      const s = p.w * 1.35;
+      g.fillRect(x - s / 2, y - s / 2, s, s);
+    }
+    g.fillStyle = 'rgba(255, 236, 196, 0.96)';
+    for (let i = 0; i < n; i++) {
+      const p = this.grains[i];
+      if (p.h > 0) continue;
+      const f = this.sampleField(p.u, p.v);
+      if (f > 0.085) continue;
+      const x = this.px + p.u * ps;
+      const y = this.py + p.v * ps;
+      const s = p.w * 1.6;
+      g.fillRect(x - s / 2, y - s / 2, s, s);
+    }
+
+    // 节线最核心的一层：更亮、更细，让沙纹边缘干净
+    g.fillStyle = 'rgba(255, 247, 224, 1)';
+    for (let i = 0; i < n; i++) {
+      const p = this.grains[i];
+      if (p.h > 0) continue;
+      const f = this.sampleField(p.u, p.v);
+      if (f > 0.035) continue;
+      const x = this.px + p.u * ps;
+      const y = this.py + p.v * ps;
+      const s = p.w * 1.25;
+      g.fillRect(x - s / 2, y - s / 2, s, s);
+    }
+
+    // 腾空沙粒：影子留在板上，本体按 h 抬高、放大，跳起来的高度一眼可见
+    for (let i = 0; i < n; i++) {
+      const p = this.grains[i];
+      if (p.h <= 0) continue;
+      const x = this.px + p.u * ps;
+      const y = this.py + p.v * ps;
+      const lift = p.h * ps;
+      const air = Math.min(1, p.h * 14);
+      g.fillStyle = 'rgba(0, 0, 0, 0.26)';
+      g.fillRect(x - 1, y - 1, 2, 2);
+      const sz = 1.3 + air * 2.1;
+      g.fillStyle = air > 0.55 ? 'rgba(255, 244, 214, 0.98)' : 'rgba(255, 224, 176, 0.9)';
+      g.fillRect(x - sz / 2, y - lift - sz / 2, sz, sz);
+    }
+
+    // 起振的一瞬：整盘泛一层光
+    if (this.impulse > 0.02) {
+      g.save();
+      g.globalAlpha = this.impulse * 0.14;
+      g.fillStyle = P.main;
+      g.fillRect(this.px, this.py, ps, ps);
+      g.restore();
+    }
+  };
+
+  Sand.prototype.draw = function (levels) {
+    const now = performance.now();
+    const dt = this.last ? (now - this.last) / 1000 : 0.016;
+    this.last = now;
+    this.t += dt;
+    const lv = levels || [];
+    let peak = 0, sum = 0;
+    for (let i = 0; i < lv.length; i++) { if (lv[i] > peak) peak = lv[i]; sum += lv[i]; }
+    const target = Math.min(1, peak * 0.25 + (sum / Math.max(1, lv.length)) * 1.8);
+    this.energyPrev = this.energy;
+    // 起振快、收得快：沙盘对瞬态最敏感
+    this.energy += (target - this.energy) * (target > this.energy ? 0.35 : 0.12);
+    const rise = this.energy - this.energyPrev;
+    if (rise > 0.035) this.impulse = Math.min(1, this.impulse + rise * 1.6);
+    this.impulse *= Math.pow(0.86, dt * 60);
+
+    this.modeHold += dt;
+    this.modeClock += dt;
+    if (this.modeClock > 0.28) { this.modeClock = 0; this.pickMode(lv); }
+    this.step(dt);
+    this.render();
+  };
+
+  Sand.prototype.setStyle = function (style) { this.style = 'sand'; };
+  Sand.prototype.setColor = function (name) {
+    this.palette = VIZ_PALETTES[name] || VIZ_PALETTES.amber;
+    if (!this.playing) this.render();
+  };
+  Sand.prototype.setVisible = function (v) {
+    this.el.hidden = !v;
+    if (!v) this.restartIdle();
+    else if (!this.playing) this.restartIdle();
+  };
+  Sand.prototype.setPlaying = function (p) {
+    this.playing = !!p;
+    if (!this.playing) { this.restartIdle(); return; }
+    // 播放开始：停掉待机呼吸，交给「真动画」的那一条 rAF
+    if (this.raf) { cancelAnimationFrame(this.raf); this.raf = 0; }
+    if (this.fake) this.startFake();
+  };
+  Sand.prototype.setFake = function (f) {
+    this.fake = !!f;
+    if (this.fake && this.playing) this.startFake();
+  };
+  Sand.prototype.clear = function () {
+    this.last = 0;
+    this.restartIdle();
+  };
+  // 暂停时也慢慢晃一下：别变成一块死板的饼
+  Sand.prototype.restartIdle = function () {
+    if (this.playing || this.fake || this.el.hidden) return;
+    if (this.raf) { cancelAnimationFrame(this.raf); this.raf = 0; }
+    const self = this;
+    const loop = function (t) {
+      if (self.playing || self.fake || self.el.hidden) { self.raf = 0; return; }
+      self.raf = requestAnimationFrame(loop);
+      if (t - (self.lastIdle || 0) < 220) return;
+      self.lastIdle = t;
+      self.energy *= 0.55;
+      self.step(0.02);
+      self.render();
+    };
+    this.raf = requestAnimationFrame(loop);
+  };
+  Sand.prototype.startFake = function () {
+    const self = this;
+    if (this.raf) { cancelAnimationFrame(this.raf); this.raf = 0; }
+    const loop = function (t) {
+      if (!self.fake || !self.playing || self.el.hidden) { self.raf = 0; return; }
+      self.raf = requestAnimationFrame(loop);
+      const ph = t / 1000;
+      const lv = new Array(self.n);
+      const burst = 0.5 + 0.5 * Math.sin(ph * 1.6);
+      for (let i = 0; i < self.n; i++) {
+        lv[i] = 0.03 + 0.42 * Math.abs(Math.sin(ph * 2.6 + i * 0.29)) * (0.35 + 0.65 * burst);
+        if (i < 8) lv[i] *= 1.35;
+      }
+      self.draw(lv);
+    };
+    this.raf = requestAnimationFrame(loop);
+  };
+
   function Spectrum(player) {
     this.player = player;
     this.levels = new Array(VIZ_N).fill(0);
@@ -1242,6 +1677,7 @@
     if (main) {
       let r;
       if (style === 'neon') r = new Neon(main, VIZ_N);
+      else if (style === 'sand') r = new Sand(main, VIZ_N);
       else if (style === 'scope' || style === 'led' || style === 'waterfall' || style === 'radar' || style === 'speaker' ||
         style === 'vu' || style === 'lissajous' || style === 'ripples') r = new Phosphor(main, VIZ_N, style);
       else r = new Bars(main, VIZ_N, style);
@@ -1262,6 +1698,14 @@
 
   Spectrum.prototype.setStyle = function (style) {
     const alive = this.playing;
+    // 样式切换会重建 DOM；先停掉旧渲染器自己的 rAF，避免沙盘对象被换下后
+    // 还在后台画一块已经脱离页面的 canvas。
+    this.bars.forEach(function (r) {
+      if (r.el) r.el.hidden = true;
+      if (r.raf) { cancelAnimationFrame(r.raf); r.raf = 0; }
+      if (r.ro) { r.ro.disconnect(); r.ro = null; }
+      if (r.setPlaying) r.setPlaying(false);
+    });
     if (this.slots && this.slots.main) this.slots.main.innerHTML = '';
     this.build(style || 'neon');
     const isAudio = this.player.item ? this.player.item.kind !== 'video' : true;
@@ -1270,6 +1714,8 @@
       r.setPlaying(alive);
       r.draw(this.levels);
     }, this);
+    const stage = global.document && global.document.getElementById('stage');
+    if (stage) stage.classList.toggle('viz-sand-on', style === 'sand');
   };
 
   Spectrum.prototype.attach = function (renderer) {
@@ -1802,6 +2248,8 @@
     this.on('load', function (item) { self.spectrum.reset(item); });
     this.on('playstate', function (playing) { if (playing) self.spectrum.start(); else self.spectrum.pause(); });
     this.on('ended', function () { self.spectrum.pause(); });
+    const stage = global.document && global.document.getElementById('stage');
+    if (stage) stage.classList.toggle('viz-sand-on', style === 'sand');
     return { main: main, mini: mini };
   };
 
@@ -1816,6 +2264,7 @@
   };
 
   M.Neon = Neon;
+  M.Sand = Sand;
   M.Viz = Spectrum;
   M.Bars = Bars;
   M.SPACES = SPACES;

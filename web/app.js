@@ -3275,7 +3275,7 @@
     // 频谱双击：循环切换样式（霓虹 → 竖条 → 镜像 → 圆点 → 三段）
     const cycleViz = function (ev) {
       ev.preventDefault();
-      const list = ['neon', 'scope', 'led', 'waterfall', 'radar', 'vu', 'lissajous', 'ripples', 'speaker', 'bars', 'mirror', 'dots', 'bands3'];
+      const list = ['neon', 'sand', 'scope', 'led', 'waterfall', 'radar', 'vu', 'lissajous', 'ripples', 'speaker', 'bars', 'mirror', 'dots', 'bands3'];
       const i = list.indexOf(S.vizStyle);
       const next = list[(i + 1) % list.length];
       setVizStyle(next);

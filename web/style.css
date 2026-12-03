@@ -1581,6 +1581,42 @@ body.pick-on #lib-list, body.pick-on #sr-list, body.pick-on #track-list { paddin
 }
 .viz.viz-glow { background: var(--bg); }
 
+/* v2.3.7 克拉尼沙盘：整块画布当托盘，方形板偏右给曲名让位；单独一套底色，不跟封面混色 */
+.viz.viz-sand {
+  padding: 0; border-radius: 14px; height: 104px;
+  border-color: rgba(var(--accent-rgb), 0.22);
+  background: #07080a;
+  box-shadow: inset 0 0 60px rgba(0, 0, 0, 0.75), 0 0 26px rgba(var(--accent-rgb), 0.07);
+}
+.art .viz.art-viz.viz-sand {
+  height: auto; border-radius: 0;
+  opacity: 0.96;
+  mix-blend-mode: normal;
+}
+.art .viz.art-viz.viz-sand canvas { border-radius: 0; }
+
+/* 沙盘模式下让沙盘成为主角：封面让位，标题保持浅色叠在暗色托盘上 */
+.stage.viz-sand-on .art-inner { opacity: 0; visibility: hidden; }
+.stage.viz-sand-on .art-glow { opacity: 0.2; }
+.stage.viz-sand-on .art .viz.art-viz { z-index: 2; }
+.stage.viz-sand-on .art-caption { z-index: 4; max-width: min(34%, 300px); }
+.stage.viz-sand-on .art-title { color: #f7efe0; text-shadow: 0 8px 28px rgba(0, 0, 0, 0.55); }
+.stage.viz-sand-on .art-artist { color: rgba(245, 236, 220, 0.74); }
+.stage.viz-sand-on .art::after {
+  background: linear-gradient(180deg, rgba(0, 0, 0, 0.08), rgba(0, 0, 0, 0.46));
+}
+@media (max-width: 760px) {
+  .stage.viz-sand-on .art-caption {
+    max-width: 100%;
+    margin: 0 -6px -4px;
+    padding: 18px 12px 10px;
+    background: linear-gradient(180deg, transparent, rgba(0, 0, 0, 0.72) 34%);
+  }
+  .stage.viz-sand-on .art::after {
+    background: linear-gradient(180deg, rgba(0, 0, 0, 0.04) 46%, rgba(0, 0, 0, 0.76));
+  }
+}
+
 /* v2.1.1：频谱不再单占一条横条，而是作为 #art 的背景层（在封面之下、光晕之上） */
 .art .viz.art-viz {
   position: absolute; inset: 0; height: auto; padding: 0;

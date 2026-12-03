@@ -222,6 +222,8 @@
     ["涟漪", "Ripples"],
     ["双音箱（一拖二）", "Dual speakers (one amp, two cabs)"],
     ["双音箱 · 一拖二", "Dual speakers · one amp, two cabs"],
+    ["沙盘 · 克拉尼沙纹", "Sand plate · Chladni figures"],
+    ["沙盘（克拉尼沙纹）", "Sand plate (Chladni figures)"],
     ["平坦", "Flat"],
     ["人声", "Vocal"],
     ["空气感", "Airy"],
