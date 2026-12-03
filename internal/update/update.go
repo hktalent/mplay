@@ -26,6 +26,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"os"
 	"os/exec"
@@ -57,6 +58,7 @@ type Release struct {
 type Asset struct {
 	Name string `json:"name"`
 	URL  string `json:"url"`
+	ID   int64  `json:"id,omitempty"`
 	Size int64  `json:"size"`
 }
 
@@ -88,6 +90,7 @@ type Manager struct {
 	cached      *Release
 	cachedAt    time.Time
 	ready       *prepared
+	lastErr     string
 	downloading bool
 	applied     bool
 	prepareMu   sync.Mutex
@@ -112,6 +115,7 @@ func New(repo, current, cacheDir string, enabled bool) *Manager {
 // ---------- GitHub 查询 ----------
 
 type ghAsset struct {
+	ID   int64  `json:"id"`
 	Name string `json:"name"`
 	URL  string `json:"browser_download_url"`
 	Size int64  `json:"size"`
@@ -127,6 +131,22 @@ type ghRelease struct {
 }
 
 func httpClient() *http.Client { return &http.Client{Timeout: 45 * time.Second} }
+
+// 大文件下载单独给足时间：GitHub 的 release-assets 在国内可能很慢，
+// 45 秒总超时会把 10MB 的桌面包直接掐断。
+func downloadClient() *http.Client { return &http.Client{Timeout: 10 * time.Minute} }
+
+// assetURL 优先走 GitHub API 的 asset 下载地址。browser_download_url 通常
+// 指向 github.com，部分网络下不可达；API 地址仍可用时会 302 到实际存储。
+func assetURL(rel *Release, a *Asset) string {
+	if a == nil {
+		return ""
+	}
+	if a.ID > 0 {
+		return strings.TrimRight(APIBase, "/") + "/repos/" + rel.Repo + "/releases/assets/" + strconv.FormatInt(a.ID, 10)
+	}
+	return a.URL
+}
 
 func getJSON(ctx context.Context, url string, v any) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
@@ -178,7 +198,7 @@ func Latest(ctx context.Context, repo string) (*Release, error) {
 		PublishedAt: r.PublishedAt,
 	}
 	for _, a := range r.Assets {
-		rel.Assets = append(rel.Assets, Asset{Name: a.Name, URL: a.URL, Size: a.Size})
+		rel.Assets = append(rel.Assets, Asset{Name: a.Name, URL: a.URL, ID: a.ID, Size: a.Size})
 	}
 	return rel, nil
 }
@@ -388,9 +408,22 @@ func releaseVersion(rel *Release) string {
 	return rel.Version
 }
 
+func (m *Manager) setLastErr(err error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err == nil {
+		m.lastErr = ""
+	} else {
+		m.lastErr = err.Error()
+	}
+}
+
 func (m *Manager) decorate(st *Status) *Status {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if st.Error == "" && m.lastErr != "" {
+		st.Error = m.lastErr
+	}
 	if m.downloading {
 		st.Downloading = true
 	}
@@ -424,10 +457,21 @@ func (m *Manager) Start(ctx context.Context) {
 
 func (m *Manager) autoCheck(ctx context.Context) {
 	st, err := m.Check(ctx, false)
-	if err != nil || st == nil || !st.HasUpdate {
+	if err != nil {
+		m.setLastErr(err)
+		log.Printf("[update] 自动检查失败: %v", err)
 		return
 	}
-	_, _ = m.Prepare(ctx)
+	m.setLastErr(nil)
+	if st == nil || !st.HasUpdate {
+		return
+	}
+	if _, err := m.Prepare(ctx); err != nil {
+		m.setLastErr(err)
+		log.Printf("[update] 后台下载 v%s 失败: %v", st.Latest, err)
+		return
+	}
+	m.setLastErr(nil)
 }
 
 func trimNotes(s string) string {
@@ -445,7 +489,8 @@ func (m *Manager) download(ctx context.Context, url, dest string, want int64) er
 		return err
 	}
 	req.Header.Set("User-Agent", "mplay-updater")
-	resp, err := httpClient().Do(req)
+	req.Header.Set("Accept", "application/octet-stream")
+	resp, err := downloadClient().Do(req)
 	if err != nil {
 		return err
 	}
@@ -478,9 +523,12 @@ func (m *Manager) verifySum(ctx context.Context, archivePath, archiveName string
 		return nil
 	}
 	var sumsURL string
-	for _, a := range rel.Assets {
-		if a.Name == "SHA256SUMS" {
-			sumsURL = a.URL
+	for i := range rel.Assets {
+		if rel.Assets[i].Name == "SHA256SUMS" {
+			sumsURL = assetURL(rel, &rel.Assets[i])
+			if sumsURL == "" {
+				sumsURL = rel.Assets[i].URL
+			}
 			break
 		}
 	}
@@ -492,7 +540,8 @@ func (m *Manager) verifySum(ctx context.Context, archivePath, archiveName string
 		return err
 	}
 	req.Header.Set("User-Agent", "mplay-updater")
-	resp, err := httpClient().Do(req)
+	req.Header.Set("Accept", "application/octet-stream")
+	resp, err := downloadClient().Do(req)
 	if err != nil {
 		return nil // 校验文件拿不到不该挡住更新
 	}
@@ -667,9 +716,18 @@ func (m *Manager) Prepare(ctx context.Context) (*Status, error) {
 	}
 	dir := filepath.Join(m.CacheDir, "update", st.Latest)
 	archive := filepath.Join(dir, asset.Name)
-	if err := m.download(ctx, asset.URL, archive, asset.Size); err != nil {
+	url := assetURL(rel, asset)
+	if err := m.download(ctx, url, archive, asset.Size); err != nil {
+		// API asset 地址失败时，回退到标准的 browser_download_url；
+		// 反过来也可以，这里以外网可达性优先。
+		if url != asset.URL {
+			if err2 := m.download(ctx, asset.URL, archive, asset.Size); err2 == nil {
+				goto downloaded
+			}
+		}
 		return st, err
 	}
+downloaded:
 	if err := m.verifySum(ctx, archive, asset.Name); err != nil {
 		return st, err
 	}
@@ -737,6 +795,7 @@ func (m *Manager) Apply(ctx context.Context) (*Status, error) {
 	m.mu.Lock()
 	m.applied = true
 	m.mu.Unlock()
+	m.setLastErr(nil)
 	st.Notes = "已更新到 v" + ready.Version + "，正在重启…"
 	return st, nil
 }

@@ -1,3 +1,11 @@
+## v3.0.3 · 自动更新下载走 GitHub API asset，国内网络可用
+
+- **修复「检查得到新版本、下载却失败」**：`browser_download_url` 指向 `github.com`，部分网络（含本机）连接超时或返回一小段 JSON/错误页。现在优先用 `https://api.github.com/repos/<repo>/releases/assets/<id>`，带 `Accept: application/octet-stream` 下载，API 会 302 到实际存储；失败再回退标准地址。
+- **下载超时从 45 秒放宽到 10 分钟**：10MB 桌面包在慢网络上不会被总超时掐断；API 元数据查询仍是 45 秒。
+- **后台下载失败不再静默**：`/api/update` 的 `error` 会显示失败原因，日志同时打印 `[update] 后台下载 vX 失败: ...`；页面轮询能看到，不用等用户点按钮才发现。
+- **实测真实链路**：v3.0.1（新代码）→ GitHub latest v3.0.2：自动检查 → API asset 下载 9.8MB → SHA256SUMS 校验 → 解包 → `mplay -version` 二次校验 → `Ready` → POST 覆盖 → 重启为 v3.0.2。全程 1 分钟左右。
+- 上一版 `v3.0.2` 的更新器仍走 `browser_download_url` 且 45 秒超时；在 GitHub 直连受限的网络里，从 v3.0.2 自动升到 v3.0.3 可能失败，需要手动安装一次 v3.0.3（或等网络恢复）。装到 v3.0.3 后，后续版本自动更新走 API asset，不再依赖 `github.com` 直连。
+
 ## v3.0.2 · 自动更新：后台预下载 + 退出静默安装
 
 - **自动发现**：桌面版启动 20 秒后后台检查一次最新 Release，之后每 6 小时一次；有新版本立即在后台下载、校验、解包，不打断当前播放。
