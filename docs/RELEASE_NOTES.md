@@ -1,3 +1,9 @@
+## v2.3.4 · “51pwn” 应用图标
+
+- **新图标**：以 `51` 为主字标、`pwn` 为终端式下标的定制图标，奶油白 / 烧橙 / 湖泊夜色三色；5 的横画里有两道错位扫描线，1 的底部接入声波折线，把“播放器 + 51pwn”放在同一个轮廓里。
+- **正式资源**：生成 `assets/AppIcon-1024.png`、`AppIcon.iconset` 与 `AppIcon.icns`；桌面打包自动写入 `Contents/Resources/AppIcon.icns` 和 `CFBundleIconFile`，Dock、Finder、关于面板统一换新。
+- **网页图标同步**：`/static/icon.png` 与 `apple-touch-icon.png` 换成同一套视觉，不再保留旧的橙色波形 favicon。
+
 ## v2.3.3 · 湖泊夜色色盘：所有颜色从背景色计算
 
 ### 改了什么

@@ -18,6 +18,7 @@ GOARCH="${GOARCH:-$(go env GOARCH)}"
 LABEL="${LABEL:-$GOOS-$GOARCH}"
 MPLAY_BIN="${MPLAY_BIN:-$ROOT/bin/mplay}"
 URLBOX_BIN="${URLBOX_BIN:-$ROOT/../urlbox/target/release/urlbox}"
+APP_ICON="${APP_ICON:-$ROOT/assets/AppIcon.icns}"
 
 EXE=""
 [ "$GOOS" = "windows" ] && EXE=".exe"
@@ -84,6 +85,11 @@ if [ "$GOOS" = "darwin" ]; then
   cp "$MPLAY_BIN" "$APP/Contents/MacOS/mplay"
   cp "$URLBOX_BIN" "$APP/Contents/MacOS/urlbox"
   chmod +x "$APP/Contents/MacOS/mplay" "$APP/Contents/MacOS/urlbox"
+  if [ -f "$APP_ICON" ]; then
+    cp "$APP_ICON" "$APP/Contents/Resources/AppIcon.icns"
+  else
+    echo "[desktop] 缺少应用图标：$APP_ICON" >&2
+  fi
 
   cat > "$APP/Contents/MacOS/launch-mplay" <<'SH'
 #!/bin/sh
@@ -105,6 +111,7 @@ SH
   <key>CFBundleShortVersionString</key><string>$VERSION</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleExecutable</key><string>launch-mplay</string>
+  <key>CFBundleIconFile</key><string>AppIcon.icns</string>
   <key>LSMinimumSystemVersion</key><string>11.0</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSRequiresAquaSystemAppearance</key><false/>
