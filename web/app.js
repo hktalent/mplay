@@ -2796,7 +2796,7 @@
   function upPoll(st) {
     clearTimeout(upPollTimer);
     // 后台下载/自动检查是异步的，页面开着时每 4 秒拉一次快照，直到 ready。
-    if (!st || !st.hasUpdate || st.ready || !S.desktop) return;
+    if (!st || !st.hasUpdate || st.ready || st.error || !S.desktop) return;
     upPollTimer = setTimeout(function () {
       upCheck(false, true);
     }, 4000);
