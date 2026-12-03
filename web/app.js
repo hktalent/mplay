@@ -666,12 +666,6 @@
     setNum('st-lyric', audioWithLyric);
     setNum('st-pending', pending);
 
-    $('lib-stats').textContent = S.lib.authErr ? T('曲库暂时无法读取')
-      : (scanning
-      ? T('正在扫描曲库…')
-      : (T('共 ') + (st.total || 0) + T(' 个音视频 · 音频 ') + (st.audio || 0) + T(' · 视频 ') + (st.video || 0) +
-        T(' · 有歌词 ') + audioWithLyric + T(' · 待配 ') + pending +
-        T(' · 纯音乐 ') + (st.noLyric || 0) + ' · ' + fmtSize(st.bytes || 0)));
     syncFilters();
     renderSwarm();
 
@@ -4442,20 +4436,29 @@
         if (at > 0.2) setTimeout(function () { player.seekTo(at); }, 400);
         return;
       }
-      const box = $('stage-msg');
-      box.innerHTML = '<span>' + esc(msg || T('播放失败')) + '</span>';
-      const retry = document.createElement('button');
-      retry.className = 'mini-btn';
-      retry.textContent = T('用系统播放器打开');
-      retry.addEventListener('click', function () {
-        if (S.current && S.current.mediaId && S.desktop) {
-          api('/api/open', { method: 'POST', body: { id: S.current.mediaId, action: 'player' } }).catch(function (e) { toastErr(e); });
-        } else {
-          toast(T('浏览器内核不支持这个容器（如 .mkv/.avi），桌面端可用系统播放器'), true);
-        }
-      });
-      box.appendChild(retry);
-      box.hidden = false;
+      function showPlayError(text) {
+        const box = $('stage-msg');
+        box.innerHTML = '<span>' + esc(text || T('播放失败')) + '</span>';
+        const retry = document.createElement('button');
+        retry.className = 'mini-btn';
+        retry.textContent = T('用系统播放器打开');
+        retry.addEventListener('click', function () {
+          if (S.current && S.current.mediaId && S.desktop) {
+            api('/api/open', { method: 'POST', body: { id: S.current.mediaId, action: 'player' } }).catch(function (e) { toastErr(e); });
+          } else {
+            toast(T('浏览器内核不支持这个容器（如 .mkv/.avi），桌面端可用系统播放器'), true);
+          }
+        });
+        box.appendChild(retry);
+        box.hidden = false;
+      }
+      // 旧版 Android WebView 在切视图/重设 src 的瞬间会抛一次假 error，音频其实还在走。
+      // 等 600ms 复核：元素确实停在错误状态才报，避免「正在播却显示播放失败」。
+      setTimeout(function () {
+        const el = player.el;
+        if (el && !el.paused && !el.ended && el.readyState >= 2 && !el.error) return;
+        showPlayError(msg);
+      }, 600);
     });
     player.on('blocked', function () {
       if (S.blockedShown) return;

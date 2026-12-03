@@ -1,0 +1,10 @@
+{
+  "name": "mplay-harmony",
+  "version": "3.3.0",
+  "private": true,
+  "description": "mplay HarmonyOS NEXT 客户端（hvigor 命令行构建用）",
+  "devDependencies": {
+    "@ohos/hvigor": "5.2.3",
+    "@ohos/hvigor-ohos-plugin": "5.2.3"
+  }
+}

@@ -7,3 +7,16 @@
 *.zip
 *.tar.gz
 .DS_Store
+
+# Android 打包中间产物与自用签名（证书不入库，换机器重新生成即可）
+/build/
+/packaging/android/keystore/
+*.idsig
+
+# HarmonyOS 打包：依赖与自签证书不入库
+/packaging/harmony/node_modules/
+/packaging/harmony/oh_modules/
+/packaging/harmony/signing/
+/packaging/harmony/**/build/
+/packaging/harmony/**/.hvigor/
+/packaging/harmony/local.properties

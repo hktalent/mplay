@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">mplay</string>
+    <string name="notif_channel">播放服务</string>
+    <string name="notif_title">mplay</string>
+    <string name="notif_text">曲库服务运行中，切到后台也能继续播放</string>
+</resources>

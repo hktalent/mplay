@@ -1,0 +1,10 @@
+{
+  "modelVersion": "5.0.0",
+  "name": "mplay",
+  "version": "3.3.0",
+  "description": "mplay HarmonyOS 客户端",
+  "dependencies": {},
+  "devDependencies": {
+    "@ohos/hypium": "1.0.19"
+  }
+}

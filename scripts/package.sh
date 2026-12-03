@@ -8,7 +8,9 @@ cd "$ROOT"
 
 VERSION="${VERSION:-$(git describe --tags --always --dirty 2>/dev/null || echo 1.0.0)}"
 DIST="$ROOT/dist"
-rm -rf "$DIST"
+if [ "${KEEP_DIST:-0}" != "1" ]; then
+  rm -rf "$DIST"
+fi
 mkdir -p "$DIST"
 
 build_one() {

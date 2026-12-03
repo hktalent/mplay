@@ -1,3 +1,24 @@
+## v3.3.0 · 手机端发布：Android APK + HarmonyOS 客户端
+
+- **Android 装完就能用，不连电脑也能播**：APK 里直接带着 Go 服务（静态编译的 `linux/<abi>` 二进制以 `lib/<abi>/libmplay.so` 的名字放进 APK，运行时从 `nativeLibraryDir` exec），Java 壳只负责起进程 + 一个全屏 WebView。启动后自动扫 `/sdcard/Music`、`Download`、`Movies`、`Podcasts`、`Recordings`，无需配置。
+- **不需要 NDK / gradle / gomobile**：`scripts/package-android.sh` 用 `aapt2 + javac + d8 + apksigner` 手工成包，只需要 `ANDROID_HOME` 里已有的 build-tools 和 platform。正式包 `arm64-v8a + armeabi-v7a` 约 7.8MB。
+- **权限与后台**：首次启动引导「所有文件访问」（否则读不到旁挂 `.lrc` / 封面），再申请媒体权限；前台服务 + 通知保住进程，锁屏/切后台不中断播放。
+- **手机端适配兜底**：WebView 强制 `mediaPlaybackRequiresUserGesture(false)`（列表连播不用每首都点）、`textZoom=100`（系统字体放大不撑破布局）、视频全屏交给 `onShowCustomView`；模拟器（ranchu/swiftshader）自动退回软件渲染层。
+- **修掉旧内核的假报错**：旧版 Android WebView 在切播放页/重设 `src` 时会抛一次空 error，界面显示「播放失败」但音频还在走。现在错误延后 600ms 复核，元素确实停住才报。
+- **HarmonyOS NEXT 真出包了**：4.x 及更早系统直接装这个 APK；NEXT 不再兼容 APK、也不允许执行自带二进制，所以给的是 ArkTS + WebView 客户端（`packaging/harmony`），填电脑地址即用同一份网页。
+- **`scripts/package-harmony.sh` 一条命令出 HAP**：自动装 hvigor（华为 npm 源）→ 编译 → 签名 → 验签。不用 DevEco Studio，只要 OpenHarmony 5.0.0(API 12) SDK + Node + JDK。产物 `dist/mplay-<版本>-harmony.hap`（约 590K）。
+- **签名打通**：用 SDK 自带根证书现签 app 证书，证书链只能放 `leaf + root`（把中间 CA 拼进去会 `verify certificate chain failed`）；profile 的 `bundleName`/版本/有效期/`distribution-certificate` 全部按构建改写。华为正式签名用 `HARMONY_KEYSTORE`/`HARMONY_APP_CERT`/`HARMONY_PROFILE_P7B` 切换。
+- **发布流程接上手机端**：`make mobile` 出 APK + HAP；`release.yml` 新增 `android`、`harmony` 两个 job，打 tag 时一起进 Release。
+- 版本号提到 `v3.3.0`；桌面/服务端二进制行为不变。
+
+## v3.2.2 · 去掉曲库统计行 + 手机端界面适配
+
+- **移除曲库页标题下那一行统计**（「共 N 个音视频 · 音频 · 视频 · 有歌词 · 待配 · 纯音乐 · 体积」），曲库页更干净；四个统计卡本身保留，仍然可以点击筛选/整组播放。
+- **手机端重排**：顶栏压成两行（品牌+搜索同一行、导航标签横滑），曲库操作按钮两列铺满，统计卡两列且「有歌词/待配歌词」不再折行，筛选与排序改竖排、搜索框占满一行，页脚收成一行横滑。
+- **修掉横向溢出**：音源失败提示里的长 URL 原本会把页面撑到 1030px（手机上右侧被裁、搜索按钮看不见），现在 `overflow-wrap:anywhere` 折断长串，390px 下 `scrollWidth` 与视口一致。
+- 播放页控制键在窄屏允许换行并收紧间距；搜索框字号 16px，避免 iOS 聚焦时自动放大。
+- 实测 390×844：曲库、搜索、设置、播放四个页面均无横向滚动，底部迷你条与页脚不遮挡内容。
+
 ## v3.2.1 · 酷我「显示完整却只能听提示音」：识别 + 自动换源 + 本地缓存
 
 - **真相不是请求头，是版权门**：酷我对收费/受限曲目照样返回一个能播的 mp3，内容是固定 11.31 秒的「请使用酷我客户端播放」提示音（文件指纹 `181521` 字节、ETag `43fe5f6460e49afdf0bc2340012fe7b5`）。实测换 `kwplayer`、iPhone、Android、桌面 Firefox 四种 UA，解析出的还是同一个文件，加客户端请求头拿不到整首。

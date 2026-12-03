@@ -1,0 +1,9 @@
+{
+  "name": "entry",
+  "version": "3.3.0",
+  "description": "mplay 手机端入口",
+  "main": "",
+  "author": "",
+  "license": "",
+  "dependencies": {}
+}

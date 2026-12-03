@@ -2197,3 +2197,91 @@ input:disabled, select:disabled, textarea:disabled {
 .stage.viz-3d-on .art-title { color: #fff; text-shadow: 0 8px 28px rgba(0, 0, 0, 0.72); }
 .stage.viz-3d-on .art-artist { color: rgba(255, 255, 255, 0.76); }
 .stage.viz-3d-on .art::after { background: linear-gradient(180deg, rgba(0,0,0,0.04), rgba(0,0,0,0.55)); }
+
+/* ── v3.2.2：手机端布局 ──────────────────────────────
+   目标：390px 宽也能一屏看清「导航 → 筛选 → 列表」，
+   顶栏压成两行（品牌+搜索 / 横滑标签），工具栏改竖排，
+   统计卡两列且文字不折行，页脚收成一行横滑。 */
+/* 长 URL / 英文长串不能把页面撑宽（音源失败提示里就有完整 URL） */
+.tiny, .sub { overflow-wrap: anywhere; }
+.results, .result-section { min-width: 0; }
+
+@media (max-width: 760px) {
+  .bar { padding: 7px 12px 6px; gap: 8px; flex-wrap: wrap; }
+  .brand { gap: 6px; }
+  .brand-mark { width: 24px; height: 24px; }
+  .brand-name { font-size: 17px; }
+  .swarm-chip { display: none; }
+
+  /* 搜索和品牌同一行；标签单独一行、可横滑 */
+  .searchbox { order: 2; flex: 1 1 140px; padding: 4px 4px 4px 12px; }
+  .searchbox input { font-size: 16px; padding: 6px 0; }
+  .search-go { padding: 7px 12px; font-size: 12.5px; }
+  .tabs {
+    order: 3; flex: 0 0 100%; min-width: 0; width: 100%; margin: 0; padding: 0 0 2px;
+    overflow-x: auto; flex-wrap: nowrap; gap: 2px;
+    scrollbar-width: none; -webkit-overflow-scrolling: touch;
+  }
+  .tabs::-webkit-scrollbar { display: none; }
+  .tabs a { flex: 0 0 auto; padding: 7px 12px; font-size: 13px; }
+
+  main { padding-left: 12px; padding-right: 12px; }
+
+  .view-head { align-items: flex-start; gap: 10px; margin-bottom: 12px; }
+  .view-head h1 { font-size: 24px; }
+  .head-actions {
+    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+    width: 100%; gap: 6px;
+  }
+  .head-actions .btn { justify-content: center; padding: 9px 6px; font-size: 12.5px; white-space: nowrap; }
+  .head-actions #btn-open-files { grid-column: 1 / -1; }
+  .head-actions .watch-chip { grid-column: 1 / -1; justify-self: start; }
+
+  .stat-tiles { gap: 8px; margin: 2px 0 10px; }
+  .tile-main { padding: 9px 6px 9px 10px; gap: 7px; }
+  .tile b { font-size: 22px; }
+  .tile span { font-size: 11.5px; white-space: nowrap; }
+  .tile em { display: none; }
+  .tile-play { width: 30px; height: 30px; margin: 0 6px 0 0; }
+
+  .toolbar { flex-direction: column; align-items: stretch; gap: 8px; margin-bottom: 10px; }
+  .chips { flex-wrap: nowrap; overflow-x: auto; padding-bottom: 2px; scrollbar-width: none; }
+  .chips::-webkit-scrollbar { display: none; }
+  .chip { flex: 0 0 auto; padding: 6px 11px; }
+  .toolbar-right { flex-wrap: wrap; gap: 6px; }
+  .lib-search { flex: 1 1 100%; height: 36px; }
+  .lib-search input { width: 100%; max-width: none; flex: 1 1 auto; font-size: 16px; }
+  .cache-tag { white-space: nowrap; }
+  .select { flex: 1 1 120px; min-width: 0; height: 34px; }
+  .stats-line { font-size: 11.5px; }
+
+  #lib-pin { margin: -6px -8px 8px; padding: 6px 8px 2px; }
+  .list { gap: 5px; }
+  .track-row { padding: 8px; gap: 8px; }
+  .track-title { font-size: 13.5px; }
+
+  .song-card { grid-template-columns: 48px minmax(0, 1fr) auto auto; gap: 8px; padding: 8px; }
+  .song-card .thumb { width: 48px; height: 48px; }
+  .song-card .title { font-size: 13.5px; }
+  .song-card .go { width: 32px; height: 32px; }
+
+  .site-footer { padding: 5px 10px calc(5px + env(safe-area-inset-bottom)); }
+  .site-footer #foot-links { flex: 1 1 auto; min-width: 0; width: 100%; flex-wrap: nowrap; overflow-x: auto; gap: 12px; scrollbar-width: none; }
+  .site-footer #foot-links::-webkit-scrollbar { display: none; }
+  .site-footer .foot-links a { white-space: nowrap; font-size: 11px; }
+
+  /* 播放页：控制键多，窄屏允许换行并收紧间距，避免右端被裁 */
+  .btns { flex-wrap: wrap; justify-content: center; gap: 4px; }
+  .seek-row { gap: 8px; }
+  .vol-inline { width: 92px; }
+  .player-path { margin-bottom: 8px; padding: 6px 8px; }
+}
+
+@media (max-width: 430px) {
+  .brand-name { font-size: 16px; }
+  .search-go { padding: 7px 10px; }
+  .tile b { font-size: 20px; }
+  .head-actions .btn { font-size: 12px; padding: 8px 4px; }
+  .song-card { grid-template-columns: 44px minmax(0, 1fr) auto auto; }
+  .song-card .thumb { width: 44px; height: 44px; }
+}

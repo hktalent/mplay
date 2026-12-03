@@ -55,6 +55,8 @@
 - **音量到 500% 与真正的音效链（v2.1.0）**：滑杆上限 500%，超过 100% 的增益走 WebAudio 加限制器（跨域曲目仍停在 100%）；「音效与频谱」面板集中放 EQ、LUFS、多段压缩、激励器、噪声门、立体声拓宽和频谱样式，频谱改成霓虹 canvas（光晕、倒影、峰值点），双击即可切换样式。
 - **在线搜索接入网易云 / 酷狗（v3.1.0）**：顶栏搜索现在同时打网易云、酷我、酷狗三路（外加 Apple 试听 / Internet Archive / 自定义源）。每路一个 goroutine，前台只等 2.5 秒，慢源转后台补齐并写回缓存；单源结果 5 分钟内复用、并发只打一次外网；落盘缓存超过 20 分钟会先返回旧结果再后台刷新。播放走 `/api/netease/stream/<id>`、`/api/kugou/stream/<hash>` 同源代理并透传 Range，在线歌也能出频谱。只走官方搜索与外链播放，会员/付费曲目会标「可能需会员」并提示换源。
 - **酷我「完整但播不了」修复（v3.2.1）**：酷我对收费曲目返回的是 11 秒「请使用酷我客户端」提示音（固定 181521 字节），换 UA 也没用。现在播前探测指纹直接判不可播，自动去网易云/酷狗找同名可播版本（响应头 `X-MPlay-Fallback` 标注来源）；完整播放过的在线音频写入 `<缓存目录>/online-audio/`，重复播放走本地 Range，不再回源。缓存不设上限、不自动清理，清理时直接删缓存目录下的 `online-audio`。
+- **手机端发布：Android + HarmonyOS NEXT（v3.3.0）**：Android 装 `mplay-<版本>-android.apk` 即用——服务打包在 APK 里，自动扫手机公共目录，锁屏切后台继续放；HarmonyOS 4.x 及更早直接装同一个 APK。纯血鸿蒙（NEXT）装 `mplay-<版本>-harmony.hap`：ArkTS + WebView 客户端连电脑上的 mplay，命令行 hvigor 编译、签名、验签全流程跑通，`make hap` 一条命令出包。
+- **手机端适配（v3.2.2）**：宽度 ≤760px 时顶栏拆成「品牌+搜索」「标签」两行，四个统计瓦片两列且数字不折行，工具栏竖排、筛选条横滑，列表行与页脚收紧，长 URL 强制断行——390px 下曲库/搜索/设置/播放四页均无横向滚动。同时移除曲库标题下那行「共 N 个音视频…」统计文案，保留可点击的统计瓦片。
 - **在线搜索接入酷我（v2.0.0）**：在 iTunes / Internet Archive / 自定义音源之外多了 `kuwo.cn` 这一路，搜到的都是能直接播的完整 mp3（不是 30 秒试听）；结果里的播放地址是本机 `/api/kuwo/stream/<rid>`，点开时现解析签名直链再 302，链接过期也不影响第二天的播放
 - **搜索结果永久保存、所有人共享（v2.0.0）**：搜过一次就写进 `cache/search-cache.json`，重启、换浏览器都还在；同令牌的对端会互相同步——本机现搜出的结果 best-effort 推给所有在线实例，对端只读缓存、不再打外网。缓存按「搜索链路指纹」失效：改了音源开关、Jamendo ID 或自定义音源地址才会作废旧结果
 - **❤️ 收藏 / 下载 / 所在列表（v2.0.0）**：曲库行、搜索结果卡、播放页都能点 ❤️；在线歌右侧有下载按钮，落盘时补 ID3（标题/歌手/专辑/年份/封面/KUWO_RID）并立刻进曲库，已经在库里的同名同歌手会直接复用；列表图标打开「这首歌在哪些列表里」，每一行都能加入/移出，也能当场新建列表
@@ -178,15 +180,25 @@ cd /Users/51pwn/MyWork/mplay
 ```bash
 ./scripts/package.sh               # 服务端/网页版：dist/mplay-<ver>-{os}-{arch}.*（5 个目标）
 ./scripts/package-desktop.sh       # 桌面版：mplay + urlbox + 双击启动脚本，macOS 额外产出 MPlay.app
+./scripts/package-android.sh       # 手机端：dist/mplay-<ver>-android.apk（自带服务，装完即用）
+./scripts/package-harmony.sh       # 鸿蒙：dist/mplay-<ver>-harmony.hap（ArkTS 客户端，自签可验签）
+make mobile                        # 上面两个手机包一起出
 ```
 
 - 服务端包是**单个可执行文件**（前端已 embed），Windows 双击 `mplay.exe`，macOS/Linux `./mplay -open`
 - 桌面包需要先有 `urlbox`：`MPLAY_URLBOX=/path/to/urlbox ./scripts/package-desktop.sh`
 - 桌面版包结构：`bin/mplay` + `bin/urlbox` + `start-mplay.{sh,command,cmd}` + `使用说明.txt`；macOS 另有 ad-hoc 签名的 `MPlay.app`
+- Android 包不需要 gradle / NDK / gomobile：Go 静态编译成 `linux/<abi>` 单文件，以 `lib/<abi>/libmplay.so` 塞进 APK，运行时从 `nativeLibraryDir` exec，Java 壳只是一个全屏 WebView。只依赖 `ANDROID_HOME` 里的 build-tools + platform，`ABIS="arm64-v8a" ./scripts/package-android.sh` 可只出 64 位包（默认 arm64 + v7a，约 7.8MB）
+- HarmonyOS 4.x 及更早装上面这个 APK（系统兼容 Android 应用）；HarmonyOS NEXT 不再兼容 APK、也不允许应用执行自带的可执行文件，所以 HAP 是「ArkTS + WebView 远程客户端」，连电脑上的 mplay，功能与浏览器里一致
+- HAP 不依赖 DevEco Studio：只要 OpenHarmony 5.0.0(API 12) SDK + Node + JDK，脚本自己装 hvigor（华为 npm 源）、编译、用 SDK 自带根证书现签 app 证书（证书链必须是 `leaf + root`）、签 profile、签 HAP，最后 `verify-app` 验签；`--unsigned` 只出未签名包
+- HAP 签名分两档：自签（默认，装 OpenHarmony 设备/模拟器）与华为正式签名（`HARMONY_KEYSTORE` / `HARMONY_APP_CERT` / `HARMONY_PROFILE_P7B` 等环境变量，AppGallery Connect 签发，HarmonyOS NEXT 真机必须走这套）
+- 脚本会按 SDK 类型自动切 target：华为 SDK（目录含 `HarmonyOS*/openharmony`）→ `runtimeOS: HarmonyOS`、`deviceTypes: ["phone","tablet"]`；OpenHarmony SDK → `runtimeOS: OpenHarmony`、`deviceTypes: ["default"]`
+- 版本号每次自动注入 `AppScope/app.json5`（`3.3.0` → versionCode `30300`，与 Android 同规则）
 
 ### 自动发布（GitHub Actions）
 
-`.github/workflows/release.yml` —— 打 tag 即自动编译三平台桌面包 + 服务端包并发布 Release：
+`.github/workflows/release.yml` —— 打 tag 即自动编译三平台桌面包 + 服务端包 + Android APK + 鸿蒙 HAP 并发布 Release
+（`harmony` job 缓存 OpenHarmony SDK；配好 `HARMONY_KEYSTORE_B64` 等 secrets 就出华为正式签名的真机包）：
 
 ```bash
 git tag v1.0.1 && git push origin v1.0.1
@@ -214,7 +226,9 @@ CI 里 `urlbox` 是现场 `cargo build` 的（Linux 会装 webkit2gtk 依赖）�
 | 服务端 / 网页版 | macOS（Intel / Apple Silicon）、Linux amd64 / arm64、Windows amd64 | **单文件、零 CGO**，不需要 Go 运行时、不需要数据库；解压即跑 |
 | 桌面版 | macOS 通用包（`MPlay.app`）、Linux x64、Windows x64 | 「打开本地文件夹」用系统原生对话框：macOS `osascript`、Linux `zenity` 或 `kdialog`、Windows PowerShell；没有图形会话时前端自动退回浏览器目录选择。另需一个 `urlbox` 窗口外壳：Linux 需要系统 `webkit2gtk`（wry 依赖，Debian/Ubuntu 装 `libwebkit2gtk-4.1-0`），Windows 需要 WebView2 运行时（Win10/11 一般自带）；macOS 为 ad-hoc 签名，首次打开需右键 →「打开」 |
 | 浏览器访问 | Chrome / Edge / Firefox / Safari 的现代版本 | 播放依赖内核解码：`.mkv/.avi/.wmv` 多数内核放不了，Web 模式请优先 `.mp4/.webm`；桌面版可用「用系统播放器打开」兜底 |
-| 移动端 | 手机浏览器访问同一地址 | 390px 宽度下顶栏分两行、播放条自动换行；`-lan` 或反向代理暴露后用 `MPLAY_TOKEN` 保护 |
+| Android | Android 7.0+（API 24），arm64 / armv7 | 装 APK 即用，服务在进程内跑，自动扫 `Music/Download/Movies/Podcasts/Recordings`；首次启动要授权「所有文件访问」才读得到 `.lrc` |
+| HarmonyOS | 4.x 及更早（兼容 APK）/ NEXT 5.0+（HAP，API 12） | 4.x 直接装 APK；NEXT 装 `dist/mplay-<版本>-harmony.hap`，作为远程客户端连电脑上的 mplay（自签包需换华为签名才能在真机安装） |
+| 手机浏览器 | 手机浏览器访问同一地址 | 390px 宽度下顶栏分两行、播放条自动换行；`-lan` 或反向代理暴露后用 `MPLAY_TOKEN` 保护 |
 
 ### 构建环境（自己编译时）
 
