@@ -58,7 +58,7 @@
       '<div class="fx-panel">' +
       '<div class="fx-meter"><span class="fx-meter-label">' + esc(T('当前响度')) + '</span>' +
       '<b id="fx-lufs">' + (lufs > -60 && lufs !== 0 ? lufs.toFixed(1) : '—') + '</b><span class="tiny">LUFS · ' +
-      esc(T('目标 -16')) + '</span></div>' +
+      esc(T('目标 -14')) + '</span></div>' +
 
       row(T('主音量（100% 以上为增益）'), range('fx-vol', 0, 500, 5, vol, '%')) +
       '<p class="tiny">' + esc(T('超过 100% 会经限制器，不会直接削波；跨域音源只能用原生音量（最高 100%）')) + '</p>' +
@@ -190,7 +190,7 @@
 
     const reset = $('fx-reset');
     if (reset) reset.addEventListener('click', function () {
-      const def = { upsample: true, loudness: true, comp: true, exciter: 45, gate: true, widen: 25 };
+      const def = Object.assign({}, window.MPPlay.FX_DEFAULTS);
       player.setFx(def);
       B.saveFx(def);
       const eq = { low: 0, mid: 0, high: 0 };

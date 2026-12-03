@@ -6,6 +6,17 @@
 
   const M = (global.MPPlay = global.MPPlay || {});
 
+  // 音质增强默认值（v2.4.1，单一来源）：
+  // - upsample 48kHz + 激励器 4× 过采样，滤波/限幅少混叠
+  // - loudness 目标 -14 LUFS，比 -16 更响，仍由最后一级限制器兜底
+  // - comp 三段并联压缩，抬高被埋住的人声与高频细节
+  // - exciter 52%、widen 20%：空气感更明显，又不过度拉宽声场
+  // - gate 压编码底噪，安静段不再沙沙响
+  M.FX_DEFAULTS = {
+    upsample: true, loudness: true, comp: true,
+    exciter: 52, gate: true, widen: 20
+  };
+
   function clamp(v, min, max) { return Math.max(min, Math.min(max, v)); }
 
   // 文案翻译：i18n 把 T 挂在 window.MPI 上，播放引擎在它之前/之后加载都能用。
@@ -30,10 +41,10 @@
     // v1.9.0 音效：3 段 EQ + 空间音效（preset 名），只在「本机曲库」这条链上生效
     this.eq = { low: 0, mid: 0, high: 0 };
     this.space = 'off';
-    // v2.1.0 音质增强：升采样、响度归一化、多段压缩、激励器、噪声门、立体声拓宽、限制器
-    this.fxOpts = {
-      upsample: true, loudness: true, comp: true, exciter: 45, gate: true, widen: 25
-    };
+    // v2.4.1 音质优先默认值：48k 升采样 + 4× 激励器、-14 LUFS、多段压缩。
+    // 「响度/压缩/激励/噪声门/拓宽」全部默认开，开箱即得到更响亮、清晰的声音；
+    // 用户仍可在音效面板逐项关掉。集中放在 M.FX_DEFAULTS，避免前端三处默认值漂移。
+    this.fxOpts = Object.assign({}, M.FX_DEFAULTS);
     this.lufs = 0;
     this.fx = null;
     this.fxActive = false;
@@ -1976,7 +1987,7 @@
       const bus1 = ctx.createGain();
       band(lp, bus1, 1.2);
       hp1.connect(lp2); band(lp2, bus1, 1.6);
-      band(hp2, bus1, 1.1);
+      band(hp2, bus1, 1.28); // v2.4.1：高段多给 ~2dB，齿音/泛音更“脆”
 
       // 3) 激励器：抬 5kHz 以上，用 tanh 造谐波，再按强度混回
       const hpX = ctx.createBiquadFilter();
@@ -2088,8 +2099,9 @@
       const lufs = -0.691 + 10 * Math.log10(Math.max(fx.lufsMs, 1e-10));
       self.lufs = lufs;
       if (o.loudness && isFinite(lufs) && lufs > -60) {
-        // 目标 -16 LUFS（接近流媒体平台的口径），最多修 ±12dB
-        const db = Math.max(-12, Math.min(12, -16 - lufs));
+        // v2.4.1：目标 -14 LUFS（主流流媒体的响度口径），比 -16 更响亮；
+        // 最多修 ±12dB，峰值再由链路末端限制器（-2dB / 20:1）兜住。
+        const db = Math.max(-12, Math.min(12, -14 - lufs));
         self.setNode(fx.norm, Math.pow(10, db / 20));
       } else {
         self.setNode(fx.norm, 1);
@@ -2184,7 +2196,7 @@
   // 音质增强开关 / 强度：全部是全局参数，改完立即作用到当前播放。
   Player.prototype.setFx = function (o) {
     o = o || {};
-    const def = { upsample: true, loudness: true, comp: true, exciter: 45, gate: true, widen: 25 };
+    const def = Object.assign({}, M.FX_DEFAULTS);
     const n = {
       upsample: o.upsample === undefined ? def.upsample : !!o.upsample,
       loudness: o.loudness === undefined ? def.loudness : !!o.loudness,

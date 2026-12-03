@@ -213,7 +213,12 @@
       b.className = 'play-btn';
       b.title = T('从这首开始播放');
       b.innerHTML = '<svg viewBox="0 0 24 24"><path d="M8 5l11 7-11 7z"/></svg>';
-      b.addEventListener('click', function (ev) { ev.stopPropagation(); playAt(i); });
+      b.addEventListener('click', function (ev) {
+        ev.stopPropagation();
+        if (ev.detail > 1) return;
+        playAt(i, true);
+      });
+      b.addEventListener('dblclick', function (ev) { ev.stopPropagation(); openAt(i); });
       side.appendChild(b);
     }
     const rm = document.createElement('button');
@@ -231,21 +236,36 @@
     row.appendChild(thumb);
     row.appendChild(meta);
     row.appendChild(side);
-    row.addEventListener('click', function () {
+    row.addEventListener('click', function (ev) {
+      if (ev.detail > 1) return;
       if (!t.playable) { B.toast(T('这首不在当前曲库，重新扫描或换个版本'), true); return; }
-      playAt(i);
+      playAt(i, true);
+    });
+    row.addEventListener('dblclick', function (ev) {
+      if (ev.target.closest('.track-side')) return;
+      if (t.playable) openAt(i);
     });
     return row;
   }
 
-  function playAt(i) {
+  function playAt(i, keepView) {
     if (!current) return;
     const entries = (current.tracks || []).filter(function (t) { return t.playable; });
     const src = (current.tracks || [])[i];
     if (!src || !src.playable) return;
     const queue = entries.map(entryItem);
     const at = entries.findIndex(function (t) { return t.id === src.id; });
-    B.playItem(queue[at], queue, at);
+    B.playItem(queue[at], queue, at, undefined, { keepView: !!keepView });
+  }
+
+  function openAt(i) {
+    if (!current) return;
+    const src = (current.tracks || [])[i];
+    if (!src || !src.playable) return;
+    const cur = B.state && B.state().current;
+    const key = src.remote ? 'remote:' + src.id : 'lib:' + src.id;
+    if (cur && cur.key === key) { B.openPlayer(); return; }
+    playAt(i, false);
   }
 
   function entryItem(t) {

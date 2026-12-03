@@ -8,7 +8,7 @@
 <title>mplay · 随身影音</title>
 <link rel="icon" href="/static/icon.png" type="image/png" sizes="64x64">
 <link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
-<link rel="stylesheet" href="/style.css?v=20261203f">
+<link rel="stylesheet" href="/style.css?v=20261203g">
 </head>
 <body>
 <header class="topbar">
@@ -614,7 +614,7 @@
       <section class="card" id="card-fx">
         <header class="card-head">
           <h2>音质增强</h2>
-          <span class="tag">升采样 · 响度 · 多段压缩</span>
+          <span class="tag">升采样 · -14 LUFS · 多段压缩</span>
         </header>
         <p class="card-desc">这条链路只作用于本机曲库流：升采样 → EQ → 多段压缩 → 激励器 → 噪声门 → 立体声拓宽 → 响度归一化 → 限制器。改完立即生效。</p>
         <div class="switch-row">
@@ -622,7 +622,7 @@
           <label class="switch"><input type="checkbox" id="sw-upsample"><i></i></label>
         </div>
         <div class="switch-row">
-          <div><b>响度归一化（LUFS）</b><p class="tiny">近似 BS.1770 K 加权测响度，目标 -16 LUFS，最多修 ±12dB；切歌不再忽大忽小。</p></div>
+          <div><b>响度归一化（LUFS）</b><p class="tiny">近似 BS.1770 K 加权测响度，目标 -14 LUFS，最多修 ±12dB；比旧版更响亮，峰值由限制器兜底，切歌不再忽大忽小。</p></div>
           <label class="switch"><input type="checkbox" id="sw-loudness"><i></i></label>
         </div>
         <div class="switch-row">
@@ -635,11 +635,11 @@
         </div>
         <div class="field-row">
           <label for="in-exciter">高清激励器（空气感）</label>
-          <input id="in-exciter" type="range" min="0" max="100" step="1" value="45">
+          <input id="in-exciter" type="range" min="0" max="100" step="1" value="52">
         </div>
         <div class="field-row">
           <label for="in-widen">立体声拓宽（耳机）</label>
-          <input id="in-widen" type="range" min="0" max="100" step="1" value="25">
+          <input id="in-widen" type="range" min="0" max="100" step="1" value="20">
         </div>
         <div class="row end"><button class="btn ghost" id="btn-open-fx" type="button">打开音效与频谱面板</button></div>
       </section>
@@ -807,13 +807,13 @@
 </div>
 
 <script src="/footer.js?v=20261127b"></script>
-<script src="/i18n.js?v=20261203f"></script>
+<script src="/i18n.js?v=20261203g"></script>
 <script src="/lyrics.js"></script>
-<script src="/player.js?v=20261203f"></script>
+<script src="/player.js?v=20261203g"></script>
 <script src="/playlists.js"></script>
 <script src="/favdl.js"></script>
-<script src="/audiofx.js?v=20261203f"></script>
+<script src="/audiofx.js?v=20261203g"></script>
 <script src="/palette.js?v=20261203b"></script>
-<script src="/app.js?v=20261203f"></script>
+<script src="/app.js?v=20261203g"></script>
 </body>
 </html>

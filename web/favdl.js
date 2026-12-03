@@ -178,13 +178,25 @@
     play.className = 'play-btn';
     play.setAttribute('aria-label', T('播放'));
     play.innerHTML = '<svg viewBox="0 0 24 24"><path d="M8 5l11 7-11 7z"/></svg>';
-    play.addEventListener('click', function (ev) { ev.stopPropagation(); playOne(it); });
+    play.addEventListener('click', function (ev) {
+      ev.stopPropagation();
+      if (ev.detail > 1) return;
+      playOne(it, true);
+    });
+    play.addEventListener('dblclick', function (ev) { ev.stopPropagation(); openOne(it); });
     side.appendChild(play);
 
     row.appendChild(thumb);
     row.appendChild(meta);
     row.appendChild(side);
-    row.addEventListener('click', function () { playOne(it); });
+    row.addEventListener('click', function (ev) {
+      if (ev.detail > 1) return;
+      playOne(it, true);
+    });
+    row.addEventListener('dblclick', function (ev) {
+      if (ev.target.closest('.track-side')) return;
+      openOne(it);
+    });
     return row;
   }
 
@@ -199,11 +211,17 @@
     return it.mode !== 'library' && !!it.stream;
   }
 
-  function playOne(it) {
+  function playOne(it, keepView) {
     const list = items.filter(function (x) { return x.mode === 'library' || x.stream; });
     const queue = list.map(refOf).map(B.itemFromRef);
     const idx = Math.max(0, list.findIndex(function (x) { return x.id === it.id; }));
-    B.playItem(queue[idx], queue, idx);
+    B.playItem(queue[idx], queue, idx, undefined, { keepView: !!keepView });
+  }
+
+  function openOne(it) {
+    const cur = B.currentTrack && B.currentTrack();
+    if (cur && cur.id === it.id) { B.openPlayer(); return; }
+    playOne(it, false);
   }
 
   /* ── 下载到曲库 ───────────────────────────────────── */
