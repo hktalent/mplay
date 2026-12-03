@@ -39,10 +39,13 @@ type Result struct {
 	Year       string  `json:"year,omitempty"`
 	Cover      string  `json:"cover,omitempty"`
 	Stream     string  `json:"stream,omitempty"`
-	Page       string  `json:"page,omitempty"`
-	Preview    bool    `json:"preview"`
-	Format     string  `json:"format,omitempty"`
-	Note       string  `json:"note,omitempty"`
+	// Direct 是酷我这类临时 CDN 直链；只在 /api/search?direct=1 的响应里出现，
+	// 不进搜索结果缓存（签名会过期）。常规播放/下载仍用 Stream 的稳定代理地址。
+	Direct  string `json:"direct,omitempty"`
+	Page    string `json:"page,omitempty"`
+	Preview bool   `json:"preview"`
+	Format  string `json:"format,omitempty"`
+	Note    string `json:"note,omitempty"`
 }
 
 // Searcher 负责并发调用各音源并合并结果。
@@ -121,7 +124,7 @@ func (s *Searcher) FlushCache() {
 // 旧缓存整体失效，避免用旧解析结果糊住新代码。
 func CacheStamp(cfg *config.Config) string {
 	var b strings.Builder
-	b.WriteString("mplay-search-3")
+	b.WriteString("mplay-search-4")
 	flag := func(name string, on bool) {
 		b.WriteByte('|')
 		b.WriteString(name)

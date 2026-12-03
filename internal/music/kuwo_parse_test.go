@@ -18,3 +18,16 @@ func TestKuwoParse(t *testing.T) {
 		t.Fatalf("bad strings: %#v", e)
 	}
 }
+
+func TestKuwoCleanUnescapesAmp(t *testing.T) {
+	cases := map[string]string{
+		"烟嗓船长u0026DJ佳丽": "烟嗓船长&DJ佳丽",
+		"a u0026 b":     "a & b",
+		"正常歌名":          "正常歌名",
+	}
+	for in, want := range cases {
+		if got := CleanKuwoText(in); got != want {
+			t.Errorf("CleanKuwoText(%q)=%q want %q", in, got, want)
+		}
+	}
+}

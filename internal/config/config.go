@@ -44,11 +44,14 @@ type Config struct {
 	WriteSidecar bool     `json:"writeSidecar"`
 	AllowLAN     bool     `json:"allowLan"`
 
-	EnableITunes        bool `json:"enableITunes"`
-	EnableArchive       bool `json:"enableArchive"`
-	EnableLRCLIB        bool `json:"enableLRCLIB"`
-	EnableKugou         bool `json:"enableKugou"`         // LRCLIB 没结果时用酷狗兜底（华语曲库最全）
-	EnableKuwo          bool `json:"enableKuwo"`          // 在线搜索接入酷我音乐（v2.0.0，默认开）
+	EnableITunes  bool `json:"enableITunes"`
+	EnableArchive bool `json:"enableArchive"`
+	EnableLRCLIB  bool `json:"enableLRCLIB"`
+	EnableKugou   bool `json:"enableKugou"` // LRCLIB 没结果时用酷狗兜底（华语曲库最全）
+	EnableKuwo    bool `json:"enableKuwo"`  // 在线搜索接入酷我音乐（v2.0.0，默认开）
+	// AutoSaveKuwo：搜到酷我结果后，后台把音频逐首下载到本地（v2.4.0）。
+	// 酷我直链是临时签名，落盘后重启/离线都能从曲库播放，并随对端曲库共享。
+	AutoSaveKuwo        bool `json:"autoSaveKuwoSearch"`
 	EnableNeteaseSource bool `json:"enableNeteaseSource"` // 备用的网易云兜底（频控严，默认关）
 	EnableNeteaseLyric  bool `json:"enableNeteaseLyricSearch"`
 
@@ -115,6 +118,7 @@ func Default() *Config {
 		EnableLRCLIB:        true,
 		EnableKugou:         true,
 		EnableKuwo:          true,
+		AutoSaveKuwo:        true,
 		EnableNeteaseSource: false,
 		EnableNeteaseLyric:  true,
 		LRCLIBBase:          "https://lrclib.net",

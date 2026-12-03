@@ -49,6 +49,8 @@ type Server struct {
 
 	// crawl 是后台酷我爬虫（v2.1.1）；nil 表示未启用。
 	crawl *crawl.Crawler
+	// dl 是 v2.4.0 的批量/自动下载队列；有曲库时才启动。
+	dl *downloadQueue
 
 	// cfgMu 串行化配置写入：配置对象在内存里共享，并发 POST 会互相覆盖。
 	cfgMu sync.Mutex
@@ -116,6 +118,7 @@ func New(o Options) *Server {
 		} else {
 			s.crawl = cw
 		}
+		s.dl = newDownloadQueue(s)
 		if st, err := playlists.New(o.Lib.CacheDir()); err != nil {
 			log.Printf("[mplay] 播放列表加载失败（本次不会保存列表）: %v", err)
 		} else {
@@ -150,8 +153,12 @@ func New(o Options) *Server {
 	s.mux.HandleFunc("GET /api/search/lyrics", s.handleSearchLyrics)
 	// 在线音频：酷我直链现解析（签名会过期，只能现取）
 	s.mux.HandleFunc("GET /api/kuwo/stream/{rid}", s.handleKuwoStream)
-	// 下载入库（v2.0.0）
+	s.mux.HandleFunc("GET /api/kuwo/link/{rid}", s.handleKuwoLink)
+	// 下载入库（v2.0.0）；批量任务后台异步跑（v2.4.0）
 	s.mux.HandleFunc("POST /api/download", s.handleDownload)
+	s.mux.HandleFunc("POST /api/download/batch", s.handleDownloadBatch)
+	s.mux.HandleFunc("GET /api/download/batch/{id}", s.handleDownloadBatchStatus)
+	s.mux.HandleFunc("GET /api/downloads", s.handleDownloadJobs)
 	// 收藏（v2.0.0）
 	s.mux.HandleFunc("GET /api/favorites", s.handleFavorites)
 	s.mux.HandleFunc("POST /api/favorites", s.handleFavoriteAdd)
@@ -197,6 +204,13 @@ func New(o Options) *Server {
 	s.KickPrecache() // 启动后先排一轮：已经扫描完毕的曲库可以立刻开始补歌词
 
 	return s
+}
+
+// Close 停掉后台队列；下载中的任务会收到取消，未开始的任务不再启动。
+func (s *Server) Close() {
+	if s.dl != nil {
+		s.dl.Close()
+	}
 }
 
 // Handler 返回给 http.Server 的最终 handler（带鉴权与安全头）。

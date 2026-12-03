@@ -23,8 +23,11 @@ import (
 
 const (
 	kuwoSearchBase = "https://search.kuwo.cn/r.s"
-	kuwoAntiBase   = "https://antiserver.kuwo.cn/anti.s"
-	kuwoUA         = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 " +
+	// kuwoWebSearchBase 是 www.kuwo.cn 站内搜索用的 JSON 接口（和页面 XHR 同一套），
+	// 结果比旧版 r.s 更全；失败时回退旧接口。
+	kuwoWebSearchBase = "https://www.kuwo.cn/search/searchMusicBykeyWord"
+	kuwoAntiBase      = "https://antiserver.kuwo.cn/anti.s"
+	kuwoUA            = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 " +
 		"(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
 
 	// kuwoStreamPath 是搜索结果里 track 的播放地址前缀，server 注册同名路由。
@@ -168,19 +171,42 @@ func (s *Searcher) SearchKuwoPage(ctx context.Context, q string, page, rn int) (
 }
 
 func (s *Searcher) searchKuwoPage(ctx context.Context, q string, page, rn, limit int) ([]Result, int, error) {
+	out, total, err := s.searchKuwoAt(ctx, kuwoWebSearchBase, q, page, rn, limit, false)
+	if err == nil {
+		return out, total, nil
+	}
+	// 新版接口被地区/风控挡住时，退回旧 r.s；旧接口只是排序和覆盖面差一些。
+	out, total, err2 := s.searchKuwoAt(ctx, kuwoSearchBase, q, page, rn, limit, true)
+	if err2 == nil {
+		return out, total, nil
+	}
+	return nil, 0, fmt.Errorf("酷我搜索失败（新接口: %v；旧接口: %v）", err, err2)
+}
+
+func (s *Searcher) searchKuwoAt(ctx context.Context, base, q string, page, rn, limit int, legacy bool) ([]Result, int, error) {
 	v := url.Values{}
 	v.Set("all", q)
 	v.Set("ft", "music")
-	v.Set("itemset", "web_2013")
 	v.Set("client", "kt")
 	v.Set("pn", strconv.Itoa(page))
 	v.Set("rn", strconv.Itoa(rn))
 	v.Set("rformat", "json")
 	v.Set("encoding", "utf8")
+	if legacy {
+		v.Set("itemset", "web_2013")
+	} else {
+		v.Set("vipver", "1")
+		v.Set("cluster", "0")
+		v.Set("strategy", "2012")
+		v.Set("mobi", "1")
+		v.Set("issubtitle", "1")
+		v.Set("show_copyright_off", "1")
+	}
 
-	body, err := s.getRaw(ctx, kuwoSearchBase+"?"+v.Encode(), map[string]string{
+	body, err := s.getRaw(ctx, base+"?"+v.Encode(), map[string]string{
 		"User-Agent": kuwoUA,
 		"Accept":     "*/*",
+		"Referer":    "https://www.kuwo.cn/",
 	}, 8<<20)
 	if err != nil {
 		return nil, 0, err
@@ -217,7 +243,12 @@ func (s *Searcher) searchKuwoPage(ctx context.Context, q string, page, rn, limit
 			continue
 		}
 		// 只要真的能出 mp3 的条目，避免前端点进去才发现放不了。
-		if fmts := kstr(entry, "FORMATS"); fmts != "" && !strings.Contains(fmts, "MP3") {
+		if fmts := strings.ToUpper(kstr(entry, "FORMATS")); fmts != "" && !strings.Contains(fmts, "MP3") {
+			continue
+		}
+		// 新版接口把可下载格式塞在 MINFO 里；没有 mp3 的条目下载出来多半是
+		// 试听片段或加密格式，直接跳过，避免后台队列反复失败。
+		if mi := strings.ToLower(kstr(entry, "MINFO")); mi != "" && !strings.Contains(mi, "format:mp3") {
 			continue
 		}
 		cover := strings.TrimSpace(kstr(entry, "web_albumpic_short"))
@@ -473,9 +504,44 @@ done:
 }
 
 // kuwoClean 去掉接口里常见的 HTML 实体与多余空白（&nbsp; 在标题里很常见）。
+func CleanKuwoText(s string) string { return kuwoClean(s) }
+
 func kuwoClean(s string) string {
 	s = html.UnescapeString(s)
+	// 酷我新版搜索接口会把 JSON 里的 & 写成字面量 "u0026"（不是合法的
+	// \u0026 转义），导致歌手变成「烟嗓船长u0026DJ佳丽」，进而污染下载
+	// 文件名。这里把常见的 u00XX 还原成字符；只在匹配到完整 4 位十六进制
+	// 时替换，正常歌名里的 "u0026" 文本几乎不会出现。
+	s = kuwoUnescape(s)
 	return strings.Join(strings.Fields(s), " ")
+}
+
+// kuwoUnescape 还原酷我伪 JSON 里漏掉反斜杠的 \u00XX 序列。
+func kuwoUnescape(s string) string {
+	const hex = "0123456789abcdefABCDEF"
+	var b strings.Builder
+	b.Grow(len(s))
+	for i := 0; i < len(s); i++ {
+		if s[i] == 'u' && i+4 < len(s) && s[i+1] == '0' && s[i+2] == '0' &&
+			strings.ContainsRune(hex, rune(s[i+3])) && strings.ContainsRune(hex, rune(s[i+4])) {
+			b.WriteByte(byte(hexVal(s[i+3])<<4 | hexVal(s[i+4])))
+			i += 4
+			continue
+		}
+		b.WriteByte(s[i])
+	}
+	return b.String()
+}
+
+func hexVal(c byte) int {
+	switch {
+	case c >= '0' && c <= '9':
+		return int(c - '0')
+	case c >= 'a' && c <= 'f':
+		return int(c-'a') + 10
+	default:
+		return int(c-'A') + 10
+	}
 }
 
 func kstr(m map[string]any, k string) string {

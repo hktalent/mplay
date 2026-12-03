@@ -509,6 +509,46 @@ h1 { margin: 0; font-size: clamp(24px, 2.4vw, 30px); letter-spacing: -0.02em; fo
   transition: all 0.15s;
 }
 .song-card:hover { border-color: var(--line-strong); background: rgba(var(--ink-rgb), 0.06); }
+/* v2.4.0 搜索结果批量下载 */
+.batch-tools {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 10px; margin: 0 0 10px; padding: 9px 12px;
+  border: 1px dashed var(--line-strong); border-radius: 12px;
+  background: rgba(var(--ink-rgb), 0.02);
+}
+.batch-tools .batch-count { font-size: 12px; color: var(--muted); }
+.batch-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.batch-actions .btn.tiny { height: 30px; padding: 0 11px; font-size: 12px; }
+.batch-go:not(:disabled) { background: var(--accent); color: var(--on-accent); border-color: transparent; }
+.song-card { position: relative; }
+.song-card.is-picked { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
+.song-card .pick {
+  position: absolute; left: 7px; top: 7px; z-index: 2;
+  width: 22px; height: 22px; display: grid; place-items: center;
+  border-radius: 50%; cursor: pointer;
+  background: rgba(0,0,0,0.18); backdrop-filter: blur(3px);
+}
+.song-card .pick input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.song-card .pick span {
+  width: 14px; height: 14px; border-radius: 4px;
+  border: 1.5px solid rgba(255,255,255,0.8); background: transparent;
+  display: block; transition: all 0.15s;
+}
+.song-card .pick input:checked + span {
+  background: var(--accent); border-color: var(--accent);
+  box-shadow: 0 0 0 2px rgba(var(--accent-rgb, 120,120,255), 0.25);
+}
+.song-card .pick input:checked + span::after {
+  content: ''; display: block; width: 4px; height: 8px;
+  margin: 1px auto 0; border-right: 2px solid var(--on-accent); border-bottom: 2px solid var(--on-accent);
+  transform: rotate(45deg);
+}
+@media (max-width: 640px) {
+  .batch-tools { align-items: flex-start; flex-direction: column; }
+  .batch-actions { width: 100%; }
+  .batch-actions .batch-go { margin-left: auto; }
+}
+
 .song-card .thumb { width: 56px; height: 56px; }
 .song-card .meta { min-width: 0; }
 .song-card .title {
@@ -2101,3 +2141,19 @@ input:disabled, select:disabled, textarea:disabled {
 .theme-hex { font-variant-numeric: tabular-nums; font-size: 11.5px; color: var(--muted); letter-spacing: .04em; }
 #theme-reset { padding: 5px 10px; font-size: 12px; }
 #theme-contrast { margin: 7px 0 0; }
+
+/* v2.4.0 搜索结果卡片：动作条默认让位给歌名，悬停/聚焦才浮出。
+   桌面端卡片 4 列里第 3 列（auto）没有实体内容会收缩为 0，歌名能多显示
+   一倍以上；触屏设备仍保持常驻，避免没有 hover 时点不到收藏/下载。 */
+@media (hover: hover) and (pointer: fine) {
+  .song-card .card-acts {
+    position: absolute; right: 44px; top: 6px; z-index: 3;
+    padding: 2px 4px; border-radius: 9px;
+    background: var(--bg);
+    border: 1px solid var(--line);
+    opacity: 0; pointer-events: none;
+    transition: opacity .14s ease;
+  }
+  .song-card:hover .card-acts,
+  .song-card:focus-within .card-acts { opacity: 1; pointer-events: auto; }
+}

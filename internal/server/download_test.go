@@ -50,3 +50,18 @@ func TestNormName(t *testing.T) {
 		t.Error("不同名字被判成同一个")
 	}
 }
+
+func TestSuggestNameChineseStyle(t *testing.T) {
+	cases := []struct {
+		title, artist, want string
+	}{
+		{"生活如霜", "烟嗓船长", "生活如霜(烟嗓船长).mp3"},
+		{"生活如霜", "", "生活如霜.mp3"},
+		{"", "烟嗓船长", "烟嗓船长.mp3"},
+	}
+	for _, c := range cases {
+		if got := suggestName(c.title, c.artist, ".mp3"); got != c.want {
+			t.Errorf("suggestName(%q,%q) = %q, want %q", c.title, c.artist, got, c.want)
+		}
+	}
+}

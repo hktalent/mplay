@@ -35,7 +35,7 @@ import (
 )
 
 // version 可在构建时用 -ldflags "-X main.version=..." 覆盖。
-var version = "2.3.7"
+var version = "2.4.0"
 
 type stringList []string
 
@@ -230,6 +230,7 @@ func main() {
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	_ = httpSrv.Shutdown(shutdownCtx)
+	srv.Close()
 	searchCache.Close() // 退出前把搜索结果刷盘
 	log.Printf("[mplay] 已退出")
 }

@@ -71,84 +71,88 @@ func (s *Server) handleDownload(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "请求体格式错误: " + err.Error()})
 		return
 	}
-	if s.o.Lib == nil {
-		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": "当前实例没有曲库，无法下载入库"})
+	out, err := s.downloadOne(r.Context(), req)
+	if err != nil {
+		writeJSON(w, http.StatusBadGateway, map[string]any{"error": err.Error()})
 		return
 	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":       true,
+		"entry":    out.Entry,
+		"size":     out.Size,
+		"path":     redactPath(out.Path, isLocal(r)),
+		"library":  true,
+		"existing": out.Existing,
+		"note":     "已入库，所有同令牌实例刷新曲库即可看到",
+	})
+}
 
+// downloadOutcome 是一次单曲落盘的结果，HTTP 与后台队列共用。
+type downloadOutcome struct {
+	Entry    media.Entry
+	Path     string
+	Size     int64
+	Existing bool
+}
+
+// downloadOne 是「解析 → 下载 → 补标签 → 入库」的单一实现。
+// 同步 /api/download 和后台批量队列都走这里，保证文件名、复用和校验一致。
+func (s *Server) downloadOne(ctx context.Context, req downloadReq) (downloadOutcome, error) {
+	if s.o.Lib == nil {
+		return downloadOutcome{}, errors.New("当前实例没有曲库，无法下载入库")
+	}
 	kind := strings.ToLower(strings.TrimSpace(req.Kind))
 	if kind == "" {
 		kind = "url"
 	}
 	var srcURL string
-	var err error
 	switch kind {
 	case "kuwo":
 		if !s.o.Cfg.EnableKuwo {
-			writeJSON(w, http.StatusForbidden, map[string]any{"error": "酷我音源已在设置里关闭"})
-			return
+			return downloadOutcome{}, errors.New("酷我音源已在设置里关闭")
 		}
 		rid, ok := music.KuwoRID(req.RID)
 		if !ok {
-			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "无效的酷我歌曲 ID"})
-			return
+			return downloadOutcome{}, errors.New("无效的酷我歌曲 ID")
 		}
-		ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+		rctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 		defer cancel()
-		srcURL, err = s.o.Search.ResolveKuwo(ctx, rid)
+		u, err := s.o.Search.ResolveKuwo(rctx, rid)
 		if err != nil {
-			writeJSON(w, http.StatusBadGateway, map[string]any{"error": "解析酷我直链失败: " + err.Error()})
-			return
+			return downloadOutcome{}, errors.New("解析酷我直链失败: " + err.Error())
 		}
+		srcURL = u
 		if req.Source == "" {
 			req.Source = "kuwo"
 		}
 	case "url":
 		srcURL = strings.TrimSpace(req.URL)
 		if srcURL == "" {
-			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "缺少下载地址"})
-			return
+			return downloadOutcome{}, errors.New("缺少下载地址")
 		}
 	default:
-		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "不支持的下载类型: " + kind})
-		return
+		return downloadOutcome{}, fmt.Errorf("不支持的下载类型: %s", kind)
 	}
 
-	if err := netguard.CheckURL(r.Context(), srcURL); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]any{
-			"error": "下载地址不可用: " + err.Error(),
-			"hint":  "只允许 http/https 公网地址；局域网地址被拒绝以防 SSRF",
-		})
-		return
+	if err := netguard.CheckURL(ctx, srcURL); err != nil {
+		return downloadOutcome{}, errors.New("下载地址不可用: " + err.Error())
 	}
-
 	// 已经下过同一首（同标题+同歌手且文件还在）就直接复用：
-	// 在线搜索是「永久共享」的，没必要每点一次下载就多一份重复文件。
+	// 在线搜索是「永久共享」的，没必要每次搜索都多存一份。
 	if req.Title != "" {
 		if e, ok := s.findExistingDownload(req.Title, req.Artist); ok {
-			writeJSON(w, http.StatusOK, map[string]any{
-				"ok": true, "entry": e, "library": true, "existing": true,
-				"path": redactPath(e.Path, isLocal(r)),
-				"note": "这首歌已经在曲库里了，直接复用",
-			})
-			return
+			return downloadOutcome{Entry: e, Path: e.Path, Existing: true}, nil
 		}
 	}
 
 	dir := s.downloadDir()
 	if dir == "" {
-		writeJSON(w, http.StatusServiceUnavailable, map[string]any{
-			"error": "没有可写的下载目录",
-			"hint":  "在设置里指定一个媒体目录（下载会落在该目录下的 mplay-downloads）",
-		})
-		return
+		return downloadOutcome{}, errors.New("没有可写的下载目录（在设置里指定媒体目录或下载目录）")
 	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
-		errJSON(w, http.StatusInternalServerError, err, "创建下载目录失败")
-		return
+		return downloadOutcome{}, fmt.Errorf("创建下载目录失败: %w", err)
 	}
 
-	// 音源解析出来的直链什么都不带，这里从查询/结果里补齐元数据。
 	metaIn := media.ID3Meta{
 		Title:  strings.TrimSpace(req.Title),
 		Artist: strings.TrimSpace(req.Artist),
@@ -160,15 +164,26 @@ func (s *Server) handleDownload(w http.ResponseWriter, r *http.Request) {
 		metaIn.Extra["KUWO_URL"] = srcURL
 	}
 
-	path, size, ext, err := s.fetchToFile(r.Context(), srcURL, dir, metaIn.Title, metaIn.Artist)
+	path, size, ext, err := s.fetchToFile(ctx, srcURL, dir, metaIn.Title, metaIn.Artist)
 	if err != nil {
-		writeJSON(w, http.StatusBadGateway, map[string]any{"error": "下载失败: " + err.Error()})
-		return
+		return downloadOutcome{}, fmt.Errorf("下载失败: %w", err)
+	}
+
+	// 酷我对 VIP/付费曲目经常只给 11~30 秒的试听片段，却仍然返回 200 和
+	// audio/mpeg。若不拦截，会把「11 秒的残片」当成整首歌永久入库，用户
+	// 之后播放才发现不对。用搜索结果里的时长做一次粗校验：源时长明显超过
+	// 一分钟，而文件不足 60 秒，就判定为试听片段并删除，让队列把这条标成
+	// 可解释的失败（而不是静默存一份坏文件）。
+	if kind == "kuwo" && ext == ".mp3" && req.Duration > 120 {
+		if tags := media.ReadTags(path, ext); tags.Duration > 0 && tags.Duration < 60 {
+			_ = os.Remove(path)
+			return downloadOutcome{}, fmt.Errorf("酷我只返回了 %.0f 秒试听片段（完整时长约 %.0f 秒），已丢弃，未入库", tags.Duration, req.Duration)
+		}
 	}
 
 	// mp3 才有必要补标签；其它格式原样保留（不冒险改写容器）。
 	if ext == ".mp3" {
-		if cover := s.fetchCover(r.Context(), req.Cover); len(cover) > 0 {
+		if cover := s.fetchCover(ctx, req.Cover); len(cover) > 0 {
 			metaIn.Cover = cover
 			metaIn.CoverMIME = sniffImageMIME(cover)
 		}
@@ -197,20 +212,9 @@ func (s *Server) handleDownload(w http.ResponseWriter, r *http.Request) {
 
 	entry, err := s.o.Lib.AddFile(path)
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]any{
-			"error": "已下载但入库失败: " + err.Error(), "path": redactPath(path, isLocal(r)),
-		})
-		return
+		return downloadOutcome{Path: path, Size: size}, fmt.Errorf("已下载但入库失败: %w", err)
 	}
-
-	writeJSON(w, http.StatusOK, map[string]any{
-		"ok":      true,
-		"entry":   entry,
-		"size":    size,
-		"path":    redactPath(path, isLocal(r)),
-		"library": true,
-		"note":    "已入库，所有同令牌实例刷新曲库即可看到",
-	})
+	return downloadOutcome{Entry: entry, Path: path, Size: size}, nil
 }
 
 // findExistingDownload 在曲库里找同标题+同歌手的条目，且文件必须还在。
@@ -407,7 +411,8 @@ func suggestName(title, artist, ext string) string {
 	artist = sanitizeName(artist)
 	switch {
 	case title != "" && artist != "":
-		return artist + " - " + title + ext
+		// 用户指定：歌名(歌手).mp3；不带空格，避免文件名排序被歌手前缀打乱。
+		return title + "(" + artist + ")" + ext
 	case title != "":
 		return title + ext
 	case artist != "":

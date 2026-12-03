@@ -1941,9 +1941,45 @@
     }
   }
 
+  // v2.4.0：搜索结果批量下载。选中项只存在当前页面内存里，提交后由后台队列跑。
+  let batchSel = new Map();
+  let batchPoll = 0;
+  let batchBusy = false;
+
+  function batchKey(r) {
+    return (r && (r.key || r.stream || ((r.title || '') + '|' + (r.artist || '')))) || '';
+  }
+
+  function batchable(r) {
+    if (!r) return false;
+    if (r.source === 'kuwo' || String(r.key || '').indexOf('kuwo:') === 0) return true;
+    return /^https?:\/\//i.test(String(r.stream || ''));
+  }
+
+  function batchReqOf(r) {
+    const base = {
+      title: r.title || '', artist: r.artist || '', album: r.album || '',
+      cover: r.cover || '', duration: r.duration || 0, source: r.source || ''
+    };
+    if (r.source === 'kuwo' || String(r.key || '').indexOf('kuwo:') === 0) {
+      base.kind = 'kuwo';
+      base.rid = String(r.key || '').slice(5);
+      return base;
+    }
+    if (/^https?:\/\//i.test(String(r.stream || ''))) {
+      base.kind = 'url';
+      base.url = r.stream;
+      return base;
+    }
+    return null;
+  }
+
   function songCard(r) {
     const card = document.createElement('div');
     card.className = 'song-card';
+    const bkey = batchKey(r);
+    card.dataset.batchKey = bkey;
+    if (batchSel.has(bkey)) card.classList.add('is-picked');
     const thumb = document.createElement('div');
     thumb.className = 'thumb';
     if (r.cover) {
@@ -2028,6 +2064,28 @@
     } else if (r.page) {
       card.addEventListener('click', function () { window.open(r.page, '_blank', 'noopener'); });
     }
+
+    if (batchable(r)) {
+      const pick = document.createElement('label');
+      pick.className = 'pick';
+      pick.title = T('勾选后批量下载');
+      const cb = document.createElement('input');
+      cb.type = 'checkbox';
+      cb.checked = batchSel.has(bkey);
+      cb.setAttribute('aria-label', T('选择下载') + ' ' + (r.title || ''));
+      const dot = document.createElement('span');
+      pick.appendChild(cb);
+      pick.appendChild(dot);
+      pick.addEventListener('click', function (ev) { ev.stopPropagation(); });
+      cb.addEventListener('change', function (ev) {
+        ev.stopPropagation();
+        if (cb.checked) batchSel.set(bkey, r);
+        else batchSel.delete(bkey);
+        card.classList.toggle('is-picked', cb.checked);
+        syncBatchBar();
+      });
+      card.appendChild(pick);
+    }
     return card;
   }
 
@@ -2106,9 +2164,145 @@
     return wrap;
   }
 
+  /* v2.4.0 批量下载条：勾选 → 后台队列 → 轮询进度 → 完成后刷新曲库 */
+  let batchBarEl = null;
+
+  function syncBatchBar() {
+    if (!batchBarEl) return;
+    const n = batchSel.size;
+    const count = batchBarEl.querySelector('.batch-count');
+    const go = batchBarEl.querySelector('.batch-go');
+    const clr = batchBarEl.querySelector('.batch-clear');
+    if (count) count.textContent = batchBusy
+      ? T('后台下载中…')
+      : (n ? T('已选 ') + n + T(' 首') : T('勾选卡片左下角，可多选'));
+    if (go) {
+      go.disabled = batchBusy || !n;
+      go.textContent = batchBusy ? T('下载中…') : T('下载选中') + (n ? ' (' + n + ')' : '');
+    }
+    if (clr) clr.disabled = batchBusy || !n;
+  }
+
+  function buildBatchBar(results) {
+    const bar = document.createElement('div');
+    bar.className = 'batch-tools';
+    const count = document.createElement('span');
+    count.className = 'batch-count';
+    const acts = document.createElement('div');
+    acts.className = 'batch-actions';
+
+    const all = document.createElement('button');
+    all.type = 'button';
+    all.className = 'btn ghost tiny';
+    all.textContent = T('全选可下载');
+    all.addEventListener('click', function () {
+      const list = results.filter(batchable);
+      const on = !list.length || !list.every(function (r) { return batchSel.has(batchKey(r)); });
+      if (!on) batchSel.clear();
+      else list.forEach(function (r) { batchSel.set(batchKey(r), r); });
+      $$('.song-card').forEach(function (card) {
+        const k = card.dataset.batchKey;
+        if (!k) return;
+        const picked = batchSel.has(k);
+        card.classList.toggle('is-picked', picked);
+        const cb = card.querySelector('.pick input');
+        if (cb) cb.checked = picked;
+      });
+      syncBatchBar();
+    });
+
+    const clr = document.createElement('button');
+    clr.type = 'button';
+    clr.className = 'btn ghost tiny batch-clear';
+    clr.textContent = T('清空');
+    clr.addEventListener('click', function () {
+      batchSel.clear();
+      $$('.song-card').forEach(function (card) {
+        card.classList.remove('is-picked');
+        const cb = card.querySelector('.pick input');
+        if (cb) cb.checked = false;
+      });
+      syncBatchBar();
+    });
+
+    const go = document.createElement('button');
+    go.type = 'button';
+    go.className = 'btn tiny batch-go';
+    go.textContent = T('下载选中');
+    go.addEventListener('click', startBatchDownload);
+
+    acts.appendChild(all);
+    acts.appendChild(clr);
+    acts.appendChild(go);
+    bar.appendChild(count);
+    bar.appendChild(acts);
+    batchBarEl = bar;
+    syncBatchBar();
+    return bar;
+  }
+
+  async function startBatchDownload() {
+    if (batchBusy) return;
+    const items = [];
+    batchSel.forEach(function (r) {
+      const req = batchReqOf(r);
+      if (req) items.push(req);
+    });
+    if (!items.length) { toast(T('先勾选要下载的歌')); return; }
+    batchBusy = true;
+    syncBatchBar();
+    try {
+      const res = await api('/api/download/batch', { method: 'POST', body: { items: items } });
+      toast(T('已提交 ') + (res.total || items.length) + T(' 首，后台下载中'));
+      pollBatch(res.jobId, res.total || items.length);
+    } catch (e) {
+      batchBusy = false;
+      syncBatchBar();
+      toastErr(e);
+    }
+  }
+
+  function pollBatch(jobId, total) {
+    if (batchPoll) clearTimeout(batchPoll);
+    const tick = async function () {
+      try {
+        const job = await api('/api/download/batch/' + encodeURIComponent(jobId));
+        const done = job.done || 0;
+        if (batchBarEl && batchBarEl.isConnected) {
+          const count = batchBarEl.querySelector('.batch-count');
+          if (count) count.textContent = T('后台下载 ') + done + '/' + (job.total || total) +
+            (job.failed ? T(' · 失败 ') + job.failed : '');
+        }
+        if (job.running) {
+          batchPoll = setTimeout(tick, 1000);
+          return;
+        }
+        batchBusy = false;
+        syncBatchBar();
+        const ok = Math.max(0, (job.total || total) - (job.failed || 0));
+        toast(T('批量下载完成：') + ok + T(' 首') + (job.failed ? T('，失败 ') + job.failed + T(' 首') : ''));
+        loadLibrary().catch(function () {});
+        batchSel.clear();
+        $$('.song-card').forEach(function (card) {
+          card.classList.remove('is-picked');
+          const cb = card.querySelector('.pick input');
+          if (cb) cb.checked = false;
+        });
+        syncBatchBar();
+      } catch (e) {
+        batchBusy = false;
+        syncBatchBar();
+        toastErr(e);
+      }
+    };
+    batchPoll = setTimeout(tick, 600);
+  }
+
   function renderSongSearch(data, lib) {
     const box = $('search-results');
     box.innerHTML = '';
+    batchSel = new Map();
+    batchBarEl = null;
     const results = data.results || [];
     const libItems = (lib && lib.items) || [];
     if (libItems.length) box.appendChild(renderLibraryHits(lib, data.query || S.lastQuery));
@@ -2138,6 +2332,7 @@
     results.forEach(function (r) { grid.appendChild(songCard(r)); });
     const sec = document.createElement('div');
     sec.className = 'result-section';
+    if (results.some(batchable)) sec.appendChild(buildBatchBar(results));
     sec.appendChild(grid);
     box.appendChild(sec);
     if (data.errors && data.errors.length) {
@@ -2575,6 +2770,7 @@
     set('sw-itunes', c.enableITunes);
     set('sw-archive', c.enableArchive);
     set('sw-kuwo', c.enableKuwo !== false);
+    set('sw-auto-dl', c.autoSaveKuwoSearch !== false);
 
     if ($('in-os-key') && !$('in-os-key').dataset.touched) {
       $('in-os-key').placeholder = c.subtitlesConfigured ? T('已配置（留空保持不变）') : T('未配置，视频无同名字幕时不会去字幕库检索');
@@ -3626,6 +3822,7 @@
     toggle('sw-itunes', 'enableITunes');
     toggle('sw-archive', 'enableArchive');
     toggle('sw-kuwo', 'enableKuwo');
+    toggle('sw-auto-dl', 'autoSaveKuwoSearch');
     toggle('sw-ai', 'aiIdentify');
     toggle('sw-ai-audio', 'aiUploadAudio');
 

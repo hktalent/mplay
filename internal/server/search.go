@@ -73,6 +73,22 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 			go s.pushShared(q, limit, results, errs)
 		}
 	}
+	// 旧缓存里可能还残留酷我漏转义的 "u0026"（歌手连接符），统一在响应前
+	// 清洗一次；不改缓存文件，避免为了一个显示问题让所有历史搜索失效。
+	for i := range results {
+		if results[i].Source == "kuwo" {
+			results[i].Title = music.CleanKuwoText(results[i].Title)
+			results[i].Artist = music.CleanKuwoText(results[i].Artist)
+			results[i].Album = music.CleanKuwoText(results[i].Album)
+		}
+	}
+	// 直链是临时签名，不写缓存、不广播；只有调用方显式 direct=1 才补。
+	// 注意 withDirectLinks 会返回副本，避免把 Direct 字段写进缓存里的切片。
+	if r.URL.Query().Get("direct") == "1" {
+		results = s.withDirectLinks(ctx, results)
+	}
+	// 搜到酷我结果后在后台逐首落本地（防直链过期）；不阻塞本次响应。
+	s.autoSaveSearch(q, results)
 	resp["results"] = results
 	resp["errors"] = errs
 	resp["sources"] = s.o.Search.Sources()
