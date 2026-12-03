@@ -1551,17 +1551,26 @@ body.pick-on #lib-list, body.pick-on #sr-list, body.pick-on #track-list { paddin
 }
 .viz.viz-bands3 i { position: relative; }
 
-/* ── v1.9.0 KTV 歌词 ─────────────────────────────── */
+/* ── v1.9.0 KTV 歌词（v3.1 逐字扫光）───────────────
+   每个字自己有一条 0–100% 的 --p：未唱的部分保持暗色，已唱的部分用强调色，
+   时间推进时改的是渐变停点，而不是整字切换 class。 */
 .lyrics.is-ktv .lyric-line .k {
-  color: var(--fg-soft);
-  transition: color 0.1s linear, text-shadow 0.12s linear;
+  color: transparent;
+  background-image: linear-gradient(90deg,
+    var(--accent) 0%,
+    var(--accent) var(--p, 0%),
+    var(--fg-soft) var(--p, 0%),
+    var(--fg-soft) 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  transition: none;
+  will-change: background-image;
 }
-.lyrics.is-ktv .lyric-line .k.is-sung { color: var(--text); }
 .lyrics.is-ktv .lyric-line.is-active .k.is-sung {
-  color: var(--accent); text-shadow: 0 0 14px rgba(var(--accent-rgb), 0.55);
+  filter: drop-shadow(0 0 7px rgba(var(--accent-rgb), 0.36));
 }
 .lyrics.is-ktv .lyric-line.is-active .k.is-now {
-  color: var(--accent); text-shadow: 0 0 18px color-mix(in srgb, var(--accent) 70%, transparent);
+  filter: brightness(1.18) drop-shadow(0 0 9px color-mix(in srgb, var(--accent) 60%, transparent));
 }
 .lyrics.is-ktv .lyric-line.is-active { transform: scale(1.02); }
 .lyrics.is-ktv .lyric-line { letter-spacing: 0.01em; }

@@ -332,8 +332,10 @@
     return c ? sum / c : 0;
   }
 
-  Bars.prototype.draw = function (levels) {
+  Bars.prototype.draw = function (levels, timeData, beat, features) {
     const len = levels.length;
+    const punch = Math.max(0, Math.min(1, features && typeof features.punch === 'number' ? features.punch : (beat || 0)));
+    const kick = Math.max(0, Math.min(1, features && typeof features.kick === 'number' ? features.kick : 0));
     if (this.style === 'bands3') {
       const bands = [
         bandAvg(levels, 0, BAND_SPLIT[0]),
@@ -343,7 +345,8 @@
       for (let i = 0; i < 3; i++) {
         const b = this.bars[i];
         if (!b) continue;
-        b.style.height = Math.max(6, Math.min(100, bands[i] * 100)).toFixed(1) + '%';
+        const boost = 1 + (i === 0 ? 0.65 * kick : 0.35 * punch);
+        b.style.height = Math.max(6, Math.min(100, bands[i] * 100 * boost)).toFixed(1) + '%';
       }
       return;
     }
@@ -355,13 +358,14 @@
       const v = c ? sum / c : 0;
       const b = this.bars[i];
       if (!b) continue;
+      const boost = 1 + 0.38 * punch + (i < 6 ? 0.30 * kick : 0);
       if (this.style === 'dots') {
-        b.style.transform = 'scale(' + (0.35 + Math.min(1, v) * 1.5).toFixed(2) + ')';
-        b.style.opacity = (0.45 + Math.min(1, v) * 0.55).toFixed(2);
+        b.style.transform = 'scale(' + (0.35 + Math.min(1, v * boost) * 1.5).toFixed(2) + ')';
+        b.style.opacity = (0.45 + Math.min(1, v * boost) * 0.55).toFixed(2);
       } else if (this.style === 'mirror') {
-        b.style.height = Math.max(4, Math.min(50, v * 50)).toFixed(1) + '%';
+        b.style.height = Math.max(4, Math.min(50, v * boost * 50)).toFixed(1) + '%';
       } else {
-        b.style.height = Math.max(6, Math.min(100, v * 100)).toFixed(1) + '%';
+        b.style.height = Math.max(6, Math.min(100, v * boost * 100)).toFixed(1) + '%';
       }
     }
   };
@@ -474,12 +478,15 @@
     if (this.raf) { cancelAnimationFrame(this.raf); this.raf = 0; }
   };
 
-  Neon.prototype.draw = function (levels) {
+  Neon.prototype.draw = function (levels, timeData, beat, features) {
     const g = this.g;
     if (!g) return;
     const w = this.w, h = this.h;
     if (!w || !h) { this.resize(); return; }
     const n = this.n;
+    const bp = Math.max(0, Math.min(1, beat || 0));
+    const punch = Math.max(0, Math.min(1, features && typeof features.punch === 'number' ? features.punch : bp));
+    const kick = Math.max(0, Math.min(1, features && typeof features.kick === 'number' ? features.kick : bp));
     // 拖尾：半透明覆盖，而不是整屏清空，移动看起来更顺。
     // 作为 #art 背景时用 destination-out 淡出旧像素，保持画布透明，别糊住封面。
     if (this.transparent) {
@@ -509,7 +516,7 @@
     // 自动增益：按当前整体响度做参照，安静的曲子也能看到起伏，响的曲子不糊成一片
     this.agc = Math.max(0.07, (this.agc || 0.12) * 0.9 + avg * 0.1);
     const agc = this.agc;
-    const pulse = Math.min(1, avg / (agc * 1.2));
+    const pulse = Math.min(1, avg / (agc * 1.2) + bp * 0.34);
 
     // 背景光晕：跟着整体响度呼吸
     const cx = w / 2, cy = h * 0.82;
@@ -549,7 +556,10 @@
     for (let i = 0; i < n; i++) {
       const raw = Math.max(0, Math.min(1, levels[i] || 0));
       const v = Math.min(1, Math.pow(Math.min(1, raw / (agc * 1.45)), 0.95));
-      const bh = Math.max(3, v * maxH);
+      // 鼓点单独抬前 8 根低频条，整体 punch 抬全部；高度变化要能一眼看见
+      const boost = 1 + 0.55 * punch + (i < 8 ? 0.40 * kick : 0);
+      const vv = Math.min(1, v * boost);
+      const bh = Math.max(3, vv * maxH);
       const x = gap + i * (bw + gap);
       const y = base - bh;
 
@@ -566,8 +576,8 @@
 
       // 发光：shadowBlur 比 CSS box-shadow 更贴合条的形状
       g.save();
-      g.shadowColor = 'rgba(255, 130, 70, ' + (0.35 + v * 0.5).toFixed(2) + ')';
-      g.shadowBlur = 10 + v * 26;
+      g.shadowColor = 'rgba(255, 130, 70, ' + (0.35 + vv * 0.5 + bp * 0.2).toFixed(2) + ')';
+      g.shadowBlur = 10 + vv * 26 + bp * 18;
       g.fillStyle = grad;
       const r = Math.min(bw / 2, 4);
       roundRect(g, x, y, bw, bh, r);
@@ -577,7 +587,7 @@
       // 顶部高光帽
       g.save();
       g.globalCompositeOperation = 'lighter';
-      g.fillStyle = 'rgba(230, 250, 255, ' + (0.35 + v * 0.5).toFixed(2) + ')';
+      g.fillStyle = 'rgba(230, 250, 255, ' + (0.35 + vv * 0.5 + bp * 0.2).toFixed(2) + ')';
       g.shadowColor = 'rgba(160, 240, 255, 0.9)';
       g.shadowBlur = 12;
       g.fillRect(x, Math.max(0, base - pk - 2), bw, 2);
@@ -585,7 +595,7 @@
 
       // 倒影：地平线以下，低透明度、渐隐
       g.save();
-      g.globalAlpha = 0.20 + v * 0.20;
+      g.globalAlpha = 0.20 + vv * 0.20;
       const rg = g.createLinearGradient(0, base, 0, base + bh * 0.55);
       rg.addColorStop(0, 'rgba(255, 140, 90, 0.95)');
       rg.addColorStop(1, 'rgba(255, 80, 60, 0)');
@@ -735,14 +745,23 @@
 
   function paletteFor(p) { return p || VIZ_PALETTES.amber; }
 
-  Phosphor.prototype.draw = function (levels, timeData) {
+  Phosphor.prototype.draw = function (levels, timeData, beat, features) {
     const g = this.g;
     if (!g) return;
     const w = this.w, h = this.h, P = paletteFor(this.palette);
+    const bp = Math.max(0, Math.min(1, beat || 0));
+    const punch = Math.max(0, Math.min(1, features && typeof features.punch === 'number' ? features.punch : bp));
     g.clearRect(0, 0, w, h);
     g.fillStyle = 'rgba(8, 10, 14, 0.55)';
     g.fillRect(0, 0, w, h);
 
+    // 整块荧光屏跟着鼓点轻微缩放，所有 2D 样式共享同一个“呼吸”
+    if (punch > 0.01) {
+      g.save();
+      g.translate(w / 2, h / 2);
+      g.scale(1 + 0.035 * punch, 1 + 0.035 * punch);
+      g.translate(-w / 2, -h / 2);
+    }
     if (this.style === 'scope') this.drawScope(g, w, h, P, timeData, levels);
     else if (this.style === 'led') this.drawLED(g, w, h, P, levels);
     else if (this.style === 'waterfall') this.drawWaterfall(g, w, h, P, levels);
@@ -751,6 +770,16 @@
     else if (this.style === 'lissajous') this.drawLissajous(g, w, h, P, timeData, levels);
     else if (this.style === 'ripples') this.drawRipples(g, w, h, P, levels, timeData);
     else this.drawRadar(g, w, h, P, levels);
+    if (punch > 0.01) g.restore();
+
+    // 鼓点瞬间给整屏加一层很薄的暖光，避免只有数据条在动、背景不动
+    if (bp > 0.02) {
+      g.save();
+      g.globalCompositeOperation = 'lighter';
+      g.fillStyle = 'rgba(255, 210, 150, ' + (0.025 + bp * 0.075).toFixed(3) + ')';
+      g.fillRect(0, 0, w, h);
+      g.restore();
+    }
 
     // CRT 扫描线 + 暗角，来自 phosphor 的玻璃质感
     g.save();
@@ -1674,10 +1703,23 @@
     this.data = null;
     this.anEl = null;
     this.slots = null;
-    this.beatEnv = 0;      // 低频 onset 包络：0..1，起音瞬间冲高再快速衰减
-    this.bassAvg = 0;      // 低频平均能量，用于自适应阈值
-    this.lastBeat = 0;
+    this.beatEnv = 0;      // 合成节拍包络：kick / snare / hat 的最大值
+    this.kickEnv = 0;      // 底鼓 onset，给低频和中低频冲击
+    this.snareEnv = 0;     // 军鼓 / 拍手 onset
+    this.hatEnv = 0;       // 踩镲 / 高频瞬态 onset
+    this.punch = 0;        // 更慢的整体「泵感」，用来抬场景亮度/尺度
+    this.flux = 0;         // 当前最大谱通量，调试和 shader 的瞬态参考
+    this.bpm = 0;          // 由 kick 间隔估算出的 BPM，仅作节拍参考
+    this.agc = 1;          // 显示频谱的自动增益，避免安静歌看不到起伏
+    this.levelAvg = 0;
+    this.oAn = null;       // 不做平滑的 onset 分析器
+    this.oData = null;
+    this.prevSpec = null;
+    this._onsetState = null;
+    this._lastKick = 0;
+    this._beatTimes = [];
     this.lastFrame = 0;
+    this.features = { beat: 0, kick: 0, snare: 0, hat: 0, punch: 0, flux: 0, bpm: 0 };
   }
 
   // 记录容器，切换样式时整组重建（DOM 竖条 ↔ canvas 霓虹不能共用元素）
@@ -1717,7 +1759,7 @@
   Spectrum.prototype.setColor = function (name) {
     this.color = name || 'amber';
     this.bars.forEach(function (r) { if (r.setColor) r.setColor(this.color); }, this);
-    if (this.playing) this.bars.forEach(function (r) { r.draw(this.levels, this.timeData, this.beatEnv); }, this);
+    if (this.playing) this.bars.forEach(function (r) { r.draw(this.levels, this.timeData, this.beatEnv, this.features); }, this);
   };
 
   Spectrum.prototype.setStyle = function (style) {
@@ -1736,7 +1778,7 @@
     this.bars.forEach(function (r) {
       r.setVisible(isAudio);
       r.setPlaying(alive);
-      r.draw(this.levels, this.timeData, this.beatEnv);
+      r.draw(this.levels, this.timeData, this.beatEnv, this.features);
     }, this);
     const stage = global.document && global.document.getElementById('stage');
     if (stage) stage.classList.toggle('viz-sand-on', style === 'sand');
@@ -1760,14 +1802,20 @@
       const src = this.ctx.createMediaElementSource(this.anEl);
       const an = this.ctx.createAnalyser();
       an.fftSize = 1024;
-      an.smoothingTimeConstant = 0.72;
+      an.smoothingTimeConstant = 0.55;
+      const oan = this.ctx.createAnalyser();
+      oan.fftSize = 2048;
+      oan.smoothingTimeConstant = 0; // onset 必须看原始瞬态，不能等频谱平滑
       const mute = this.ctx.createGain();
       mute.gain.value = 0; // 只取频谱，不出声
       src.connect(an);
+      src.connect(oan);
       an.connect(mute);
       mute.connect(this.ctx.destination);
       this.analyser = an;
       this.data = new Uint8Array(an.frequencyBinCount);
+      this.ownOAn = oan;
+      this.ownOData = new Uint8Array(oan.frequencyBinCount);
       return true;
     } catch (e) {
       this.analyser = null;
@@ -1786,8 +1834,20 @@
   Spectrum.prototype.levelClear = function () {
     this.levels = new Array(VIZ_N).fill(0);
     this.beatEnv = 0;
-    this.bassAvg = 0;
+    this.kickEnv = 0;
+    this.snareEnv = 0;
+    this.hatEnv = 0;
+    this.punch = 0;
+    this.flux = 0;
+    this.bpm = 0;
+    this.agc = 1;
+    this.levelAvg = 0;
+    this.prevSpec = null;
+    this._onsetState = null;
+    this._lastKick = 0;
+    this._beatTimes = [];
     this.lastFrame = 0;
+    this.features = { beat: 0, kick: 0, snare: 0, hat: 0, punch: 0, flux: 0, bpm: 0 };
     this.bars.forEach(function (r) { r.clear(); });
   };
 
@@ -1832,6 +1892,8 @@
       this.mode = 'real';
       this.analyser = this.player.fx.an;
       this.data = this.player.fx.data;
+      this.oAn = this.player.fx.oAn;
+      this.oData = this.player.fx.oData;
       this.bars.forEach(function (r) { r.setFake(false); r.setPlaying(true); r.setVisible(true); });
       this.silent = 0;
       this.loop();
@@ -1849,6 +1911,8 @@
         if (p && p.catch) p.catch(function () {});
       } catch (e) {}
       this.mode = 'real';
+      this.oAn = this.ownOAn;
+      this.oData = this.ownOData;
       this.bars.forEach(function (r) {
         r.setFake(false);
         r.setPlaying(true);
@@ -1867,6 +1931,97 @@
     });
   };
 
+  /* 多频段 onset：用未平滑的 FFT 算谱通量，分别盯底鼓 / 军鼓 / 踩镲。
+     只用一个低频门限会把贝斯、男声也当鼓点；拆成三段后，底鼓负责“落地”，
+     军鼓和踩镲负责“碎拍”，视觉上的节奏层次才够。 */
+  Spectrum.prototype.readOnset = function (an, data, now, dt) {
+    const bins = data.length;
+    if (!this.prevSpec || this.prevSpec.length !== bins) {
+      this.prevSpec = new Uint8Array(data);
+      return;
+    }
+    const prev = this.prevSpec;
+    const sr = (an.context && an.context.sampleRate) || 44100;
+    const binHz = sr / Math.max(1, an.fftSize);
+    const loBin = function (hz) { return Math.max(1, Math.min(bins - 1, Math.floor(hz / binHz))); };
+    const hiBin = function (hz) { return Math.max(2, Math.min(bins, Math.ceil(hz / binHz))); };
+    const avg = function (lo, hi) {
+      let sum = 0, c = 0;
+      for (let i = lo; i < hi; i++) { sum += data[i]; c++; }
+      return c ? sum / c / 255 : 0;
+    };
+    const flux = function (lo, hi) {
+      let sum = 0, c = 0;
+      for (let i = lo; i < hi; i++) {
+        const d = data[i] - prev[i];
+        if (d > 0) sum += d;
+        c++;
+      }
+      return c ? sum / c / 255 : 0;
+    };
+    const kLo = loBin(40), kHi = hiBin(120);
+    const sLo = loBin(160), sHi = hiBin(1200);
+    const hLo = loBin(1800), hHi = hiBin(9000);
+    const kickE = avg(kLo, kHi), kickF = flux(kLo, kHi);
+    const snareE = avg(sLo, sHi), snareF = flux(sLo, sHi);
+    const hatE = avg(hLo, hHi), hatF = flux(hLo, hHi);
+
+    if (!this._onsetState) {
+      this._onsetState = {
+        kick: { hist: [], last: 0 },
+        snare: { hist: [], last: 0 },
+        hat: { hist: [], last: 0 }
+      };
+    }
+    // v2.5：用「近 0.75s 的 flux 中位数」做自适应门槛。
+    // 原来的 avg+1.8*dev 在周期性鼓点上会被自己的瞬态抬高门槛，
+    // 结果第一下之后几乎不再触发——120BPM 测试里 5 秒只出 1 个 kick。
+    const trig = function (st, f, e, floor, refractory, gate) {
+      if (!st.hist) st.hist = [];
+      const hist = st.hist;
+      const sorted = hist.slice().sort(function (a, b) { return a - b; });
+      const med = sorted.length ? sorted[Math.floor(sorted.length / 2)] : 0;
+      const base = Math.max(0.012, med * 1.25) + 0.010;
+      const hit = f > base && e > floor && gate !== false && now - st.last > refractory;
+      hist.push(f);
+      if (hist.length > 46) hist.shift();   // 60fps 下约 0.75s
+      st.base = base; st.f = f; st.e = e;
+      if (!hit) return 0;
+      st.last = now;
+      return Math.min(1, 0.65 + (f - base) * 4.0);
+    };
+    // 频段互斥：底鼓必须比军鼓/踩镲的低频泄漏更强；军鼓也必须压过底鼓。
+    // 否则 220Hz 的军鼓会把 160Hz 以下一起抬起来，kick 被误判成 4Hz。
+    const kick = trig(this._onsetState.kick, kickF, kickE, 0.045, 140, kickE > snareE * 1.0 && kickE > hatE * 0.8);
+    const snare = trig(this._onsetState.snare, snareF, snareE, 0.035, 100, snareE > kickE * 0.55);
+    const hat = trig(this._onsetState.hat, hatF, hatE, 0.012, 80, hatE > snareE * 0.25);
+
+    this.prevSpec.set(data);
+    this.kickEnv = Math.max(this.kickEnv * Math.exp(-dt * 9.0), kick);
+    this.snareEnv = Math.max(this.snareEnv * Math.exp(-dt * 15.0), snare);
+    this.hatEnv = Math.max(this.hatEnv * Math.exp(-dt * 22.0), hat);
+    this.punch = Math.max(
+      this.punch * Math.exp(-dt * 5.2),
+      kick * 0.95,
+      snare * 0.58,
+      hat * 0.22
+    );
+    this.beatEnv = Math.max(this.kickEnv, this.snareEnv * 0.65, this.hatEnv * 0.35);
+    this.flux = Math.max(this.flux * Math.exp(-dt * 14.0), kickF, snareF, hatF);
+
+    if (kick > 0.6 && kickE > snareE * 0.9) {
+      if (this._lastKick && now - this._lastKick > 240 && now - this._lastKick < 1400) {
+        this._beatTimes.push(now - this._lastKick);
+        if (this._beatTimes.length > 8) this._beatTimes.shift();
+        const sorted = this._beatTimes.slice().sort(function (a, b) { return a - b; });
+        const med = sorted[Math.floor(sorted.length / 2)];
+        if (med) this.bpm = Math.max(40, Math.min(210, Math.round(60000 / med)));
+      }
+      this._lastKick = now;
+    }
+  };
+
+
   Spectrum.prototype.loop = function () {
     const self = this;
     const step = function () {
@@ -1874,13 +2029,22 @@
       self.raf = requestAnimationFrame(step);
       const an = self.analyser;
       if (!an || !self.data) return;
+      const now = performance.now();
+      const dt = self.lastFrame ? Math.min(0.10, (now - self.lastFrame) / 1000) : 0.016;
+      self.lastFrame = now;
       an.getByteFrequencyData(self.data);
       if (!self.timeData || self.timeData.length !== an.fftSize) self.timeData = new Uint8Array(an.fftSize);
       an.getByteTimeDomainData(self.timeData);
+      if (self.oAn && self.oData && self.oData.length === self.oAn.frequencyBinCount) {
+        self.oAn.getByteFrequencyData(self.oData);
+        self.readOnset(self.oAn, self.oData, now, dt);
+      }
       const bins = self.data.length;
       // 对数频带：48 格覆盖 20Hz–约 12kHz，而不是把绝大多数格子浪费在没能量的高频
       const fMax = Math.max(8, Math.min(bins - 1, Math.round(bins * 0.55)));
       let peak = 0;
+      let rawAvg = 0;
+      const raw = new Array(VIZ_N);
       for (let i = 0; i < VIZ_N; i++) {
         // 1.5 次幂：低频带窄、高频带宽，既不会几十格挤在 bin1，也不会丢掉高频
         const lo = Math.floor(fMax * Math.pow(i / VIZ_N, 1.5));
@@ -1888,28 +2052,33 @@
         let sum = 0, c = 0;
         for (let j = lo; j < hi; j++) { sum += self.data[j]; c++; }
         let v = c ? sum / c / 255 : 0;
-        v = Math.pow(v, 0.8);
+        // 1.05 次幂保留强弱对比；0.8 会把安静频带抬平，看起来就“不够炸”
+        v = Math.pow(v, 1.05);
         if (v > peak) peak = v;
+        raw[i] = v;
+        rawAvg += v;
+      }
+      rawAvg /= VIZ_N;
+      // 自动增益按约 1 秒的慢平均走，安静段落有起伏，响的段落不糊成一片
+      self.levelAvg = self.levelAvg ? self.levelAvg * 0.93 + rawAvg * 0.07 : rawAvg;
+      const targetGain = 0.50 / Math.max(0.055, self.levelAvg);
+      self.agc = self.agc ? self.agc * 0.90 + targetGain * 0.10 : targetGain;
+      self.agc = Math.max(0.65, Math.min(3.0, self.agc));
+      for (let i = 0; i < VIZ_N; i++) {
+        const v = Math.min(1, raw[i] * self.agc);
         const prev = self.levels[i];
-        self.levels[i] = v > prev ? v : prev * 0.86; // 上升快、下落慢
+        self.levels[i] = v > prev ? v : prev * 0.84; // 起音立即冲高，回落更快
       }
-      // 低频 onset：60–120Hz 的 kick/鼓点比整体能量更适合做「踩点」，
-      // 这里用当前低频与历史平均的比值做自适应阈值；不依赖固定 BPM，换歌也能跟。
-      let bass = 0, bc = 0;
-      const lowHi = Math.max(2, Math.floor(fMax * 0.07));
-      for (let j = 1; j < lowHi; j++) { bass += self.data[j]; bc++; }
-      bass = bc ? bass / bc / 255 : 0;
-      const now = performance.now();
-      const dt = self.lastFrame ? Math.min(0.10, (now - self.lastFrame) / 1000) : 0.016;
-      self.lastFrame = now;
-      if (self.bassAvg <= 0) self.bassAvg = bass;
-      if (bass > self.bassAvg * 1.30 + 0.012 && now - self.lastBeat > 180) {
-        self.beatEnv = 1;
-        self.lastBeat = now;
-      }
-      self.bassAvg = self.bassAvg * 0.92 + bass * 0.08;
-      self.beatEnv *= Math.exp(-dt * 8.0);
-      self.bars.forEach(function (r) { r.draw(self.levels, self.timeData, self.beatEnv); });
+      self.features.beat = self.beatEnv;
+      self.features.kick = self.kickEnv;
+      self.features.snare = self.snareEnv;
+      self.features.hat = self.hatEnv;
+      self.features.punch = self.punch;
+      self.features.flux = self.flux;
+      self.features.bpm = self.bpm;
+      self.bars.forEach(function (r) {
+        r.draw(self.levels, self.timeData, self.beatEnv, self.features);
+      });
       // 连续 5 秒完全没有信号（多半是解码拿不到数据），退回装饰动画
       if (peak < 0.004) {
         if (++self.silent > 300) self.toFake();
@@ -1919,6 +2088,7 @@
     };
     step();
   };
+
 
   /* ── 音效链（v1.9.0）───────────────────────────────
      主干：<video> → 低架 → 中峰 → 高架 → 干/湿分路 → 输出
@@ -2068,7 +2238,10 @@
 
       const an = ctx.createAnalyser();
       an.fftSize = 2048;
-      an.smoothingTimeConstant = 0.7;
+      an.smoothingTimeConstant = 0.55;
+      const oAn = ctx.createAnalyser();
+      oAn.fftSize = 2048;
+      oAn.smoothingTimeConstant = 0; // 瞬态检测专用，不能和显示频谱共用平滑
       const kAn = ctx.createAnalyser();
       kAn.fftSize = 2048;
       const kHp = ctx.createBiquadFilter();
@@ -2084,6 +2257,7 @@
       wmerge.connect(conv); conv.connect(wet); wet.connect(mix);
       mix.connect(norm); norm.connect(boost); boost.connect(lim); lim.connect(ctx.destination);
       bus2.connect(an);
+      bus2.connect(oAn);
       bus2.connect(kHp); kHp.connect(kShelf); kShelf.connect(kAn);
 
       this.fx = {
@@ -2096,6 +2270,7 @@
         dry: dry, wet: wet, conv: conv, mix: mix,
         norm: norm, boost: boost, lim: lim,
         an: an, data: new Uint8Array(an.frequencyBinCount),
+        oAn: oAn, oData: new Uint8Array(oAn.frequencyBinCount),
         kAn: kAn, kData: new Float32Array(kAn.fftSize),
         echo: null, space: null, lufsMs: 0,
         loopTimer: 0, upsample: up

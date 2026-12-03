@@ -28,6 +28,9 @@ import (
 const (
 	peerSearchTimeout = 6 * time.Second
 	maxPeerSearchBody = 8 << 20
+	// searchRefreshAfter 和 music.refreshAfter 对齐：缓存超过这个年龄，
+	// 命中时先返回旧结果、后台再刷新一次。
+	searchRefreshAfter = 20 * time.Minute
 )
 
 // handleSearch 聚合搜索：缓存 → 对端缓存 → 现搜。
@@ -50,10 +53,20 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 	var results []music.Result
 	var errs []string
 
-	if e, ok := s.o.Search.Cached(q); ok {
-		results, errs = music.TrimEntry(e, limit), e.Errors
-		resp["cached"] = true
-		resp["cachedAt"] = e.At
+	force := r.URL.Query().Get("refresh") == "1"
+	if !force {
+		if e, ok := s.o.Search.Cached(q); ok {
+			results, errs = music.TrimEntry(e, limit), e.Errors
+			resp["cached"] = true
+			resp["cachedAt"] = e.At
+			resp["age"] = int(time.Since(time.Unix(e.At, 0)).Seconds())
+			// 缓存旧了也先返回：旧结果先上屏，后台再去各音源补一遍。
+			// 用户不会再盯着转圈等 Internet Archive 这种慢源。
+			if s.o.Search.Age(q) > searchRefreshAfter {
+				s.o.Search.RefreshAsync(q, limit)
+				resp["refreshing"] = true
+			}
+		}
 	}
 	if results == nil && s.o.Peers != nil && len(s.o.Cfg.Peers) > 0 {
 		var peerName string
@@ -65,7 +78,11 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if len(results) == 0 {
-		results, errs = s.o.Search.Search(ctx, q, limit)
+		if force {
+			results, errs = s.o.Search.LiveSearch(ctx, q, limit)
+		} else {
+			results, errs = s.o.Search.Search(ctx, q, limit)
+		}
 		resp["cached"] = false
 		// 现搜成功就广播给对端（异步、带超时、失败仅记日志），
 		// 这样「搜过一次」这件事对所有实例都永久有效，而不是只有本机。

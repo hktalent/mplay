@@ -255,9 +255,35 @@
     this.onSeek = this.opts.onSeek || null;
     this._rafPending = false;
     this._big = false;
+    this._playing = false;
+    this._loopRaf = 0;
+    this.getTime = this.opts.getTime || null;
     // KTV 模式：逐字点亮。默认关闭，开起来是播放页那个「KTV」按钮。
     this.ktv = false;
   }
+
+  /* timeupdate 只有约 4Hz，用它推进逐字扫光会一格一格跳。KTV 开启且正在播放时，
+     用 rAF 以屏幕刷新率把 currentTime 推进来，和 SPlayer/lyric-dom 的做法一致。 */
+  LyricView.prototype.startLoop = function () {
+    if (this._loopRaf || !this.ktv || !this._playing || !this.getTime) return;
+    const self = this;
+    const step = function () {
+      if (!self.ktv || !self._playing) { self._loopRaf = 0; return; }
+      self._loopRaf = requestAnimationFrame(step);
+      self.tick(self.getTime());
+    };
+    this._loopRaf = requestAnimationFrame(step);
+  };
+
+  LyricView.prototype.stopLoop = function () {
+    if (this._loopRaf) { cancelAnimationFrame(this._loopRaf); this._loopRaf = 0; }
+  };
+
+  LyricView.prototype.setPlaying = function (playing) {
+    this._playing = !!playing;
+    if (this._playing) this.startLoop();
+    else this.stopLoop();
+  };
 
   LyricView.prototype.clear = function () {
     this.doc = null;
@@ -266,6 +292,7 @@
     this.el.innerHTML = '';
     this.el.classList.remove('is-big');
     this._big = false;
+    this.stopLoop();
   };
 
   LyricView.prototype.empty = function (title, desc) {
@@ -321,6 +348,7 @@
     this.el.appendChild(frag);
     this.lines = Array.prototype.slice.call(this.el.querySelectorAll('.lyric-line'));
     this._decorateKTV();
+    this.startLoop();
     return this.lines.length;
   };
 
@@ -401,6 +429,8 @@
       row.dataset.ktv = '1';
       row.dataset.chars = JSON.stringify(times);
       row.dataset.startT = String(start);
+      row._ktvTimes = times;
+      row._ktvEnd = end;
     }
   };
 
@@ -409,6 +439,8 @@
     this._decorateKTV();
     this.active = -1;
     this.tick(this._lastTime || 0, true);
+    if (this.ktv) this.startLoop();
+    else this.stopLoop();
     return this.ktv;
   };
 
@@ -449,6 +481,10 @@
         Array.prototype.forEach.call(this.lines[this.active].querySelectorAll('.w'), function (w) {
           w.classList.remove('is-sung');
         });
+        Array.prototype.forEach.call(this.lines[this.active].querySelectorAll('.k'), function (k) {
+          k.classList.remove('is-sung', 'is-now');
+          k.style.setProperty('--p', '0%');
+        });
       }
       this.active = idx;
       if (idx >= 0 && this.lines[idx]) {
@@ -459,17 +495,21 @@
     const line = idx >= 0 ? this.lines[idx] : null;
     if (line) {
       if (this.ktv && line.dataset.ktv === '1') {
-        let times = [];
-        try { times = JSON.parse(line.dataset.chars || '[]'); } catch (e) { times = []; }
+        const times = line._ktvTimes || [];
+        const lineEnd = isFinite(line._ktvEnd) ? line._ktvEnd : (times[times.length - 1] || 0);
         const ks = line.querySelectorAll('.k');
         const at = time + this.offset;
-        // i = 已经唱过的字数：一直往前走到「还没到点」的那个字
-        let i = 0;
-        for (; i < times.length && at >= times[i]; i++) { /* 继续点亮 */ }
         for (let j = 0; j < ks.length; j++) {
-          ks[j].classList.toggle('is-sung', j < i);
-          // 正在唱的那一个字亮一点，像 KTV 里的「跑马灯」
-          ks[j].classList.toggle('is-now', j === i - 1 && at < (times[i] || Infinity));
+          const t0 = times[j] || 0;
+          const t1 = times[j + 1] || lineEnd;
+          let p = 0;
+          if (at >= t1) p = 1;
+          else if (at > t0 && t1 > t0) p = (at - t0) / (t1 - t0);
+          p = Math.max(0, Math.min(1, p));
+          // 逐字渐变填充：不是到点才整字切换，而是从 0 到 100% 连续扫过去
+          ks[j].style.setProperty('--p', (p * 100).toFixed(2) + '%');
+          ks[j].classList.toggle('is-sung', p >= 0.999);
+          ks[j].classList.toggle('is-now', p > 0.001 && p < 0.999);
         }
       }
       const ws = line.querySelectorAll('.w');

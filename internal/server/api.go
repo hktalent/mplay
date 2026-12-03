@@ -71,6 +71,8 @@ func (s *Server) publicConfig(local bool) map[string]any {
 		"enableLRCLIB":        cfg.EnableLRCLIB,
 		"enableKugou":         cfg.EnableKugou,
 		"enableKuwo":          cfg.EnableKuwo,
+		"enableNeteaseSearch": cfg.EnableNeteaseSong,
+		"enableKugouSearch":   cfg.EnableKugouSearch,
 		"downloadDir":         downloadDirPublic(cfg, local),
 		"enableNeteaseSource": cfg.EnableNeteaseSource,
 		"enableNeteaseLyric":  cfg.EnableNeteaseLyric,
@@ -114,6 +116,8 @@ type configPatch struct {
 	EnableArchive       *bool            `json:"enableArchive"`
 	EnableLRCLIB        *bool            `json:"enableLRCLIB"`
 	EnableKugou         *bool            `json:"enableKugou"`
+	EnableKugouSearch   *bool            `json:"enableKugouSearch"`
+	EnableNeteaseSong   *bool            `json:"enableNeteaseSearch"`
 	EnableKuwo          *bool            `json:"enableKuwo"`
 	DownloadDir         *string          `json:"downloadDir"`
 	EnableNeteaseSource *bool            `json:"enableNeteaseSource"`
@@ -196,6 +200,14 @@ func (s *Server) handlePostConfig(w http.ResponseWriter, r *http.Request) {
 	if p.EnableKuwo != nil && *p.EnableKuwo != cfg.EnableKuwo {
 		cfg.EnableKuwo = *p.EnableKuwo
 		// 音源开关变了，旧搜索缓存不再可信（里面可能只有一半音源的结果）。
+		s.o.Search.ResetCache(music.CacheStamp(cfg))
+	}
+	if p.EnableNeteaseSong != nil && *p.EnableNeteaseSong != cfg.EnableNeteaseSong {
+		cfg.EnableNeteaseSong = *p.EnableNeteaseSong
+		s.o.Search.ResetCache(music.CacheStamp(cfg))
+	}
+	if p.EnableKugouSearch != nil && *p.EnableKugouSearch != cfg.EnableKugouSearch {
+		cfg.EnableKugouSearch = *p.EnableKugouSearch
 		s.o.Search.ResetCache(music.CacheStamp(cfg))
 	}
 	if p.DownloadDir != nil {

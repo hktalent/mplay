@@ -108,6 +108,21 @@ func (c *SearchCache) Get(q string) (CacheEntry, bool) {
 	return e, ok
 }
 
+// FindResult 在全部缓存条目里按 Result.Key 找一条曲目（v3.2.0 换源兜底用）。
+// 播放入口只有 key（来源+id），拿不到歌名/歌手，靠这里回查。
+func (c *SearchCache) FindResult(key string) (Result, bool) {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	for _, e := range c.m {
+		for _, r := range e.Results {
+			if r.Key == key {
+				return r, true
+			}
+		}
+	}
+	return Result{}, false
+}
+
 // Put 写入一条结果并标脏，真正的落盘由后台协程做。
 func (c *SearchCache) Put(q string, limit int, results []Result, errs []string) {
 	key := normalizeQuery(q)

@@ -114,7 +114,10 @@
   player.setupViz($('viz'), $('mini-viz'), S.vizStyle);
   player.setVizColor(S.vizColor);
   player.setFx(S.fx);
-  const LV = new L.LyricView($('lyrics'), { onSeek: function (t) { player.seekTo(t); } });
+  const LV = new L.LyricView($('lyrics'), {
+    onSeek: function (t) { player.seekTo(t); },
+    getTime: function () { return (player.el && player.el.currentTime) || 0; }
+  });
 
   /* ── 工具 ─────────────────────────────────────────── */
   function esc(s) {
@@ -2051,7 +2054,15 @@
     const src = document.createElement('span');
     src.className = 'badge';
     src.textContent = r.sourceName || r.source || T('音源');
+    src.title = r.note || '';
     tags.appendChild(src);
+    if (/会员|付费/.test(r.note || '')) {
+      const paid = document.createElement('span');
+      paid.className = 'badge remote';
+      paid.title = r.note || '';
+      paid.textContent = T('可能需会员');
+      tags.appendChild(paid);
+    }
     if (r.preview) {
       const p = document.createElement('span');
       p.className = 'badge remote';
@@ -3004,6 +3015,8 @@
     set('sw-itunes', c.enableITunes);
     set('sw-archive', c.enableArchive);
     set('sw-kuwo', c.enableKuwo !== false);
+    set('sw-netease-search', c.enableNeteaseSearch !== false);
+    set('sw-kugou-search', c.enableKugouSearch !== false);
     set('sw-auto-dl', c.autoSaveKuwoSearch !== false);
 
     if ($('in-os-key') && !$('in-os-key').dataset.touched) {
@@ -4057,6 +4070,8 @@
     toggle('sw-itunes', 'enableITunes');
     toggle('sw-archive', 'enableArchive');
     toggle('sw-kuwo', 'enableKuwo');
+    toggle('sw-netease-search', 'enableNeteaseSearch');
+    toggle('sw-kugou-search', 'enableKugouSearch');
     toggle('sw-auto-dl', 'autoSaveKuwoSearch');
     toggle('sw-ai', 'aiIdentify');
     toggle('sw-ai-audio', 'aiUploadAudio');
@@ -4404,6 +4419,7 @@
       }
     });
     player.on('playstate', function (playing) {
+      LV.setPlaying(playing);
       setPlayIcon(playing);
       if (playing && S.blockedShown) { S.blockedShown = false; }
       $('stage-msg').hidden = true;

@@ -1,9 +1,13 @@
 // Package music 是在线搜歌的适配器层。
 //
-// 只接「可以合法公开播放」的源：Apple iTunes 的 30 秒试听、Internet Archive
-// 的公有领域/CC 音频、Jamendo 的 CC 音乐。另留一个通用 JSON 音源插件接口，
-// 让使用者把自己的接口（自建曲库、私有服务）接进来——代码本身不内置任何
-// 第三方平台的音频抓取地址。
+// 音源分两类：
+//   - 公开授权源：Apple iTunes 的 30 秒试听、Internet Archive 的公有领域/CC
+//     音频、Jamendo 的 CC 音乐；
+//   - 站内接口源：酷我、网易云、酷狗。它们只走各平台自己的搜索接口和外链播放
+//     地址，不破解加密、不绕过付费，播不了的曲目就如实报错。
+//
+// 另留一个通用 JSON 音源插件接口，让使用者把自己的接口（自建曲库、私有服务）
+// 接进来。所有音源都在后台并发调用，单源超时/失败不影响其它源的结果。
 package music
 
 import (
@@ -17,7 +21,6 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
-	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -53,30 +56,55 @@ type Searcher struct {
 	cfg  *config.Config
 	http *http.Client
 
+	// noRedirect 用来观察 302 的 Location（网易云外链、酷我直链这类
+	// 「先跳转再给 CDN」的地址）。
+	noRedirect *http.Client
+
 	// cache 是落盘的搜索结果（v2.0.0）：命中就直接返回，不再打任何音源。
 	cache *SearchCache
 
 	// kuwoMu 保护直链缓存（签名地址约 1 小时过期，只缓存 30 分钟）。
-	kuwoMu   sync.Mutex
-	kuwoURLs map[string]kuwoURL
+	kuwoMu      sync.Mutex
+	kuwoURLs    map[string]kuwoURL
+	kuwoBlocked map[string]time.Time // 只返回客户端提示音的 rid，短时间内不再重试
+
+	// netease/kugou 同理：直链带 CDN 时效参数，只放进程内。
+	neteaseMu   sync.Mutex
+	neteaseURLs map[string]neteaseURL
+	kugouMu     sync.Mutex
+	kugouURLs   map[string]kugouURL
+
+	// srcMu 保护「单源结果缓存 + 并发单飞」：同一个查询在短时间内被反复搜索时，
+	// 每个音源只真正请求一次；慢源/失败源也不会把整次搜索拖住。
+	srcMu    sync.Mutex
+	srcCache map[string]srcEntry
+	srcCalls map[string]*srcCall
+
+	// refreshMu 保护「后台刷新」的并发去重，避免同词被连点触发多次全量搜索。
+	refreshMu  sync.Mutex
+	refreshing map[string]bool
 }
 
 // New 创建搜索器。
 func New(cfg *config.Config) *Searcher {
+	tr := &http.Transport{
+		Proxy:                 http.ProxyFromEnvironment,
+		MaxIdleConns:          64,
+		MaxIdleConnsPerHost:   16,
+		IdleConnTimeout:       60 * time.Second,
+		TLSHandshakeTimeout:   8 * time.Second,
+		ResponseHeaderTimeout: 9 * time.Second,
+	}
 	return &Searcher{
-		cfg: cfg,
-		http: &http.Client{
-			Timeout: 9 * time.Second,
-			Transport: &http.Transport{
-				Proxy:                 http.ProxyFromEnvironment,
-				MaxIdleConns:          32,
-				MaxIdleConnsPerHost:   8,
-				IdleConnTimeout:       60 * time.Second,
-				TLSHandshakeTimeout:   8 * time.Second,
-				ResponseHeaderTimeout: 9 * time.Second,
-			},
-		},
-		kuwoURLs: map[string]kuwoURL{},
+		cfg:         cfg,
+		http:        &http.Client{Timeout: 9 * time.Second, Transport: tr},
+		noRedirect:  &http.Client{Timeout: 9 * time.Second, Transport: tr, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
+		kuwoURLs:    map[string]kuwoURL{},
+		neteaseURLs: map[string]neteaseURL{},
+		kugouURLs:   map[string]kugouURL{},
+		srcCache:    map[string]srcEntry{},
+		srcCalls:    map[string]*srcCall{},
+		refreshing:  map[string]bool{},
 	}
 }
 
@@ -124,7 +152,7 @@ func (s *Searcher) FlushCache() {
 // 旧缓存整体失效，避免用旧解析结果糊住新代码。
 func CacheStamp(cfg *config.Config) string {
 	var b strings.Builder
-	b.WriteString("mplay-search-4")
+	b.WriteString("mplay-search-5")
 	flag := func(name string, on bool) {
 		b.WriteByte('|')
 		b.WriteString(name)
@@ -138,6 +166,8 @@ func CacheStamp(cfg *config.Config) string {
 	flag("itunes", cfg.EnableITunes)
 	flag("archive", cfg.EnableArchive)
 	flag("kuwo", cfg.EnableKuwo)
+	flag("netease", cfg.EnableNeteaseSong)
+	flag("kugou", cfg.EnableKugouSearch)
 	b.WriteString("|jam=" + cfg.JamendoClientID)
 	for _, src := range cfg.Sources {
 		b.WriteString("|src=" + src.ID + ":" + src.Search + ":" + src.Items)
@@ -147,6 +177,11 @@ func CacheStamp(cfg *config.Config) string {
 }
 
 // Search 聚合搜索。某个音源失败不会影响其它音源，错误会一并返回给前端展示。
+//
+// 现在的行为：
+//   - 命中落盘缓存：立刻返回（哪怕已经有点旧），并顺手在后台刷新；
+//   - 没有缓存：所有音源并发扇出，前台只等 2.5 秒，到点先交付已回来的结果，
+//     剩下的慢源转后台继续跑，补齐后写回缓存。
 func (s *Searcher) Search(ctx context.Context, q string, limit int) ([]Result, []string) {
 	q = strings.TrimSpace(q)
 	if q == "" {
@@ -158,80 +193,62 @@ func (s *Searcher) Search(ctx context.Context, q string, limit int) ([]Result, [
 	if limit > 60 {
 		limit = 60
 	}
-	// 先看落盘缓存：Query → 结果永久保留，直到搜索链路指纹变化。
+	// 先看落盘缓存：Query → 结果保留，直到搜索链路指纹变化。
+	// 旧条目（超过 refreshAfter）继续用，同时在后台补一次新结果。
 	if s.cache != nil {
 		if e, ok := s.cache.Get(q); ok {
-			res, errs := TrimEntry(e, limit), e.Errors
-			return res, errs
-		}
-	}
-
-	type part struct {
-		res    []Result
-		err    string
-		source string
-	}
-	var parts []part
-	var mu sync.Mutex
-	var wg sync.WaitGroup
-
-	add := func(name string, fn func(context.Context) ([]Result, error)) {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			c, cancel := context.WithTimeout(ctx, 8*time.Second)
-			defer cancel()
-			res, err := fn(c)
-			mu.Lock()
-			p := part{res: res, source: name}
-			if err != nil {
-				p.err = fmt.Sprintf("%s: %v", name, err)
+			if time.Since(time.Unix(e.At, 0)) > refreshAfter {
+				s.RefreshAsync(q, limit)
 			}
-			parts = append(parts, p)
-			mu.Unlock()
-		}()
-	}
-
-	if s.cfg.EnableITunes {
-		add("Apple 试听", func(c context.Context) ([]Result, error) { return s.searchITunes(c, q, limit) })
-	}
-	if s.cfg.EnableArchive {
-		add("Internet Archive", func(c context.Context) ([]Result, error) { return s.searchArchive(c, q, limit) })
-	}
-	if s.cfg.EnableKuwo {
-		add("酷我音乐", func(c context.Context) ([]Result, error) { return s.searchKuwo(c, q, limit) })
-	}
-	if s.cfg.JamendoClientID != "" {
-		add("Jamendo", func(c context.Context) ([]Result, error) { return s.searchJamendo(c, q, limit) })
-	}
-	for _, src := range s.cfg.Sources {
-		sc := src
-		add(sc.Name, func(c context.Context) ([]Result, error) { return s.searchCustom(c, sc, q, limit) })
-	}
-	wg.Wait()
-
-	var results []Result
-	var errs []string
-	for _, p := range parts {
-		results = append(results, p.res...)
-		if p.err != "" {
-			errs = append(errs, p.err)
+			return TrimEntry(e, limit), e.Errors
 		}
 	}
-	results = dedupe(results)
-	sort.SliceStable(results, func(i, j int) bool {
-		// 完整可播放（非试听）优先，其次按来源顺序保持稳定
-		return results[i].Preview == false && results[j].Preview == true
-	})
-	if len(results) > limit {
-		results = results[:limit]
-	}
-	// 有结果就永久落盘（哪怕个别音源报错：能放的那部分就是能放）；
+
+	results, errs, complete := s.runSources(ctx, q, limit, softBudget)
+	// 有结果就落盘（哪怕个别音源报错：能放的那部分就是能放）；
 	// 一条都没有且全是错误时不写，免得一次网络抖动把「没有这首歌」钉死。
 	if s.cache != nil && (len(results) > 0 || len(errs) == 0) {
 		s.cache.Put(q, limit, results, errs)
 	}
+	// 慢源还没回来：前台先交付，后台补齐后写回缓存。
+	if !complete {
+		s.RefreshAsync(q, limit)
+	}
 	return results, errs
+}
+
+// LiveSearch 跳过缓存、强行现搜（手动刷新 / ?refresh=1 用）。
+func (s *Searcher) LiveSearch(ctx context.Context, q string, limit int) ([]Result, []string) {
+	q = strings.TrimSpace(q)
+	if limit <= 0 {
+		limit = 24
+	}
+	if limit > 60 {
+		limit = 60
+	}
+	results, errs, _ := s.liveSearch(ctx, q, limit)
+	return results, errs
+}
+
+// liveSearch 是「等满预算」的版本：手动刷新和后台补全都用它。
+func (s *Searcher) liveSearch(ctx context.Context, q string, limit int) ([]Result, []string, bool) {
+	results, errs, complete := s.runSources(ctx, q, limit, hardBudget)
+	if s.cache != nil && (len(results) > 0 || len(errs) == 0) {
+		s.cache.Put(q, limit, results, errs)
+	}
+	return results, errs, complete
+}
+
+// Age 返回某条缓存结果的年龄；没有缓存时返回 0。
+func (s *Searcher) Age(q string) time.Duration {
+	if s.cache == nil {
+		return 0
+	}
+	e, ok := s.cache.Get(q)
+	if !ok {
+		return 0
+	}
+	return time.Since(time.Unix(e.At, 0))
 }
 
 // trimEntry 让缓存里的结果按本次请求的 limit 截断（缓存按 query 存，不按 limit）。
@@ -724,6 +741,9 @@ func minInt(a, b int) int {
 // Sources 返回各音源的启用状态，前端「设置」页展示用。
 func (s *Searcher) Sources() []map[string]any {
 	out := []map[string]any{
+		{"id": "netease", "name": "网易云音乐", "enabled": s.cfg.EnableNeteaseSong, "kind": "builtin", "note": "站内搜索 + 官方外链播放（免费曲目）"},
+		{"id": "kuwo", "name": "酷我音乐", "enabled": s.cfg.EnableKuwo, "kind": "builtin", "note": "站内搜索 + 直链现解析"},
+		{"id": "kugou", "name": "酷狗音乐", "enabled": s.cfg.EnableKugouSearch, "kind": "builtin", "note": "站内搜索 + 直链现解析（付费曲目会失败）"},
 		{"id": "itunes", "name": "Apple 试听", "enabled": s.cfg.EnableITunes, "kind": "builtin", "note": "30 秒试听，合法公开"},
 		{"id": "archive", "name": "Internet Archive", "enabled": s.cfg.EnableArchive, "kind": "builtin", "note": "公有领域 / CC 音频"},
 		{"id": "jamendo", "name": "Jamendo", "enabled": s.cfg.JamendoClientID != "", "kind": "builtin", "note": "需要配置 client_id"},

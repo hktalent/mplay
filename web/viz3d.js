@@ -38,6 +38,11 @@ uniform float uMode;
 uniform float uEnergy;
 uniform float uPeak;
 uniform float uBeat;
+uniform float uKick;
+uniform float uSnare;
+uniform float uHat;
+uniform float uPunch;
+uniform float uFlux;
 uniform float uBands[16];
 uniform vec3  uC1;
 uniform vec3  uC2;
@@ -100,7 +105,7 @@ vec3 danceStage(vec2 uv, float asp) {
   col += pal(0.55) * 0.012;
 
   vec2 sunP = vec2(0.0, 0.085);
-  float sunR = 0.155 + 0.028 * beat + 0.055 * uBeat;
+  float sunR = 0.155 + 0.032 * beat + 0.10 * uBeat + 0.022 * uPunch;
   float dSun = length(p - sunP);
   float sun = smoothstep(sunR, sunR - 0.012, dSun);
   float stripes = step(0.48, fract((p.y - sunP.y + sunR) * 32.0 - uTime * 0.35));
@@ -118,12 +123,12 @@ vec3 danceStage(vec2 uv, float asp) {
   float ringBar = smoothstep(0.012, 0.0, abs(ang - 1.5707963)) * 0.0;
   float radial = step(sunR + 0.01, length(ap)) * step(length(ap), lr);
   float angLine = abs(fract((ang + 3.1415926) / 6.2831853 * 16.0) - 0.5);
-  col += pal(0.95) * radial * smoothstep(0.48, 0.5, angLine) * (0.18 + band * 0.7);
+  col += pal(0.95) * radial * smoothstep(0.48, 0.5, angLine) * (0.18 + band * 0.95 + 0.25 * uPunch);
 
   // 地面透视网格
   if (p.y < horizon) {
     float depth = max(horizon - p.y, 0.002);
-    float z = (1.0 + 0.13 * uBeat) / (depth + 0.018);
+    float z = (1.0 + 0.28 * uBeat + 0.08 * uPunch) / (depth + 0.018);
     float x = p.x * z * 1.25;
     float lx = abs(fract(x * 1.1 + 0.5) - 0.5);
     float lz = abs(fract(z * 0.72 - uTime * 0.28) - 0.5);
@@ -131,11 +136,11 @@ vec3 danceStage(vec2 uv, float asp) {
     float grid = smoothstep(w, 0.0, lx) + smoothstep(w, 0.0, lz);
     float fade = smoothstep(0.0, 0.20, depth) * (1.0 - smoothstep(0.16, 0.42, depth));
     vec3 gc = mix(pal(0.1), pal(0.95), smoothstep(horizon, -0.35, p.y));
-    col += gc * grid * fade * (0.45 + 0.85 * beat);
+    col += gc * grid * fade * (0.45 + 1.15 * beat + 0.55 * uPunch);
   }
 
   float hz = smoothstep(0.018, 0.0, abs(p.y - horizon));
-  col += pal(0.9) * hz * (0.5 + 1.5 * beat);
+  col += pal(0.9) * hz * (0.5 + 2.2 * beat + 0.9 * uKick);
   col += pal(0.2) * glow(abs(p.y - horizon), 16.0) * 0.35;
 
   // 前景光带：随低频向上扫
@@ -160,11 +165,11 @@ vec3 waterStage(vec2 uv, float asp) {
     float n1 = fbm(q * 2.4);
     float n2 = fbm(q * 4.8 + vec2(17.0, -uTime * 0.4));
     float wave = sin(depth * 40.0 + n1 * 7.0 + uTime * 2.2) * 0.5 + 0.5;
-    float ripple = smoothstep(0.58, 0.92, n1 * 0.55 + n2 * 0.45 + beat * 0.12);
+    float ripple = smoothstep(0.58, 0.92, n1 * 0.55 + n2 * 0.45 + beat * 0.22 + uPunch * 0.05);
     vec3 deep = mix(vec3(0.005, 0.016, 0.045), pal(0.0) * 0.22, 0.35);
     vec3 shallow = mix(vec3(0.015, 0.040, 0.080), pal(0.9), 0.50);
     col = mix(deep, shallow, smoothstep(0.0, 0.55, depth));
-    col += pal(0.95) * ripple * (0.18 + 0.55 * wave) * (0.45 + beat);
+    col += pal(0.95) * ripple * (0.18 + 0.55 * wave) * (0.45 + beat + 0.55 * uPunch);
     float glint = pow(max(0.0, 1.0 - abs(abs(p.x) - 0.06 - 0.02 * sin(uTime * 1.3)) ), 8.0);
     col += pal(0.0) * glint * (0.2 + 0.9 * uPeak) * smoothstep(0.0, 0.5, depth);
     // 太阳在水面的倒影柱 + 横向波带
@@ -176,7 +181,7 @@ vec3 waterStage(vec2 uv, float asp) {
     // 天空 + 远处频带灯柱
     vec2 sunW = vec2(-0.02, horizon + 0.025);
     float sunD = length(p - sunW);
-    float sun = 1.0 - smoothstep(0.105 + 0.018 * uBeat, 0.130 + 0.018 * uBeat, sunD);
+    float sun = 1.0 - smoothstep(0.105 + 0.030 * uBeat, 0.130 + 0.030 * uBeat, sunD);
     col += mix(vec3(1.0, 0.28, 0.08), vec3(1.0, 0.86, 0.42), smoothstep(-0.06, 0.12, p.y - horizon)) * sun * (0.75 + 0.35 * uPeak);
     col += pal(0.9) * glow(sunD, 5.0) * (0.18 + 0.35 * uPeak);
     for (int i = 0; i < 16; i++) {
@@ -192,7 +197,7 @@ vec3 waterStage(vec2 uv, float asp) {
   }
 
   float hz = smoothstep(0.012 + 0.010 * uBeat, 0.0, abs(p.y - horizon));
-  col += pal(0.95) * hz * (0.4 + 1.2 * beat + 0.9 * uBeat);
+  col += pal(0.95) * hz * (0.4 + 1.8 * beat + 1.4 * uBeat + 0.7 * uPunch);
   col *= 1.0 - 0.30 * length(uv - 0.5);
   return col;
 }
@@ -205,7 +210,7 @@ vec3 orbStage(vec2 uv, float asp) {
 
   vec2 c = vec2(0.0, 0.015);
   vec2 q = p - c;
-  float baseR = 0.285 + 0.018 * uPeak + 0.008 * sin(uTime * 1.7) + 0.030 * uBeat;
+  float baseR = 0.285 + 0.018 * uPeak + 0.008 * sin(uTime * 1.7) + 0.055 * uBeat + 0.018 * uPunch;
   float r = length(q);
   float z = sqrt(max(0.0, 1.0 - (r * r) / (baseR * baseR)));
 
@@ -221,20 +226,20 @@ vec3 orbStage(vec2 uv, float asp) {
     body += pal(0.08) * pow(max(0.0, 1.0 - r / baseR), 3.0) * 0.18;
     float light = 0.35 + 0.65 * max(0.0, q.x * 0.55 - q.y * 0.42 + z * 0.90);
     float spec = pow(max(0.0, q.x * 0.22 - q.y * 0.30 + z * 0.92), 18.0);
-    col = body * (0.28 + 0.95 * light) * (0.70 + 0.35 * beat);
+    col = body * (0.28 + 0.95 * light) * (0.70 + 0.55 * beat + 0.25 * uPunch);
     col += pal(0.965) * spec * (0.55 + 0.45 * uPeak);
     col += pal(0.0) * pow(z, 3.0) * (0.06 + 0.16 * uPeak);
   }
 
   float rim = smoothstep(0.020, 0.0, abs(r - baseR));
-  col += pal(0.95) * rim * (0.45 + 0.45 * beat);
+  col += pal(0.95) * rim * (0.45 + 0.65 * beat + 0.30 * uPunch);
   col += pal(0.2) * glow(abs(r - baseR), 9.0) * (0.16 + 0.30 * uPeak);
 
   // 轨道粒子：半径和亮度吃频谱
   for (int i = 0; i < 16; i++) {
     float fi = float(i);
     float a = fi * 0.3927 + uTime * (0.18 + 0.05 * fi / 16.0);
-    float rr = baseR + 0.055 + uBands[i] * 0.12 + 0.015 * sin(uTime + fi);
+    float rr = baseR + 0.055 + uBands[i] * 0.12 + 0.015 * sin(uTime + fi) + 0.012 * uKick;
     vec2 pp = c + vec2(cos(a), sin(a)) * rr;
     float d = length(p - pp);
     float pglow = (0.0006 + uBands[i] * 0.0010) / (d * d + 0.0024);
@@ -257,17 +262,17 @@ vec3 fogStage(vec2 uv, float asp) {
     vec2 q = p * (1.4 + fi * 0.18) + vec2(-uTime * 0.035, uTime * 0.02);
     q.y += fi * 0.12;
     float n = fbm(q * 2.0 + fi * 3.7);
-    float layer = smoothstep(0.36, 0.78, n + 0.10 * beat + 0.02 * uBeat - 0.04 * fi);
+    float layer = smoothstep(0.36, 0.78, n + 0.18 * beat + 0.05 * uBeat + 0.03 * uPunch - 0.04 * fi);
     acc += layer * (1.0 - fi / 5.0) * 0.62;
   }
   float cloud = min(acc, 1.0);
 
   vec2 c = vec2(0.05, 0.10);
   col += pal(0.5) * glow(length(p - c), 3.0) * (0.10 + 0.35 * beat);
-  col += pal(0.9) * cloud * (0.18 + 0.50 * beat);
+  col += pal(0.9) * cloud * (0.18 + 0.75 * beat + 0.35 * uPunch);
   col += pal(0.0) * pow(cloud, 3.0) * 0.35;
   // 节拍不是把整片雾提亮，而是在雾心打一束脉冲光
-  col += pal(0.95) * exp(-length(p - vec2(0.0, 0.12)) * 2.2) * uBeat * 0.30;
+  col += pal(0.95) * exp(-length(p - vec2(0.0, 0.12)) * 2.2) * (uBeat * 0.42 + uPunch * 0.12);
 
   // 顶部斜射光
   float shaft = 0.0;
@@ -293,13 +298,13 @@ vec3 bloomSelective(vec2 uv, float asp) {
   // 只给主环和月牙加辉光，背景几何保持干净
   vec2 c0 = vec2(-0.10, 0.02);
   vec2 c1 = vec2(0.16, -0.05);
-  float r0 = 0.17 + 0.02 * uPeak + 0.022 * uBeat;
+  float r0 = 0.17 + 0.02 * uPeak + 0.040 * uBeat + 0.012 * uPunch;
   float r1 = 0.10 + 0.02 * uBands[5];
 
   float d0 = abs(length(p - c0) - r0);
   float ring0 = smoothstep(0.004, 0.0, d0);
   col += pal(0.95) * ring0 * (1.4 + 0.9 * uPeak);
-  col += pal(0.9) * glow(d0, 22.0) * (0.55 + 1.2 * beat + 0.8 * uBeat);
+  col += pal(0.9) * glow(d0, 22.0) * (0.55 + 1.6 * beat + 1.2 * uBeat + 0.6 * uPunch);
 
   float d1 = abs(length(p - c1) - r1);
   float ring1 = smoothstep(0.003, 0.0, d1);
@@ -344,14 +349,14 @@ vec3 bloomStage(vec2 uv, float asp) {
       0.34 * sin(uTime * (0.10 + fi * 0.012) + fi * 1.63),
       0.20 * cos(uTime * (0.08 + fi * 0.016) + fi * 2.17) + 0.02
     );
-    float r = 0.055 + uBands[i * 2] * 0.075 + 0.012 * sin(uTime * 0.9 + fi) + 0.020 * uBeat;
+    float r = 0.055 + uBands[i * 2] * 0.075 + 0.012 * sin(uTime * 0.9 + fi) + 0.035 * uBeat + 0.014 * uPunch;
     float d = length(p - c);
     float n = field;
     vec3 bc = mod(fi, 2.0) < 1.0 ? pal(0.04) : pal(0.965);
     float body = smoothstep(r + 0.035, r - 0.015, d) * (0.30 + 0.70 * n);
-    float core = glow(d, 38.0) * (0.35 + 0.55 * beat + 0.35 * uBeat);
+    float core = glow(d, 38.0) * (0.35 + 0.75 * beat + 0.60 * uBeat + 0.40 * uPunch);
     float halo = glow(d - r, 3.6) * 0.20;
-    col += bc * (body * (0.34 + 0.55 * beat) + core * 0.55 + halo * (0.25 + 0.35 * beat));
+    col += bc * (body * (0.34 + 0.75 * beat + 0.30 * uPunch) + core * 0.55 + halo * (0.25 + 0.55 * beat));
   }
 
   // 频谱只保留很低的丝带，别抢光团
@@ -374,7 +379,7 @@ vec3 bloomStage(vec2 uv, float asp) {
 
 vec2 linkNode(float fi, float t, float beat) {
   float a = fi * 0.5236 + t * 0.08;
-  float rr = 0.22 + 0.09 * sin(t * 0.5 + fi * 1.3) + 0.055 * beat;
+  float rr = 0.22 + 0.09 * sin(t * 0.5 + fi * 1.3) + 0.090 * beat + 0.025 * uPunch;
   return vec2(cos(a), sin(a)) * rr + vec2(0.0, 0.015);
 }
 
@@ -397,13 +402,13 @@ vec3 linksStage(vec2 uv, float asp) {
     float travel = fract(t * 0.55 + fi * 0.083);
     vec2 s = mix(a, b, travel);
     spark = glow(length(p - s), 34.0) * (0.4 + dBand * 1.2);
-    col += pal(float(i) / 11.0) * line * (0.25 + dBand * 0.9);
+    col += pal(float(i) / 11.0) * line * (0.25 + dBand * 0.9 + 0.2 * uPunch);
     col += pal(0.95) * spark * 0.55;
 
     float dNode = length(p - a);
-    float nodeR = 0.008 + dBand * 0.012 + 0.012 * uBeat;
+    float nodeR = 0.008 + dBand * 0.012 + 0.022 * uBeat + 0.008 * uPunch;
     col += pal(float(i) / 11.0) * smoothstep(nodeR, 0.0, dNode) * (0.8 + uPeak);
-    col += pal(0.95) * glow(dNode - nodeR, 26.0) * (0.20 + dBand * 0.55);
+    col += pal(0.95) * glow(dNode - nodeR, 26.0) * (0.20 + dBand * 0.55 + 0.15 * uPunch);
   }
 
   // 星尘：小点，而不是一块块方格
@@ -427,6 +432,10 @@ void main() {
   else if (uMode < 4.5) col = bloomSelective(vUv, asp);
   else if (uMode < 5.5) col = bloomStage(vUv, asp);
   else col = linksStage(vUv, asp);
+
+  // 全局鼓点：所有场景共享同一层冲击，不靠每个场景各自写死
+  col *= 1.0 + 0.30 * uPunch;
+  col += pal(0.95) * (0.045 * uKick + 0.018 * uFlux);
 
   // 胶片颗粒 + 轻微暗角，压住纯色区域的色带
   float grain = (hash21(vUv * uRes + uTime * 0.07) - 0.5) * 0.035;
@@ -483,6 +492,7 @@ void main() {
     this.raf = 0;
     this.last = new Array(n).fill(0);
     this.beat = 0;
+    this.features = { kick: 0, snare: 0, hat: 0, punch: 0, flux: 0 };
     this.t0 = performance.now();
     this.ok = false;
 
@@ -533,7 +543,7 @@ void main() {
     this.vao = vao;
 
     this.u = {};
-    ['uRes', 'uTime', 'uMode', 'uEnergy', 'uPeak', 'uBeat', 'uBands', 'uC1', 'uC2'].forEach(function (k) {
+    ['uRes', 'uTime', 'uMode', 'uEnergy', 'uPeak', 'uBeat', 'uKick', 'uSnare', 'uHat', 'uPunch', 'uFlux', 'uBands', 'uC1', 'uC2'].forEach(function (k) {
       this.u[k] = gl.getUniformLocation(this.program, k);
     }, this);
 
@@ -570,8 +580,9 @@ void main() {
   };
 
   WebGLViz.prototype.setStyle = function () {};
-  WebGLViz.prototype.draw = function (levels, timeData, beat) {
+  WebGLViz.prototype.draw = function (levels, timeData, beat, features) {
     if (typeof beat === 'number') this.beat = beat;
+    if (features) this.features = features;
     this.render(levels);
   };
   WebGLViz.prototype.setColor = function (name) {
@@ -601,6 +612,7 @@ void main() {
   WebGLViz.prototype.clear = function () {
     this.last = new Array(this.n).fill(0);
     this.beat = 0;
+    this.features = { kick: 0, snare: 0, hat: 0, punch: 0, flux: 0 };
     this.render(this.last);
   };
 
@@ -654,6 +666,12 @@ void main() {
     gl.uniform1f(this.u.uEnergy, energy);
     gl.uniform1f(this.u.uPeak, peak);
     gl.uniform1f(this.u.uBeat, this.beat || 0);
+    const f = this.features || {};
+    gl.uniform1f(this.u.uKick, f.kick || 0);
+    gl.uniform1f(this.u.uSnare, f.snare || 0);
+    gl.uniform1f(this.u.uHat, f.hat || 0);
+    gl.uniform1f(this.u.uPunch, f.punch || 0);
+    gl.uniform1f(this.u.uFlux, Math.min(1, (f.flux || 0) * 4));
     gl.uniform1fv(this.u.uBands, bands);
     gl.uniform3fv(this.u.uC1, this.palette[0]);
     gl.uniform3fv(this.u.uC2, this.palette[1]);

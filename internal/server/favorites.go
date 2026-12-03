@@ -236,23 +236,6 @@ func sameSongLoose(a, b, aa, ba string) bool {
 		strings.EqualFold(strings.TrimSpace(aa), strings.TrimSpace(ba))
 }
 
-// handleKuwoStream 现解析酷我直链再 302 过去：签名地址会过期，
-// 只有每次点播放时现取才可靠；解析结果本身在 Searcher 里缓存 30 分钟。
-func (s *Server) handleKuwoStream(w http.ResponseWriter, r *http.Request) {
-	if !s.o.Cfg.EnableKuwo {
-		writeJSON(w, http.StatusForbidden, map[string]any{"error": "酷我音源已在设置里关闭"})
-		return
-	}
-	rid := strings.TrimSpace(r.PathValue("rid"))
-	u, err := s.o.Search.ResolveKuwo(r.Context(), rid)
-	if err != nil {
-		errJSON(w, http.StatusBadGateway, err, "可以稍后重试，或直接下载到本地（下载后会永久保存在曲库里）")
-		return
-	}
-	w.Header().Set("Cache-Control", "no-store")
-	http.Redirect(w, r, u, http.StatusFound)
-}
-
 // favPlaylists 只是给 stats 用的轻量统计。
 func (s *Server) favCount() int {
 	if s.fav == nil {

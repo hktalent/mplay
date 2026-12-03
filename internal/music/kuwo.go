@@ -5,12 +5,13 @@
 //     需要一个宽松解析器（parseKuwo）；
 //   - 直链是带签名的临时地址（/抗盗链/ 段 + 小时级过期），必须现取现用，
 //     所以解析结果只在内存里缓存一小段时间，绝不写进搜索结果里；
-//   - 搜索结果里给前端的是本机相对地址 /api/kuwo/stream/<rid>，
+//   - 搜索结果里给前端的是本机相对地址 /api/kuwo/stream/<rid>，由 server 同源代理，
 //     由 server 层现解析再 302，跨设备（对端共享）也不会拿到过期链接。
 package music
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"html"
 	"io"
@@ -20,6 +21,10 @@ import (
 	"strings"
 	"time"
 )
+
+// ErrKuwoClientOnly 表示酷我只回了「请使用客户端播放」的提示音。
+// 这类曲目是版权/会员受限，换请求头也拿不到整首，只能换源或提示用户。
+var ErrKuwoClientOnly = errors.New("酷我只提供客户端提示音")
 
 const (
 	kuwoSearchBase = "https://search.kuwo.cn/r.s"
@@ -118,6 +123,9 @@ func (s *Searcher) ResolveKuwo(ctx context.Context, rid string) (string, error) 
 	if u, ok := s.kuwoCacheGet(rid); ok {
 		return u, nil
 	}
+	if s.kuwoRecentlyBlocked(rid) {
+		return "", ErrKuwoClientOnly
+	}
 	v := url.Values{}
 	v.Set("type", "convert_url")
 	v.Set("format", "mp3")
@@ -138,8 +146,43 @@ func (s *Searcher) ResolveKuwo(ctx context.Context, rid string) (string, error) 
 	}
 	// 直链必须是 https，避免浏览器把 http 媒体当成不安全内容拦掉。
 	u = strings.Replace(u, "http://", "https://", 1)
+
+	// 关键校验：酷我对受限曲目也会给一个「能播」的地址，内容是 11 秒的
+	// 「请使用酷我客户端播放」提示音。只取 1 字节看指纹，命中就判定不可播，
+	// 让上层换源，而不是让用户听一句提示音还以为是播放失败。
+	if meta, perr := probeAudio(ctx, s.http, u, "https://www.kuwo.cn/"); perr == nil && isKuwoClientPrompt(meta) {
+		s.kuwoMarkBlocked(rid)
+		return "", ErrKuwoClientOnly
+	}
 	s.kuwoCachePut(rid, u)
 	return u, nil
+}
+
+// kuwoBlockTTL 是「客户端提示音」判定的记忆时间：期间不再重复探测。
+const kuwoBlockTTL = 10 * time.Minute
+
+func (s *Searcher) kuwoRecentlyBlocked(rid string) bool {
+	s.kuwoMu.Lock()
+	defer s.kuwoMu.Unlock()
+	at, ok := s.kuwoBlocked[rid]
+	return ok && time.Since(at) < kuwoBlockTTL
+}
+
+func (s *Searcher) kuwoMarkBlocked(rid string) {
+	s.kuwoMu.Lock()
+	if s.kuwoBlocked == nil {
+		s.kuwoBlocked = map[string]time.Time{}
+	}
+	s.kuwoBlocked[rid] = time.Now()
+	// 顺手清掉过期的，避免长期运行后无限增长。
+	if len(s.kuwoBlocked) > 4000 {
+		for k, v := range s.kuwoBlocked {
+			if time.Since(v) > kuwoBlockTTL {
+				delete(s.kuwoBlocked, k)
+			}
+		}
+	}
+	s.kuwoMu.Unlock()
 }
 
 // searchKuwo 调酷我搜索接口。失败只影响这一个源，不影响其它音源。

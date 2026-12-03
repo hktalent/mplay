@@ -54,6 +54,8 @@ type Server struct {
 	crawl *crawl.Crawler
 	// dl 是 v2.4.0 的批量/自动下载队列；有曲库时才启动。
 	dl *downloadQueue
+	// onlineCache 是在线音频的本地落盘缓存（v3.2.0）；nil 表示不缓存。
+	onlineCache *onlineCache
 
 	// cfgMu 串行化配置写入：配置对象在内存里共享，并发 POST 会互相覆盖。
 	cfgMu sync.Mutex
@@ -122,6 +124,7 @@ func New(o Options) *Server {
 			s.crawl = cw
 		}
 		s.dl = newDownloadQueue(s)
+		s.onlineCache = newOnlineCache(filepath.Join(o.Lib.CacheDir(), "online-audio"))
 		if st, err := playlists.New(o.Lib.CacheDir()); err != nil {
 			log.Printf("[mplay] 播放列表加载失败（本次不会保存列表）: %v", err)
 		} else {
@@ -159,6 +162,9 @@ func New(o Options) *Server {
 	// 在线音频：酷我直链现解析（签名会过期，只能现取）
 	s.mux.HandleFunc("GET /api/kuwo/stream/{rid}", s.handleKuwoStream)
 	s.mux.HandleFunc("GET /api/kuwo/link/{rid}", s.handleKuwoLink)
+	// 网易云 / 酷狗同样现解析再 302（v3.1.0）
+	s.mux.HandleFunc("GET /api/netease/stream/{id}", s.handleNeteaseStream)
+	s.mux.HandleFunc("GET /api/kugou/stream/{hash}", s.handleKugouStream)
 	// 下载入库（v2.0.0）；批量任务后台异步跑（v2.4.0）
 	s.mux.HandleFunc("POST /api/download", s.handleDownload)
 	s.mux.HandleFunc("POST /api/download/batch", s.handleDownloadBatch)

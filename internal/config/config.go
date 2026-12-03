@@ -53,7 +53,12 @@ type Config struct {
 	// 酷我直链是临时签名，落盘后重启/离线都能从曲库播放，并随对端曲库共享。
 	AutoSaveKuwo        bool `json:"autoSaveKuwoSearch"`
 	EnableNeteaseSource bool `json:"enableNeteaseSource"` // 备用的网易云兜底（频控严，默认关）
-	EnableNeteaseLyric  bool `json:"enableNeteaseLyricSearch"`
+	// EnableNeteaseSong：在线搜索接入网易云歌曲（v3.1.0，默认开）。
+	// 只走官方站内搜索 + 官方外链播放，会员曲目会如实报错。
+	EnableNeteaseSong bool `json:"enableNeteaseSearch"`
+	// EnableKugouSearch：在线搜索接入酷狗歌曲（v3.1.0，默认开）。
+	EnableKugouSearch  bool `json:"enableKugouSearch"`
+	EnableNeteaseLyric bool `json:"enableNeteaseLyricSearch"`
 
 	LRCLIBBase      string `json:"lrclibBase"`
 	JamendoClientID string `json:"jamendoClientId"`
@@ -117,6 +122,8 @@ func Default() *Config {
 		EnableArchive:       true,
 		EnableLRCLIB:        true,
 		EnableKugou:         true,
+		EnableNeteaseSong:   true,
+		EnableKugouSearch:   true,
 		EnableKuwo:          true,
 		AutoSaveKuwo:        true,
 		EnableNeteaseSource: false,
