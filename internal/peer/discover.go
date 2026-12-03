@@ -46,7 +46,7 @@ func (p *Pool) StartDiscovery(ctx context.Context, selfPort int, version string)
 
 	go p.localScanLoop(ctx, selfPort)
 	go p.announceLoop(ctx, selfPort, selfName, selfID, version)
-	go p.listenLoop(ctx)
+	go p.listenLoop(ctx, selfPort)
 }
 
 func (p *Pool) localScanLoop(ctx context.Context, selfPort int) {
@@ -65,7 +65,7 @@ func (p *Pool) localScanLoop(ctx context.Context, selfPort int) {
 
 func (p *Pool) scanLocal(ctx context.Context, selfPort int) {
 	p.mu.RLock()
-	token, selfID := p.token, p.selfID
+	token := p.token
 	p.mu.RUnlock()
 	client := &http.Client{Timeout: 1200 * time.Millisecond}
 	added := false
@@ -74,7 +74,7 @@ func (p *Pool) scanLocal(ctx context.Context, selfPort int) {
 			continue
 		}
 		base := "http://127.0.0.1:" + strconv.Itoa(port)
-		node, ok := probePeer(client, base, token, selfID)
+		node, ok := probePeer(client, base, token)
 		if !ok {
 			continue
 		}
@@ -89,8 +89,9 @@ func (p *Pool) scanLocal(ctx context.Context, selfPort int) {
 	}
 }
 
-// probePeer 拉一次快照，只有确实是 mplay 且不是自己才认。
-func probePeer(client *http.Client, base, token, selfID string) (string, bool) {
+// probePeer 拉一次快照，只有确实是 mplay 才认。节点 ID 相同不代表是自己：
+// 同一份配置文件被两个进程共用时 ID 会一样，用 URL 过滤自己更可靠。
+func probePeer(client *http.Client, base, token string) (string, bool) {
 	req, err := http.NewRequest(http.MethodGet, base+"/api/peer/snapshot", nil)
 	if err != nil {
 		return "", false
@@ -115,9 +116,6 @@ func probePeer(client *http.Client, base, token, selfID string) (string, bool) {
 		return "", false
 	}
 	if strings.TrimSpace(snap.NodeID) == "" {
-		return "", false
-	}
-	if selfID != "" && strings.EqualFold(snap.NodeID, selfID) {
 		return "", false
 	}
 	name := strings.TrimSpace(snap.Node)
@@ -152,7 +150,7 @@ func (p *Pool) announceLoop(ctx context.Context, port int, node, id, version str
 	}
 }
 
-func (p *Pool) listenLoop(ctx context.Context) {
+func (p *Pool) listenLoop(ctx context.Context, selfPort int) {
 	group, err := net.ResolveUDPAddr("udp4", discoverGroup)
 	if err != nil {
 		return
@@ -181,7 +179,9 @@ func (p *Pool) listenLoop(ctx context.Context) {
 		p.mu.RLock()
 		token, selfID := p.token, p.selfID
 		p.mu.RUnlock()
-		if selfID != "" && strings.EqualFold(pkt.NodeID, selfID) {
+		// 只丢弃「本进程自己发出的那一条」：同配置的另一进程 nodeId 相同但
+		// 端口不同，必须保留，否则它会永远发现不了。
+		if pkt.Port == selfPort && selfID != "" && strings.EqualFold(pkt.NodeID, selfID) {
 			continue
 		}
 		host := src.IP.String()
@@ -189,7 +189,7 @@ func (p *Pool) listenLoop(ctx context.Context) {
 			continue
 		}
 		base := "http://" + net.JoinHostPort(host, strconv.Itoa(pkt.Port))
-		node, ok := probePeer(client, base, token, selfID)
+		node, ok := probePeer(client, base, token)
 		if !ok {
 			continue
 		}

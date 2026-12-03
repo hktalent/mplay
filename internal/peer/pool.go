@@ -269,6 +269,13 @@ func (p *Pool) Refresh(ctx context.Context) {
 			n.Err = ""
 			n.Version = snap.Version
 			n.ID = snap.NodeID
+			// 同一份配置被两个进程共用时 nodeId 相同；不能因此把它当自己
+			// 丢掉，也不能让两台对端用同一个远端 ID 前缀。用地址哈希派生
+			// 一个仅供本进程使用的稳定 ID。
+			if selfID != "" && strings.EqualFold(n.ID, selfID) {
+				sum := sha1.Sum([]byte(strings.TrimRight(n.Config.URL, "/")))
+				n.ID = hex.EncodeToString(sum[:])[:16]
+			}
 			if strings.TrimSpace(snap.Node) != "" {
 				n.Name = snap.Node
 			}
@@ -348,9 +355,6 @@ func (p *Pool) mergeDiscoveredLocked(gossiped []config.Peer, selfID string) {
 	for _, n := range p.discovered {
 		u := strings.TrimRight(n.Config.URL, "/")
 		if seen[u] {
-			continue
-		}
-		if selfID != "" && n.ID == selfID {
 			continue
 		}
 		if !n.FetchedAt.IsZero() && now.Sub(n.FetchedAt) > gossipTTL {
