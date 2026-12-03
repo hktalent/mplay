@@ -37,6 +37,7 @@ uniform float uTime;
 uniform float uMode;
 uniform float uEnergy;
 uniform float uPeak;
+uniform float uBeat;
 uniform float uBands[16];
 uniform vec3  uC1;
 uniform vec3  uC2;
@@ -99,7 +100,7 @@ vec3 danceStage(vec2 uv, float asp) {
   col += pal(0.55) * 0.012;
 
   vec2 sunP = vec2(0.0, 0.085);
-  float sunR = 0.155 + 0.028 * beat;
+  float sunR = 0.155 + 0.028 * beat + 0.055 * uBeat;
   float dSun = length(p - sunP);
   float sun = smoothstep(sunR, sunR - 0.012, dSun);
   float stripes = step(0.48, fract((p.y - sunP.y + sunR) * 32.0 - uTime * 0.35));
@@ -122,7 +123,7 @@ vec3 danceStage(vec2 uv, float asp) {
   // 地面透视网格
   if (p.y < horizon) {
     float depth = max(horizon - p.y, 0.002);
-    float z = 1.0 / (depth + 0.018);
+    float z = (1.0 + 0.13 * uBeat) / (depth + 0.018);
     float x = p.x * z * 1.25;
     float lx = abs(fract(x * 1.1 + 0.5) - 0.5);
     float lz = abs(fract(z * 0.72 - uTime * 0.28) - 0.5);
@@ -175,7 +176,7 @@ vec3 waterStage(vec2 uv, float asp) {
     // 天空 + 远处频带灯柱
     vec2 sunW = vec2(-0.02, horizon + 0.025);
     float sunD = length(p - sunW);
-    float sun = 1.0 - smoothstep(0.105, 0.130, sunD);
+    float sun = 1.0 - smoothstep(0.105 + 0.018 * uBeat, 0.130 + 0.018 * uBeat, sunD);
     col += mix(vec3(1.0, 0.28, 0.08), vec3(1.0, 0.86, 0.42), smoothstep(-0.06, 0.12, p.y - horizon)) * sun * (0.75 + 0.35 * uPeak);
     col += pal(0.9) * glow(sunD, 5.0) * (0.18 + 0.35 * uPeak);
     for (int i = 0; i < 16; i++) {
@@ -190,8 +191,8 @@ vec3 waterStage(vec2 uv, float asp) {
     col += pal(0.9) * smoothstep(0.20, 0.0, abs(p.y - horizon)) * 0.25;
   }
 
-  float hz = smoothstep(0.012, 0.0, abs(p.y - horizon));
-  col += pal(0.95) * hz * (0.4 + 1.2 * beat);
+  float hz = smoothstep(0.012 + 0.010 * uBeat, 0.0, abs(p.y - horizon));
+  col += pal(0.95) * hz * (0.4 + 1.2 * beat + 0.9 * uBeat);
   col *= 1.0 - 0.30 * length(uv - 0.5);
   return col;
 }
@@ -204,7 +205,7 @@ vec3 orbStage(vec2 uv, float asp) {
 
   vec2 c = vec2(0.0, 0.015);
   vec2 q = p - c;
-  float baseR = 0.285 + 0.018 * uPeak + 0.008 * sin(uTime * 1.7);
+  float baseR = 0.285 + 0.018 * uPeak + 0.008 * sin(uTime * 1.7) + 0.030 * uBeat;
   float r = length(q);
   float z = sqrt(max(0.0, 1.0 - (r * r) / (baseR * baseR)));
 
@@ -256,7 +257,7 @@ vec3 fogStage(vec2 uv, float asp) {
     vec2 q = p * (1.4 + fi * 0.18) + vec2(-uTime * 0.035, uTime * 0.02);
     q.y += fi * 0.12;
     float n = fbm(q * 2.0 + fi * 3.7);
-    float layer = smoothstep(0.36, 0.78, n + 0.10 * beat - 0.04 * fi);
+    float layer = smoothstep(0.36, 0.78, n + 0.10 * beat + 0.02 * uBeat - 0.04 * fi);
     acc += layer * (1.0 - fi / 5.0) * 0.62;
   }
   float cloud = min(acc, 1.0);
@@ -265,6 +266,8 @@ vec3 fogStage(vec2 uv, float asp) {
   col += pal(0.5) * glow(length(p - c), 3.0) * (0.10 + 0.35 * beat);
   col += pal(0.9) * cloud * (0.18 + 0.50 * beat);
   col += pal(0.0) * pow(cloud, 3.0) * 0.35;
+  // 节拍不是把整片雾提亮，而是在雾心打一束脉冲光
+  col += pal(0.95) * exp(-length(p - vec2(0.0, 0.12)) * 2.2) * uBeat * 0.30;
 
   // 顶部斜射光
   float shaft = 0.0;
@@ -290,13 +293,13 @@ vec3 bloomSelective(vec2 uv, float asp) {
   // 只给主环和月牙加辉光，背景几何保持干净
   vec2 c0 = vec2(-0.10, 0.02);
   vec2 c1 = vec2(0.16, -0.05);
-  float r0 = 0.17 + 0.02 * uPeak;
+  float r0 = 0.17 + 0.02 * uPeak + 0.022 * uBeat;
   float r1 = 0.10 + 0.02 * uBands[5];
 
   float d0 = abs(length(p - c0) - r0);
   float ring0 = smoothstep(0.004, 0.0, d0);
   col += pal(0.95) * ring0 * (1.4 + 0.9 * uPeak);
-  col += pal(0.9) * glow(d0, 22.0) * (0.55 + 1.2 * beat);
+  col += pal(0.9) * glow(d0, 22.0) * (0.55 + 1.2 * beat + 0.8 * uBeat);
 
   float d1 = abs(length(p - c1) - r1);
   float ring1 = smoothstep(0.003, 0.0, d1);
@@ -341,12 +344,12 @@ vec3 bloomStage(vec2 uv, float asp) {
       0.34 * sin(uTime * (0.10 + fi * 0.012) + fi * 1.63),
       0.20 * cos(uTime * (0.08 + fi * 0.016) + fi * 2.17) + 0.02
     );
-    float r = 0.055 + uBands[i * 2] * 0.075 + 0.012 * sin(uTime * 0.9 + fi);
+    float r = 0.055 + uBands[i * 2] * 0.075 + 0.012 * sin(uTime * 0.9 + fi) + 0.020 * uBeat;
     float d = length(p - c);
     float n = field;
     vec3 bc = mod(fi, 2.0) < 1.0 ? pal(0.04) : pal(0.965);
     float body = smoothstep(r + 0.035, r - 0.015, d) * (0.30 + 0.70 * n);
-    float core = glow(d, 38.0) * (0.35 + 0.55 * beat);
+    float core = glow(d, 38.0) * (0.35 + 0.55 * beat + 0.35 * uBeat);
     float halo = glow(d - r, 3.6) * 0.20;
     col += bc * (body * (0.34 + 0.55 * beat) + core * 0.55 + halo * (0.25 + 0.35 * beat));
   }
@@ -398,7 +401,7 @@ vec3 linksStage(vec2 uv, float asp) {
     col += pal(0.95) * spark * 0.55;
 
     float dNode = length(p - a);
-    float nodeR = 0.008 + dBand * 0.012;
+    float nodeR = 0.008 + dBand * 0.012 + 0.012 * uBeat;
     col += pal(float(i) / 11.0) * smoothstep(nodeR, 0.0, dNode) * (0.8 + uPeak);
     col += pal(0.95) * glow(dNode - nodeR, 26.0) * (0.20 + dBand * 0.55);
   }
@@ -479,6 +482,7 @@ void main() {
     this.fake = false;
     this.raf = 0;
     this.last = new Array(n).fill(0);
+    this.beat = 0;
     this.t0 = performance.now();
     this.ok = false;
 
@@ -529,7 +533,7 @@ void main() {
     this.vao = vao;
 
     this.u = {};
-    ['uRes', 'uTime', 'uMode', 'uEnergy', 'uPeak', 'uBands', 'uC1', 'uC2'].forEach(function (k) {
+    ['uRes', 'uTime', 'uMode', 'uEnergy', 'uPeak', 'uBeat', 'uBands', 'uC1', 'uC2'].forEach(function (k) {
       this.u[k] = gl.getUniformLocation(this.program, k);
     }, this);
 
@@ -566,7 +570,10 @@ void main() {
   };
 
   WebGLViz.prototype.setStyle = function () {};
-  WebGLViz.prototype.draw = function (levels) { this.render(levels); };
+  WebGLViz.prototype.draw = function (levels, timeData, beat) {
+    if (typeof beat === 'number') this.beat = beat;
+    this.render(levels);
+  };
   WebGLViz.prototype.setColor = function (name) {
     this.palette = PALETTES[name] || PALETTES.amber;
     this.render(this.last);
@@ -593,6 +600,7 @@ void main() {
   };
   WebGLViz.prototype.clear = function () {
     this.last = new Array(this.n).fill(0);
+    this.beat = 0;
     this.render(this.last);
   };
 
@@ -610,6 +618,7 @@ void main() {
         lv[i] = Math.max(0.04, Math.min(1, b + 0.38 * Math.abs(Math.sin(ph * 3.1 + i * 0.9))));
       }
       self.last = lv;
+      self.beat = Math.pow(Math.max(0, Math.sin(ph * Math.PI * 2 * 1.25)), 3);
       self.render(lv);
     };
     this.raf = requestAnimationFrame(loop);
@@ -644,6 +653,7 @@ void main() {
     gl.uniform1f(this.u.uMode, this.mode);
     gl.uniform1f(this.u.uEnergy, energy);
     gl.uniform1f(this.u.uPeak, peak);
+    gl.uniform1f(this.u.uBeat, this.beat || 0);
     gl.uniform1fv(this.u.uBands, bands);
     gl.uniform3fv(this.u.uC1, this.palette[0]);
     gl.uniform3fv(this.u.uC2, this.palette[1]);

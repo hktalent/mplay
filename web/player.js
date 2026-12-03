@@ -1674,6 +1674,10 @@
     this.data = null;
     this.anEl = null;
     this.slots = null;
+    this.beatEnv = 0;      // 低频 onset 包络：0..1，起音瞬间冲高再快速衰减
+    this.bassAvg = 0;      // 低频平均能量，用于自适应阈值
+    this.lastBeat = 0;
+    this.lastFrame = 0;
   }
 
   // 记录容器，切换样式时整组重建（DOM 竖条 ↔ canvas 霓虹不能共用元素）
@@ -1713,7 +1717,7 @@
   Spectrum.prototype.setColor = function (name) {
     this.color = name || 'amber';
     this.bars.forEach(function (r) { if (r.setColor) r.setColor(this.color); }, this);
-    if (this.playing) this.bars.forEach(function (r) { r.draw(this.levels, this.timeData); }, this);
+    if (this.playing) this.bars.forEach(function (r) { r.draw(this.levels, this.timeData, this.beatEnv); }, this);
   };
 
   Spectrum.prototype.setStyle = function (style) {
@@ -1732,7 +1736,7 @@
     this.bars.forEach(function (r) {
       r.setVisible(isAudio);
       r.setPlaying(alive);
-      r.draw(this.levels);
+      r.draw(this.levels, this.timeData, this.beatEnv);
     }, this);
     const stage = global.document && global.document.getElementById('stage');
     if (stage) stage.classList.toggle('viz-sand-on', style === 'sand');
@@ -1781,6 +1785,9 @@
 
   Spectrum.prototype.levelClear = function () {
     this.levels = new Array(VIZ_N).fill(0);
+    this.beatEnv = 0;
+    this.bassAvg = 0;
+    this.lastFrame = 0;
     this.bars.forEach(function (r) { r.clear(); });
   };
 
@@ -1886,7 +1893,23 @@
         const prev = self.levels[i];
         self.levels[i] = v > prev ? v : prev * 0.86; // 上升快、下落慢
       }
-      self.bars.forEach(function (r) { r.draw(self.levels, self.timeData); });
+      // 低频 onset：60–120Hz 的 kick/鼓点比整体能量更适合做「踩点」，
+      // 这里用当前低频与历史平均的比值做自适应阈值；不依赖固定 BPM，换歌也能跟。
+      let bass = 0, bc = 0;
+      const lowHi = Math.max(2, Math.floor(fMax * 0.07));
+      for (let j = 1; j < lowHi; j++) { bass += self.data[j]; bc++; }
+      bass = bc ? bass / bc / 255 : 0;
+      const now = performance.now();
+      const dt = self.lastFrame ? Math.min(0.10, (now - self.lastFrame) / 1000) : 0.016;
+      self.lastFrame = now;
+      if (self.bassAvg <= 0) self.bassAvg = bass;
+      if (bass > self.bassAvg * 1.30 + 0.012 && now - self.lastBeat > 180) {
+        self.beatEnv = 1;
+        self.lastBeat = now;
+      }
+      self.bassAvg = self.bassAvg * 0.92 + bass * 0.08;
+      self.beatEnv *= Math.exp(-dt * 8.0);
+      self.bars.forEach(function (r) { r.draw(self.levels, self.timeData, self.beatEnv); });
       // 连续 5 秒完全没有信号（多半是解码拿不到数据），退回装饰动画
       if (peak < 0.004) {
         if (++self.silent > 300) self.toFake();
