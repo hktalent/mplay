@@ -12,9 +12,10 @@ import (
 	"github.com/hktalent/mplay/internal/config"
 )
 
-// 自动发现在同令牌实例之间生效：本机回环端口扫描负责「一台机器开了两个
-// mplay」这种最常见的情况，UDP 组播负责同一局域网里的其他机器。发现到的
-// 地址只进 discovered 池，不写配置，下一轮 Refresh 就会拉快照。
+// 自动发现不依赖访问令牌：本机回环端口扫描负责「一台机器开了两个 mplay」
+// 这种最常见的情况，UDP 组播负责同一局域网里的其他机器。快照与媒体读接口
+// 默认开放，所以令牌不一致的实例也能互相看见、互相点播；发现到的地址只进
+// discovered 池，不写配置，下一轮 Refresh 就会拉快照。
 const (
 	discoverGroup     = "239.255.77.37:8750"
 	localScanFirst    = 8737
@@ -32,22 +33,18 @@ type announcePacket struct {
 }
 
 // StartDiscovery 启动自动发现，直到 ctx 结束。selfPort 是本机实际监听端口，
-// 用来跳过自己；token 为空时只做回环扫描，不发也不收组播（没有令牌的实例
-// 本来就不允许跨机访问）。
+// 用来跳过自己；令牌只用于向仍要求令牌的老实例证明身份，新实例的读接口
+// 默认匿名开放，因此没有令牌也要发/收组播。
 func (p *Pool) StartDiscovery(ctx context.Context, selfPort int, version string) {
 	if selfPort <= 0 {
 		return
 	}
 	p.mu.RLock()
-	token := p.token
 	selfID := p.selfID
 	selfName := p.self
 	p.mu.RUnlock()
 
 	go p.localScanLoop(ctx, selfPort)
-	if strings.TrimSpace(token) == "" {
-		return
-	}
 	go p.announceLoop(ctx, selfPort, selfName, selfID, version)
 	go p.listenLoop(ctx)
 }

@@ -319,9 +319,10 @@ func (s *Server) handleLibrary(w http.ResponseWriter, r *http.Request) {
 	// 本地曲库 + 同令牌对端的曲库（同一首歌只留本地那条，见 mergePeerEntries）。
 	items := s.mergePeerEntries(s.o.Lib.List())
 	stats := s.o.Lib.Stats()
-	if len(s.o.Cfg.Peers) > 0 {
-		stats = mergedStats(stats, items)
-	}
+	// 统计必须按「合并、去重后的列表」算：自动发现的对端不写进 Cfg.Peers，
+	// 旧条件 len(Cfg.Peers)>0 会让顶部统计只显示本机数量（例如曲库 623 首
+	// 却写着「共 1 个音视频」），这正是「默认看不见别人的共享音乐」的来源。
+	stats = mergedStats(stats, items)
 	// 查询命中的相关度：q 非空时按分数排，空查询每项都是 1，排序退回到 sortBy。
 	type hit struct {
 		e media.Entry

@@ -241,39 +241,46 @@ func isLocal(r *http.Request) bool {
 	return netguard.IsLocalRequest(r)
 }
 
-// auth 是门禁，规则（v1.4.1 收紧）：
-//   - 设了访问令牌：/api、/media、/cover 一律校验令牌（本机也一样）；
-//   - 没设令牌：只放行「本机直连」的请求，经反代/公网进来的一律 403。
-//     这一条专门对付「监听 127.0.0.1 + HTTPS 反代对外」这种部署：
-//     反代会把 RemoteAddr 改写成 127.0.0.1，只有代理头能识别真实来源。
-//   - 写方法额外校验同源，挡住第三方网页借浏览器打本机接口（CSRF）。
+// auth 是门禁，v2.3.0 起默认「开着门听歌」：
+//   - 读接口（GET/HEAD：曲库、封面、媒体流、对端快照）始终开放，不再因为
+//     访问令牌缺失把人挡在门外；访问令牌是可选能力，不是使用前提。
+//   - 写接口仍然只允许「本机直连」或「带正确令牌的远程请求」，且要求同源，
+//     避免公网访客改配置或第三方网页借浏览器打接口（CSRF）。
+//   - 对端之间的聊天/共享搜索是机器对机器请求，不需要令牌，避免两台实例
+//     令牌不一致时互相看不见、聊不了。
 func (s *Server) auth(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		local := netguard.IsLocalRequest(r)
 		p := r.URL.Path
 		guarded := strings.HasPrefix(p, "/api/") || strings.HasPrefix(p, "/media/") || strings.HasPrefix(p, "/cover/")
 		token := strings.TrimSpace(s.o.Cfg.AuthToken)
-		if guarded && p != "/api/health" {
-			if token != "" {
-				given := tokenFrom(r)
-				if subtle.ConstantTimeCompare([]byte(given), []byte(token)) != 1 {
-					writeJSON(w, http.StatusUnauthorized, map[string]any{
-						"error": "需要访问令牌", "authRequired": true, "localRequest": local,
-					})
-					return
-				}
-			} else if !local {
+		if guarded && p != "/api/health" && isUnsafeMethod(r.Method) {
+			if !netguard.SameOrigin(r) {
 				writeJSON(w, http.StatusForbidden, map[string]any{
-					"error":        "此实例未设置访问令牌，已拒绝来自公网/反向代理的请求",
-					"authRequired": true,
-					"localRequest": false,
-					"hint":         "在服务器上打开设置 → 访问令牌，设一个令牌后用 https://m.51pwn.com/?token=你的令牌 访问",
+					"error": "拒绝跨站请求（Origin 与本站不一致）", "localRequest": local,
 				})
 				return
 			}
-			if isUnsafeMethod(r.Method) && !netguard.SameOrigin(r) {
+			// 对端通信接口：只写缓存/聊天状态，不是本机配置，匿名放行。
+			if p == "/api/peer/chat" || p == "/api/search/shared" {
+				next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), ctxKeyLocal, local)))
+				return
+			}
+			if token != "" {
+				if !local {
+					given := tokenFrom(r)
+					if subtle.ConstantTimeCompare([]byte(given), []byte(token)) != 1 {
+						writeJSON(w, http.StatusUnauthorized, map[string]any{
+							"error":        "这次修改需要访问令牌（听歌和浏览曲库不需要）",
+							"authRequired": true, "localRequest": local,
+						})
+						return
+					}
+				}
+			} else if !local {
 				writeJSON(w, http.StatusForbidden, map[string]any{
-					"error": "拒绝跨站请求（Origin 与本站不一致）", "localRequest": local,
+					"error": "远程修改设置需要先在本机设置一个访问令牌", "authRequired": true,
+					"localRequest": false,
 				})
 				return
 			}

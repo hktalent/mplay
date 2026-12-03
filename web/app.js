@@ -234,27 +234,10 @@
     toastTimer = setTimeout(function () { el.hidden = true; }, isErr ? 5200 : 2400);
   }
 
-  // 认证类错误已经有常驻提示条了，再来一条 toast 只是噪声。
+  // 访问令牌是可选项：浏览/播放不再弹提示条。只有用户主动做写操作
+  // 且服务端拒绝时，才用一条普通 toast 说明，不在启动时打扰。
   function toastErr(e) {
-    if (e && e.auth) return;
     toast((e && e.message) || T('操作失败'), true);
-  }
-
-  // 需要令牌时不弹窗：给一条常驻提示，让用户去「设置 → 访问与运行」自己填。
-  // （浏览器弹窗会被拦、在手机上也难用；而且弹窗只有一个输入框，填错了只能重来。）
-  function showAuthBanner(msg) {
-    const el = $('auth-banner');
-    if (!el) return;
-    const text = $('auth-banner-text');
-    if (text) {
-      text.textContent = msg || T('这个实例需要访问令牌：到「设置 → 访问与运行」填「本机访问令牌」并保存。');
-    }
-    el.hidden = false;
-  }
-
-  function hideAuthBanner() {
-    const el = $('auth-banner');
-    if (el) el.hidden = true;
   }
 
   function goFillToken() {
@@ -282,7 +265,6 @@
       try { info = await res.json(); } catch (e) { info = null; }
       const err = new Error((info && info.error) || T('需要访问令牌：到「设置 → 访问与运行」填写并保存'));
       err.auth = true;
-      showAuthBanner();
       err.authRequired = !!(info && info.authRequired);
       err.hint = (info && info.hint) || '';
       throw err;
@@ -617,7 +599,8 @@
       // 没令牌时不要一直停在「正在加载曲库…」：给一个明确的空状态 + 去填写的入口。
       if (e && e.auth) {
         S.lib.authErr = true;
-        $('lib-stats').textContent = T('需要访问令牌');
+        S.lib.items = [];
+        S.lib.total = 0;
         renderLibrary();
       }
       throw e;
@@ -668,8 +651,8 @@
     setNum('st-lyric', audioWithLyric);
     setNum('st-pending', pending);
 
-    const noToken = S.lib.authErr && !(S.lib.items && S.lib.items.length);
-    $('lib-stats').textContent = noToken ? T('需要访问令牌') : (scanning
+    $('lib-stats').textContent = S.lib.authErr ? T('曲库暂时无法读取')
+      : (scanning
       ? T('正在扫描曲库…')
       : (T('共 ') + (st.total || 0) + T(' 个音视频 · 音频 ') + (st.audio || 0) + T(' · 视频 ') + (st.video || 0) +
         T(' · 有歌词 ') + audioWithLyric + T(' · 待配 ') + pending +
@@ -693,14 +676,10 @@
 
     const list = $('lib-list');
     list.innerHTML = '';
-    const tokenBtn = $('btn-empty-token');
-    if (tokenBtn) tokenBtn.hidden = !S.lib.authErr;
-    if ($('btn-empty-dir')) $('btn-empty-dir').hidden = !!S.lib.authErr;
-    if ($('btn-open-files-2')) $('btn-open-files-2').hidden = !!S.lib.authErr;
     if (!items.length && S.lib.authErr) {
       $('lib-empty').hidden = false;
-      $('lib-empty-title').textContent = T('需要访问令牌');
-      $('lib-empty-desc').textContent = T('这个实例设置了访问令牌。到「设置 → 访问与运行」填「本机访问令牌」并保存，保存后页面会自动重载。');
+      $('lib-empty-title').textContent = T('曲库暂时无法读取');
+      $('lib-empty-desc').textContent = T('服务暂时没有返回曲库，请稍后刷新重试。');
       return;
     }
     if (!items.length) {
@@ -1342,6 +1321,12 @@
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
     g.clearRect(0, 0, w, h);
     if (!WAVE.peaks || !WAVE.peaks.length) return;
+    // 颜色不写死：拿主题的强调色和「与背景相对的文字色」。
+    // 原先未播放段固定 rgba(255,255,255,0.22)，在晨雾白上等于白底白线，
+    // 波形几乎消失；现在跟随 --accent-rgb / --ink-rgb，深浅主题都看得见。
+    const cs = getComputedStyle(cv);
+    const accent = (cs.getPropertyValue('--accent-rgb') || '255, 154, 77').trim();
+    const ink = (cs.getPropertyValue('--ink-rgb') || '255, 255, 255').trim();
     const dur = (player.el && player.el.duration) || 0;
     const cur = (player.el && player.el.currentTime) || 0;
     const ratio = dur ? cur / dur : 0;
@@ -1351,7 +1336,7 @@
       const p = WAVE.peaks[i];
       const bh = Math.max(2, p * (h - 4));
       const played = (i + 0.5) / WAVE.peaks.length <= ratio;
-      g.fillStyle = played ? 'rgba(255,138,64,0.95)' : 'rgba(255,255,255,0.22)';
+      g.fillStyle = played ? 'rgba(' + accent + ',0.95)' : 'rgba(' + ink + ',0.38)';
       g.fillRect(i * bw, mid - bh / 2, Math.max(1, bw - 1), bh);
     }
   }
@@ -2501,15 +2486,10 @@
         setTimeout(function () { location.reload(); }, 30);
         return;
       }
-      if (S.config.authRequired && !S.token) {
-        showAuthBanner(T('这个实例需要访问令牌：到「设置 → 访问与运行」填「本机访问令牌」并保存。'));
-      } else {
-        hideAuthBanner();
-      }
+      // authToken 是可选能力，不再在启动时提示或拦截浏览/播放。
     } catch (e) {
       if (e.auth) {
         S.config = null;
-        showAuthBanner(e.hint || e.message);
       }
       if (!e.auth) toast(T('实例配置读取失败：') + e.message, true);
     }
@@ -2615,14 +2595,14 @@
       $('in-sources').value = c.sources && c.sources.length ? JSON.stringify(c.sources, null, 2) : '';
     }
     if ($('in-token') && !$('in-token').dataset.touched) {
-      $('in-token').placeholder = c.authRequired ? T('已设置，留空保持不变') : T('留空表示不校验');
+      $('in-token').placeholder = c.authRequired ? T('已设置（仅远程写），留空保持不变') : T('未设置：远程只能读');
     }
     if ($('client-token-hint')) {
       $('client-token-hint').textContent = S.token
         ? (T('这台浏览器已保存令牌（末四位 ') + S.token.slice(-4) + T('），请求会自动带上；要换一台设备时在那台上也填一次。'))
         : (c.authRequired
-          ? T('这个实例要令牌才能用：先在这里填一台设备的令牌再保存，否则连设置都保存不了。')
-          : T('这个实例没有设令牌，这里可以留空；哪天开了令牌，再回来填一次。'));
+          ? T('这台实例设置了令牌，只影响远程写操作；浏览和播放不需要它。')
+          : T('这台实例没有设令牌；浏览和播放开放，远程修改设置才会被拒绝。'));
     }
     if ($('in-peers') && !$('in-peers').dataset.touched) {
       $('in-peers').value = (c.peers || [])
@@ -2674,7 +2654,7 @@
       [T('监听地址'), c.addr || ''],
       [T('配置文件'), c.configPath || ''],
       [T('局域网'), c.allowLan ? T('允许') : T('仅本机')],
-      [T('服务端令牌'), c.authRequired ? T('已启用') : T('未启用')],
+      [T('服务端令牌'), c.authRequired ? T('已启用（仅远程写）') : T('未启用')],
       [T('桌面模式'), c.desktop ? T('是（urlbox 内嵌）') : T('否（浏览器访问）')],
       [T('本机播放器'), S.desktop ? T('可用') : T('Web 模式不可用')]
     ];
@@ -3887,9 +3867,6 @@
       toast(v === 'zh' ? '语言已切换：中文' : 'Language switched: English');
     });
 
-    const authGo = $('auth-banner-go');
-    if (authGo) authGo.addEventListener('click', goFillToken);
-    if ($('btn-empty-token')) $('btn-empty-token').addEventListener('click', goFillToken);
 
     if ($('btn-save-client-token')) {
       $('btn-save-client-token').addEventListener('click', function () {

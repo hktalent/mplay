@@ -11,11 +11,12 @@ import (
 	"github.com/hktalent/mplay/internal/peer"
 )
 
-// 这一组是「跨实例」的接口（v1.7.0）。
+// 这一组是「跨实例」的接口（v1.7.0，v2.3.0 起读接口默认开放）。
 //
-// 两台机器填同一枚访问令牌、把对方写进 peers，列表就是双方曲库的并集；点一首
-// 本地没有的歌时，本进程把浏览器指到对端（https 直接 302，省掉本机带宽），
-// 对端只有内网 http 时退回本机反代（浏览器的 CSP 只允许 https 的外部媒体源）。
+// 两台机器通过本机扫描、UDP 组播或手写 peers 互相发现后，列表就是双方曲库的
+// 并集；点一首本地没有的歌时，本进程把浏览器指到对端（https 直接 302，省掉
+// 本机带宽），对端只有内网 http 时退回本机反代（浏览器的 CSP 只允许 https
+// 的外部媒体源）。访问令牌不再是一致性前提。
 
 // handlePeerSnapshot 给对端拉取用：只返回本机曲库，绝不把「从别人那儿合并来的
 // 那条」再往外发，否则 A↔B 互指会把条目翻倍。
@@ -80,18 +81,23 @@ func (s *Server) nodeName() string {
 // mergePeerEntries 把对端条目并进本地列表：同一首歌两边都有时只留本地那条
 // （本地播放不依赖网络，且带真实路径、歌词状态更准）。
 func (s *Server) mergePeerEntries(local []media.Entry) []media.Entry {
+	// 本地自己也可能有重复：同一首歌放在两个扫描目录、或导入列表里残留了
+	// 旧路径。先按同一套键去重本地，再并入对端；否则「去重后的曲库」在
+	// 本机多目录场景下仍然是重复的。
+	seen := make(map[string]bool, len(local))
+	out := make([]media.Entry, 0, len(local))
+	for _, e := range local {
+		k := dedupeKey(e)
+		if seen[k] {
+			continue
+		}
+		seen[k] = true
+		out = append(out, e)
+	}
 	if s.o.Peers == nil {
-		return local
+		return out
 	}
 	remote := s.o.Peers.Entries()
-	if len(remote) == 0 {
-		return local
-	}
-	seen := make(map[string]bool, len(local)+len(remote))
-	for _, e := range local {
-		seen[dedupeKey(e)] = true
-	}
-	out := local
 	for _, e := range remote {
 		k := dedupeKey(e)
 		if seen[k] {
@@ -110,8 +116,26 @@ func (s *Server) mergePeerEntries(local []media.Entry) []media.Entry {
 // dedupeKey 判定「同一首歌」：歌名 + 歌手 + 字节数。同名不同版本（现场/live）
 // 时长或大小一般不同，不会被误合并；同一份文件在两台机器上大小必然相同。
 func dedupeKey(e media.Entry) string {
-	norm := func(s string) string { return strings.ToLower(strings.TrimSpace(s)) }
-	return norm(e.Title) + "|" + norm(e.Artist) + "|" + strconv.FormatInt(e.Size, 10) + "|" + e.Kind
+	norm := func(v string) string {
+		return strings.ToLower(strings.Join(strings.Fields(v), " "))
+	}
+	title := norm(e.Title)
+	if title == "" {
+		title = norm(e.Name)
+	}
+	artist := norm(e.Artist)
+	if artist == "" {
+		artist = norm(e.AlbumArtist)
+	}
+	// 优先用「标题 + 歌手 + 类型 + 时长」判断同一首歌：同一首歌在另一台
+	// 机器上可能重新压过码率，字节数不同但时长几乎一致；只按 size 会漏掉
+	// 大量跨机重复。时长按 2 秒取整，避免容器/解码头带来的 0.1 秒误差；
+	// 没有时长时退回字节数，避免把同名不同版本硬合并。
+	if e.Duration > 0 {
+		bucket := int64(e.Duration) / 2
+		return title + "|" + artist + "|" + e.Kind + "|d" + strconv.FormatInt(bucket, 10)
+	}
+	return title + "|" + artist + "|" + e.Kind + "|s" + strconv.FormatInt(e.Size, 10)
 }
 
 // peerOf 解析远端 ID：第三个返回值表示「这个 ID 是别的机器的」，与在线状态无关。
@@ -354,7 +378,7 @@ func (s *Server) swarmInfo() map[string]any {
 }
 
 // handlePeerProbe 是本机专用的「这对端到底能不能放歌」体检：先看快照在不在，
-// 再照浏览器/反代会走的路径真取 1KB 音频。哪一段断了（连不上 / 令牌不对 /
+// 再照浏览器/反代会走的路径真取 1KB 音频。哪一段断了（连不上 / 读接口被拒 /
 // 拒绝 Range / 403）在设置页一眼可见，不用猜。
 func (s *Server) handlePeerProbe(w http.ResponseWriter, r *http.Request) {
 	if s.o.Peers == nil {

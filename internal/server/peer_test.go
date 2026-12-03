@@ -100,6 +100,22 @@ func TestPeerSnapshotDoesNotLeakMergedEntries(t *testing.T) {
 	}
 }
 
+func TestMergeDedupesLocalCopiesAndDurationMatches(t *testing.T) {
+	local := []media.Entry{
+		{ID: "loc1", Title: "花海", Artist: "周杰伦", Size: 100, Duration: 210.1, Kind: "audio", Path: "/a/花海.mp3"},
+		{ID: "loc2", Title: " 花海 ", Artist: "周杰伦", Size: 100, Duration: 210.1, Kind: "audio", Path: "/b/花海.mp3"},
+		{ID: "loc3", Title: "花海", Artist: "周杰伦", Size: 120, Duration: 210.8, Kind: "audio", Path: "/c/花海.mp3"},
+	}
+	s := &Server{o: Options{Cfg: &config.Config{}, Version: "test"}}
+	merged := s.mergePeerEntries(local)
+	if len(merged) != 1 {
+		t.Fatalf("本地同名同歌手同时长的副本应只留一条，实际 %d: %+v", len(merged), merged)
+	}
+	if merged[0].ID != "loc1" {
+		t.Fatalf("应优先保留第一条本地条目，实际 %+v", merged[0])
+	}
+}
+
 func TestMergePrefersLocalAndSkipsDuplicates(t *testing.T) {
 	local, remote := localAndRemote()
 	home, _ := peerServer(t, "s3cret", remote)
@@ -119,6 +135,18 @@ func TestMergePrefersLocalAndSkipsDuplicates(t *testing.T) {
 	}
 	if merged[1].Path != "" {
 		t.Fatalf("远端条目不该带本机路径: %q", merged[1].Path)
+	}
+}
+
+func TestMergeDedupesRemoteByDurationDespiteDifferentSize(t *testing.T) {
+	local := []media.Entry{{ID: "loc1", Title: "花海", Artist: "周杰伦", Size: 100, Duration: 210.2, Kind: "audio"}}
+	remote := []media.Entry{{ID: "bbb", Title: "花海", Artist: "周杰伦", Size: 999, Duration: 211.0, Kind: "audio"}}
+	home, _ := peerServer(t, "s3cret", remote)
+	defer home.Close()
+	s := serverWithPeer(t, "s3cret", home.URL)
+	merged := s.mergePeerEntries(local)
+	if len(merged) != 1 || merged[0].ID != "loc1" {
+		t.Fatalf("跨机同歌不同码率/字节数应按标题+歌手+时长去重，实际 %+v", merged)
 	}
 }
 

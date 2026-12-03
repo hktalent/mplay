@@ -34,11 +34,6 @@
 </header>
 
 <main id="main">
-  <!-- 需要访问令牌时的一条常驻提示：不再弹窗，填在「设置 → 访问与运行」 -->
-  <div class="auth-banner" id="auth-banner" hidden>
-    <span id="auth-banner-text">这个实例需要访问令牌才能使用。</span>
-    <button class="btn ghost" id="auth-banner-go" type="button">去填写</button>
-  </div>
   <!-- 曲库 -->
   <section class="view" id="view-library" hidden>
     <!-- v2.2.6：曲库页头、筛选、对端状态整块吸顶，滚动长列表时始终可见 -->
@@ -136,7 +131,6 @@
       <h2 id="lib-empty-title">曲库还是空的</h2>
       <p id="lib-empty-desc">在设置里添加媒体目录，或者直接把文件拖进来。</p>
       <div class="empty-actions">
-        <button class="btn" id="btn-empty-token" type="button" hidden>去填写访问令牌</button>
         <a class="btn" id="btn-empty-dir" href="#/settings">去添加目录</a>
         <button class="btn ghost" id="btn-open-files-2" type="button">打开本地文件夹</button>
       </div>
@@ -715,21 +709,21 @@
         <header class="card-head"><h2>访问与运行</h2></header>
         <div class="kv" id="server-kv"></div>
         <div class="field-row">
-          <label for="in-client-token">本机访问令牌（这台设备的浏览器保存，不上传）</label>
+          <label for="in-client-token">本机访问令牌（可选；只用于远程修改设置）</label>
           <div class="row">
-            <input id="in-client-token" type="password" placeholder="粘贴这个实例的访问令牌" spellcheck="false" autocomplete="off">
+            <input id="in-client-token" type="password" placeholder="留空即可听歌；修改设置时才需要" spellcheck="false" autocomplete="off">
             <button class="btn" id="btn-save-client-token" type="button">保存</button>
             <button class="btn ghost" id="btn-clear-client-token" type="button">清除</button>
           </div>
-          <p class="tiny" id="client-token-hint">填对后所有 /api 与 /media 请求都会带上它；换设备、换浏览器各填一次即可。</p>
+          <p class="tiny" id="client-token-hint">浏览曲库、播放歌曲始终不需要令牌；只有从远程修改配置等写操作才需要。换设备、换浏览器各填一次即可。</p>
         </div>
         <div class="field-row">
-          <label for="in-token">服务端访问令牌（公开部署时建议设置）</label>
+          <label for="in-token">服务端访问令牌（可选；远程写操作才校验）</label>
           <div class="row">
-            <input id="in-token" type="password" placeholder="留空表示不校验" spellcheck="false" autocomplete="off">
+            <input id="in-token" type="password" placeholder="留空表示远程只能读、不能改" spellcheck="false" autocomplete="off">
             <button class="btn" id="btn-save-token" type="button">保存</button>
           </div>
-          <p class="tiny">设置后，/api 与 /media 都要求 <code>X-Mplay-Token</code> 或 <code>?token=</code>。这一项改的是服务器配置；上面的「本机访问令牌」只影响当前浏览器。</p>
+          <p class="tiny">读曲库、封面和媒体流始终开放，不需要令牌；设置后只影响远程的写操作（修改配置、扫描等），本机操作不受影响。上面的「本机访问令牌」只影响当前浏览器。</p>
         </div>
         <div class="row end">
           <button class="btn ghost" id="btn-clear-files" type="button" hidden>清空本次打开的本地文件</button>

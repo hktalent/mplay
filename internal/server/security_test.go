@@ -10,9 +10,9 @@ import (
 	"github.com/hktalent/mplay/internal/media"
 )
 
-// 这些测试锁住 v1.4.1 收紧的两条规则：
-//  1. 没设访问令牌时，经反代/公网进来的请求一律 403（监听回环 + 反代对外是危险组合）；
-//  2. 写方法必须同源，挡住第三方网页借浏览器打本机接口。
+// 这些测试锁住 v2.3.0 的门禁边界：
+//  1. 读接口（曲库、封面、媒体流）默认开放，不因为没令牌/来自反代而 403；
+//  2. 写方法仍然需要本机直连或正确令牌，并且必须同源，挡住 CSRF。
 func testServer(t *testing.T, token string) *Server {
 	t.Helper()
 	dir := t.TempDir()
@@ -38,22 +38,24 @@ func do(s *Server, method, target string, hdr map[string]string, remote string) 
 	return rec
 }
 
-func TestNoTokenRejectsProxiedRequests(t *testing.T) {
+func TestReadsOpenWithoutToken(t *testing.T) {
 	s := testServer(t, "")
-	// 本机直连：放行
-	if rec := do(s, http.MethodGet, "/api/config", nil, "127.0.0.1:5000"); rec.Code != http.StatusOK {
-		t.Fatalf("本机直连应放行，实际 %d", rec.Code)
-	}
-	// 反代（RemoteAddr 看似回环，但带 X-Forwarded-For）：拒绝
-	for _, path := range []string{"/api/config", "/api/library", "/media/abc", "/cover/abc"} {
-		rec := do(s, http.MethodGet, path, map[string]string{"X-Forwarded-For": "203.0.113.9"}, "127.0.0.1:5000")
-		if rec.Code != http.StatusForbidden {
-			t.Fatalf("反代访问 %s 应 403，实际 %d", path, rec.Code)
+	// 本机、反代、公网三种来源都允许读曲库/媒体/封面。
+	for _, remote := range []string{"127.0.0.1:5000", "127.0.0.1:5000", "203.0.113.9:5000"} {
+		hdr := map[string]string{}
+		if remote == "127.0.0.1:5000" {
+			hdr["X-Forwarded-For"] = "203.0.113.9"
+		}
+		for _, path := range []string{"/api/config", "/api/library", "/media/abc", "/cover/abc"} {
+			rec := do(s, http.MethodGet, path, hdr, remote)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("%s 来源读 %s 应放行，实际 %d", remote, path, rec.Code)
+			}
 		}
 	}
-	// 公网直连（监听 0.0.0.0 的场景）：拒绝
-	if rec := do(s, http.MethodGet, "/api/config", nil, "203.0.113.9:5000"); rec.Code != http.StatusForbidden {
-		t.Fatalf("公网直连应 403，实际 %d", rec.Code)
+	// 远程写仍然要拒绝：没有令牌时不给公网改配置。
+	if rec := do(s, http.MethodPost, "/api/config", nil, "203.0.113.9:5000"); rec.Code != http.StatusForbidden {
+		t.Fatalf("公网无令牌写配置应 403，实际 %d", rec.Code)
 	}
 	// 健康检查保持开放，便于监控
 	if rec := do(s, http.MethodGet, "/api/health", nil, "203.0.113.9:5000"); rec.Code != http.StatusOK {
@@ -61,20 +63,25 @@ func TestNoTokenRejectsProxiedRequests(t *testing.T) {
 	}
 }
 
-func TestTokenRequiredEverywhere(t *testing.T) {
+func TestReadsOpenEvenWithTokenConfigured(t *testing.T) {
 	s := testServer(t, "s3cret")
-	if rec := do(s, http.MethodGet, "/api/library", nil, "127.0.0.1:5000"); rec.Code != http.StatusUnauthorized {
-		t.Fatalf("设了令牌后无令牌应 401，实际 %d", rec.Code)
+	// 浏览曲库、播放媒体不再强制令牌。
+	if rec := do(s, http.MethodGet, "/api/library", nil, "127.0.0.1:5000"); rec.Code != http.StatusOK {
+		t.Fatalf("设了令牌后匿名读曲库也应放行，实际 %d", rec.Code)
 	}
-	if rec := do(s, http.MethodGet, "/api/library", map[string]string{"X-Mplay-Token": "s3cret"}, "203.0.113.9:5000"); rec.Code != http.StatusOK {
-		t.Fatalf("带正确令牌应放行，实际 %d", rec.Code)
+	if rec := do(s, http.MethodGet, "/media/abc?token=wrong", nil, "203.0.113.9:5000"); rec.Code != http.StatusOK {
+		t.Fatalf("媒体读不应因为错误令牌被挡住，实际 %d", rec.Code)
 	}
-	// 令牌放 query 也要能过（媒体流/封面用这种方式）
-	if rec := do(s, http.MethodGet, "/media/abc?token=s3cret", nil, "203.0.113.9:5000"); rec.Code != http.StatusOK {
-		t.Fatalf("query token 应放行，实际 %d", rec.Code)
+	// 远程写需要正确令牌。
+	if rec := do(s, http.MethodPost, "/api/config", nil, "203.0.113.9:5000"); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("远程无令牌写应 401，实际 %d", rec.Code)
 	}
-	if rec := do(s, http.MethodGet, "/media/abc?token=wrong", nil, "203.0.113.9:5000"); rec.Code != http.StatusUnauthorized {
-		t.Fatalf("错误令牌应 401，实际 %d", rec.Code)
+	if rec := do(s, http.MethodPost, "/api/config", map[string]string{"X-Mplay-Token": "s3cret"}, "203.0.113.9:5000"); rec.Code != http.StatusOK {
+		t.Fatalf("远程带令牌写应放行，实际 %d", rec.Code)
+	}
+	// 本机写不强制令牌：桌面外壳直接保存配置的路径仍可用。
+	if rec := do(s, http.MethodPost, "/api/config", nil, "127.0.0.1:5000"); rec.Code != http.StatusOK {
+		t.Fatalf("本机写应放行，实际 %d", rec.Code)
 	}
 }
 

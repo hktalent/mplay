@@ -1,21 +1,20 @@
-// Package peer 管理「同一枚令牌的 mplay 实例」之间的在线池。
+// Package peer 管理 mplay 实例之间的在线池。
 //
 // 场景：家里那台机器跑着 mplay（有完整曲库），公网那台也跑着 mplay（只有一部分
-// 歌）。两台填同一枚访问令牌，公网实例的列表就是两边曲库的并集；点一首只有家里
-// 才有的歌，浏览器直接（或经本机反代）去家里取流。
+// 歌）。读接口默认开放，令牌不再是一致的必要条件：两台互相发现后，列表就是
+// 两边曲库的并集；点一首只有家里才有的歌，浏览器直接（或经本机反代）去家里取流。
 //
 // v1.8.0 起它还是一个「在线池」：每台把自己的 peers 名单随快照一起发出去，
 // 于是 A 配置了 B、B 配置了 C 时，A 也能看到 C（一跳扩散），界面上显示在线台数，
-// 任何能看到这些条目的人都能点播。共享是默认行为，可在设置里关掉（关掉后自己
-// 的快照不再带曲目，但仍能看/放别人的）。
+// 任何能看到这些条目的人都能点播。共享固定开启。
 //
 // 取舍：
 //   - 自己亲手写的地址（configured）与别人转告的地址（discovered）分开管：
 //     后者只接受 http/https、挡掉回环与链路本地地址、最多 32 台、10 分钟没
 //     再听到就淘汰。这样「共享」不至于把一台公网实例变成内网扫描器。
-//   - 拉取走 /api/peer/snapshot，复用同一枚令牌（X-Mplay-Token）。令牌不一致就
-//     401，这里标记为「令牌不一致」而不是默默显示空列表——不然用户会以为家里
-//     没歌。
+//   - 拉取走 /api/peer/snapshot；令牌只作为可选头带上，老实例若仍要求令牌
+//     才可能需要它。新实例对快照/媒体读默认匿名开放，不再因为两台令牌不同
+//     而互相看不见。
 //   - 远端条目用 p<实例 ID 前 8 位>-<原 ID> 指代。用 ID 而不是下标，是因为
 //     在线池有人进有人出，下标一变，前端排队里的那条就对不上了。
 package peer
@@ -403,9 +402,9 @@ func (p *Pool) fetch(ctx context.Context, base, token string) (*snapshot, error)
 	switch resp.StatusCode {
 	case http.StatusOK:
 	case http.StatusUnauthorized:
-		return nil, fmt.Errorf("访问令牌不一致（对端要求另一枚令牌）")
+		return nil, fmt.Errorf("对端拒绝访问（%d，可能仍要求访问令牌）", resp.StatusCode)
 	case http.StatusForbidden:
-		return nil, fmt.Errorf("对端未设置访问令牌，拒绝公网请求")
+		return nil, fmt.Errorf("对端拒绝访问（403，可能只允许本机读取）")
 	default:
 		return nil, fmt.Errorf("对端返回 %d", resp.StatusCode)
 	}
