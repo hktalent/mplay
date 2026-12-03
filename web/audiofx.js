@@ -13,12 +13,15 @@
 
   MPFX.boot = function (bridge) { B = bridge; };
 
-  const STYLES = ['neon', 'sand', 'scope', 'led', 'waterfall', 'radar', 'vu', 'lissajous', 'ripples', 'speaker', 'bars', 'mirror', 'dots', 'bands3'];
+  const STYLES = ['wspark', 'wwater', 'worb', 'wfog', 'wbloomsel', 'wbloom', 'wlinks', 'neon', 'sand', 'scope', 'led', 'waterfall', 'radar', 'vu', 'lissajous', 'ripples', 'speaker', 'bars', 'mirror', 'dots', 'bands3'];
   const STYLE_LABEL = {
     neon: '霓虹光晕', scope: '示波器（波形）', led: 'LED 峰值', waterfall: '频谱瀑布',
     radar: '雷达扫描', vu: 'VU 指针表', lissajous: '李萨如', ripples: '涟漪',
     speaker: '双音箱（一拖二）', bars: '竖条', mirror: '镜像', dots: '圆点', bands3: '三段',
-    sand: '沙盘（克拉尼沙纹）'
+    sand: '沙盘（克拉尼沙纹）',
+    wspark: '节奏跳舞 1 · 霓虹舞台', wwater: '节奏跳舞 2 · 水光舞台',
+    worb: '酷波球（流体球）', wfog: '节奏云雾（体积雾）',
+    wbloomsel: '选择性辉光', wbloom: '电影泛光', wlinks: '粒子链（连动星链）'
   };
   const EQ_PRESETS = {
     '平坦': { low: 0, mid: 0, high: 0 },

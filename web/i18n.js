@@ -763,6 +763,21 @@
     ["返回上一级", "Back"],
     ["回到进入播放页前的界面", "Back to the previous screen"],
     ["正在播放", "Now playing"],
+    ["WebGL 3D · 音频驱动", "WebGL 3D · audio-reactive"],
+    ["WebGL 3D 频谱", "WebGL 3D spectrum"],
+    ["Canvas 频谱", "Canvas spectrum"],
+    ["节奏跳舞 1 · 霓虹舞台", "Beat Dance 1 · neon stage"],
+    ["节奏跳舞 2 · 水光舞台", "Beat Dance 2 · water stage"],
+    ["酷波球 · 流体球", "Fluid Orb"],
+    ["节奏云雾 · 体积雾", "Beat Fog · volumetric"],
+    ["选择性辉光", "Selective bloom"],
+    ["电影泛光", "Cinematic bloom"],
+    ["粒子链 · 连动星链", "Particle Links"],
+    ["节奏跳舞 1", "Beat Dance 1"],
+    ["节奏跳舞 2", "Beat Dance 2"],
+    ["酷波球（流体球）", "Fluid Orb"],
+    ["节奏云雾（体积雾）", "Beat Fog (volumetric)"],
+    ["粒子链（连动星链）", "Particle Links"],
 
   ];
 

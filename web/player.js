@@ -281,7 +281,7 @@
     this.n = this.style === 'bands3' ? 3 : n;
     this.bars = [];
     this.el.hidden = true;
-    this.el.className = this.el.className.replace(/\s*viz-(bars|mirror|dots|bands3|sand)/g, '') + ' viz-' + this.style;
+    this.el.className = this.el.className.replace(/\s*viz-(bars|mirror|dots|bands3|sand|webgl|wspark|wwater|worb|wfog|wbloomsel|wbloom|wlinks)/g, '') + ' viz-' + this.style;
     const frag = document.createDocumentFragment();
     const labels = ['低', '中', '高'];
     for (let i = 0; i < this.n; i++) {
@@ -306,7 +306,7 @@
     this.style = style;
     this.n = style === 'bands3' ? 3 : n;
     this.bars = [];
-    el.className = el.className.replace(/\s*viz-(bars|mirror|dots|bands3|sand)/g, '') + ' viz-' + style;
+    el.className = el.className.replace(/\s*viz-(bars|mirror|dots|bands3|sand|webgl|wspark|wwater|worb|wfog|wbloomsel|wbloom|wlinks)/g, '') + ' viz-' + style;
     const labels = ['低', '中', '高'];
     for (let i = 0; i < this.n; i++) {
       const b = document.createElement('i');
@@ -393,7 +393,7 @@
     this.t0 = 0;
     el.hidden = true;
     el.innerHTML = '';
-    el.className = el.className.replace(/\s*viz-(bars|mirror|dots|bands3|neon|sand)/g, '') + ' viz-neon';
+    el.className = el.className.replace(/\s*viz-(bars|mirror|dots|bands3|neon|sand|webgl|wspark|wwater|worb|wfog|wbloomsel|wbloom|wlinks)/g, '') + ' viz-neon';
     const cv = document.createElement('canvas');
     cv.className = 'viz-canvas';
     el.appendChild(cv);
@@ -656,7 +656,7 @@
     this.peaks = new Array(16).fill(0);
     this.sweep = 0;
     el.hidden = true;
-    el.className = el.className.replace(/\s*viz-(bars|mirror|dots|bands3|neon|sand)/g, '') + ' viz-glow viz-' + this.style;
+    el.className = el.className.replace(/\s*viz-(bars|mirror|dots|bands3|neon|sand|webgl|wspark|wwater|worb|wfog|wbloomsel|wbloom|wlinks)/g, '') + ' viz-glow viz-' + this.style;
     const cv = document.createElement('canvas');
     cv.className = 'viz-canvas';
     el.innerHTML = '';
@@ -1260,7 +1260,7 @@
     this.gy = new Float32Array(cell);
     this.fieldPeak = 1;
     el.hidden = true;
-    el.className = el.className.replace(/\s*viz-(bars|mirror|dots|bands3|neon|glow|sand|scope|led|waterfall|radar|vu|lissajous|ripples|speaker)/g, '') + ' viz-sand';
+    el.className = el.className.replace(/\s*viz-(bars|mirror|dots|bands3|neon|glow|sand|scope|led|waterfall|radar|vu|lissajous|ripples|speaker|webgl|wspark|wwater|worb|wfog|wbloomsel|wbloom|wlinks)/g, '') + ' viz-sand';
     const cv = document.createElement('canvas');
     cv.className = 'viz-canvas';
     el.innerHTML = '';
@@ -1687,8 +1687,13 @@
     const main = this.slots.main;
     if (main) {
       let r;
+      const glStyles = global.MPWebGLViz ? global.MPWebGLViz.STYLES : [];
       if (style === 'neon') r = new Neon(main, VIZ_N);
       else if (style === 'sand') r = new Sand(main, VIZ_N);
+      else if (glStyles.indexOf(style) >= 0) {
+        r = new global.MPWebGLViz(main, VIZ_N, style);
+        if (r.failed) { main.innerHTML = ''; r = new Neon(main, VIZ_N); }
+      }
       else if (style === 'scope' || style === 'led' || style === 'waterfall' || style === 'radar' || style === 'speaker' ||
         style === 'vu' || style === 'lissajous' || style === 'ripples') r = new Phosphor(main, VIZ_N, style);
       else r = new Bars(main, VIZ_N, style);
@@ -1699,6 +1704,9 @@
       const r = new Bars(this.slots.mini, 12, style === 'bands3' ? 'bands3' : 'bars');
       this.bars.push(r);
     }
+    const stage = global.document && global.document.getElementById('stage');
+    const glStyles = global.MPWebGLViz ? global.MPWebGLViz.STYLES : [];
+    if (stage) stage.classList.toggle('viz-3d-on', glStyles.indexOf(style) >= 0);
   };
 
   Spectrum.prototype.setColor = function (name) {
