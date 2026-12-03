@@ -69,6 +69,6 @@ func shellQuote(s string) string {
 
 // scheduleWindows 只存在于 Windows 构建；这里给出同名桩，保证 runtime 分支在
 // 其它平台上也能编译（实际永远不会走到）。
-func (m *Manager) scheduleWindows(exe, newBin string) error {
+func (m *Manager) scheduleWindows(exe, newBin string, relaunch bool) error {
 	return fmt.Errorf("Windows 自更新分支不适用于 %s", "unix")
 }

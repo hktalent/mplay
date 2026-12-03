@@ -169,7 +169,7 @@ cd /Users/51pwn/MyWork/mplay
 - urlbox 查找顺序：`MPLAY_URLBOX` → PATH → 二进制同目录 → `~/MyWork/urlbox/target/release` → `/usr/local/bin`、`/opt/homebrew/bin`
 - 找不到 urlbox 会自动退回系统浏览器打开，不会启动失败
 - 桌面多出三个能力：**在文件夹中显示**、**用系统播放器打开**、系统级全屏
-- 桌面版支持**自更新**：设置页「版本更新」会查 GitHub 最新 Release，一键下载对应平台包、校验 `SHA256SUMS`、覆盖自身并自动重启（只换 mplay 本体，曲库/配置/缓存不动）。服务端与容器版不启用，避免远程覆盖进程。
+- 桌面版支持**自更新**：启动约 20 秒后、之后每 6 小时查一次 GitHub 最新 Release，在后台下载对应平台包、校验 `SHA256SUMS`，并用下载包里的 `mplay -version` 二次确认版本后才接受。设置页「版本更新」会显示「已下载 / 可重启安装」：可以立即重启更新，也可以下次关闭 app 时静默覆盖。只换 mplay 本体，曲库/配置/缓存不动；服务端与容器版不启用，`POST /api/update` 只允许本机回环，避免远程覆盖进程。
 
 ### 三平台打包
 

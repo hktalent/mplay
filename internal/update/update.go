@@ -40,6 +40,9 @@ import (
 // DefaultRepo 是发布源；留成变量方便 fork 后改。
 var DefaultRepo = "hktalent/mplay"
 
+// APIBase 默认是 GitHub API；桌面版可用 MPLAY_UPDATE_API 指到自建镜像/测试服。
+var APIBase = "https://api.github.com"
+
 // Release 是一次查询到的上游版本。
 type Release struct {
 	Repo        string    `json:"repo"`
@@ -59,16 +62,19 @@ type Asset struct {
 
 // Status 是给前端的快照。
 type Status struct {
-	Enabled     bool   `json:"enabled"`
-	Current     string `json:"current"`
-	Latest      string `json:"latest,omitempty"`
-	HasUpdate   bool   `json:"hasUpdate"`
-	Notes       string `json:"notes,omitempty"`
-	PublishedAt string `json:"publishedAt,omitempty"`
-	Asset       string `json:"asset,omitempty"`
-	Size        int64  `json:"size,omitempty"`
-	CheckedAt   string `json:"checkedAt,omitempty"`
-	Error       string `json:"error,omitempty"`
+	Enabled      bool   `json:"enabled"`
+	Current      string `json:"current"`
+	Latest       string `json:"latest,omitempty"`
+	HasUpdate    bool   `json:"hasUpdate"`
+	Notes        string `json:"notes,omitempty"`
+	PublishedAt  string `json:"publishedAt,omitempty"`
+	Asset        string `json:"asset,omitempty"`
+	Size         int64  `json:"size,omitempty"`
+	CheckedAt    string `json:"checkedAt,omitempty"`
+	Ready        bool   `json:"ready,omitempty"`
+	ReadyVersion string `json:"readyVersion,omitempty"`
+	Downloading  bool   `json:"downloading,omitempty"`
+	Error        string `json:"error,omitempty"`
 }
 
 // Manager 缓存一次查询结果（10 分钟），避免每次打开设置都打 GitHub。
@@ -78,9 +84,21 @@ type Manager struct {
 	Enabled  bool
 	CacheDir string
 
-	mu       sync.Mutex
-	cached   *Release
-	cachedAt time.Time
+	mu          sync.Mutex
+	cached      *Release
+	cachedAt    time.Time
+	ready       *prepared
+	downloading bool
+	applied     bool
+	prepareMu   sync.Mutex
+}
+
+// prepared 是已经下载、解包并通过版本校验、等待覆盖的新二进制。
+type prepared struct {
+	Version string
+	Asset   string
+	Archive string
+	NewBin  string
 }
 
 // New 创建 Manager；enabled=false 时所有接口只回报「不支持」。
@@ -134,12 +152,12 @@ func getJSON(ctx context.Context, url string, v any) error {
 // Latest 查最新正式 release（跳过 draft / prerelease）。
 func Latest(ctx context.Context, repo string) (*Release, error) {
 	var r ghRelease
-	url := "https://api.github.com/repos/" + repo + "/releases/latest"
+	url := strings.TrimRight(APIBase, "/") + "/repos/" + repo + "/releases/latest"
 	if err := getJSON(ctx, url, &r); err != nil {
 		// latest 接口会跳过草稿；如果上游只发了预发布，这个接口会 404，
 		// 再退回列表接口取第一个非草稿。
 		var list []ghRelease
-		if err2 := getJSON(ctx, "https://api.github.com/repos/"+repo+"/releases?per_page=10", &list); err2 != nil {
+		if err2 := getJSON(ctx, strings.TrimRight(APIBase, "/")+"/repos/"+repo+"/releases?per_page=10", &list); err2 != nil {
 			return nil, err
 		}
 		for i := range list {
@@ -302,7 +320,7 @@ func (m *Manager) Check(ctx context.Context, refresh bool) (*Status, error) {
 	if !refresh && m.cached != nil && time.Since(m.cachedAt) < 10*time.Minute {
 		st := statusOf(m.Current, m.cached)
 		m.mu.Unlock()
-		return st, nil
+		return m.decorate(st), nil
 	}
 	m.mu.Unlock()
 
@@ -314,24 +332,102 @@ func (m *Manager) Check(ctx context.Context, refresh bool) (*Status, error) {
 	m.cached = rel
 	m.cachedAt = time.Now()
 	m.mu.Unlock()
-	return statusOf(m.Current, rel), nil
+	return m.decorate(statusOf(m.Current, rel)), nil
 }
 
 func statusOf(current string, rel *Release) *Status {
+	actual := releaseVersion(rel)
+	latest := actual
+	// 不把比当前更旧的版本显示成「最新」：上游 tag 打错时会出现
+	// v3.0.0 的包实际是 2.3.6，这里直接按当前版本兜底，避免界面误导。
+	if CompareVersions(latest, current) < 0 {
+		latest = current
+	}
 	st := &Status{
 		Enabled:     true,
 		Current:     current,
-		Latest:      rel.Version,
-		HasUpdate:   CompareVersions(rel.Version, current) > 0,
+		Latest:      latest,
+		HasUpdate:   CompareVersions(latest, current) > 0,
 		Notes:       trimNotes(rel.Notes),
 		PublishedAt: rel.PublishedAt.Format("2006-01-02"),
 		CheckedAt:   time.Now().Format(time.RFC3339),
+	}
+	if actual != rel.Version {
+		st.Notes = "上游 tag " + rel.Tag + " 宣告 v" + rel.Version + "，但发布说明实际是 v" + actual + "；已按实际版本判断。\n" + st.Notes
 	}
 	if a := PickAsset(rel, runtime.GOOS, runtime.GOARCH); a != nil {
 		st.Asset = a.Name
 		st.Size = a.Size
 	}
 	return st
+}
+
+// releaseVersion 优先采信 release notes 的第一行版本号。
+// 上游偶尔会打错 tag（例如 v3.0.0 里装的是 2.3.6），只看 tag 会把用户降级；
+// 真正的二进制版本还会在下载后执行 -version 再校验一次。
+func releaseVersion(rel *Release) string {
+	if rel == nil {
+		return ""
+	}
+	for _, line := range strings.Split(rel.Notes, "\n") {
+		line = strings.TrimSpace(strings.TrimPrefix(line, "\ufeff"))
+		if strings.HasPrefix(line, "## v") {
+			v := strings.TrimSpace(strings.TrimPrefix(line, "## v"))
+			for i, r := range v {
+				if !(r >= '0' && r <= '9') && r != '.' {
+					v = v[:i]
+					break
+				}
+			}
+			if v != "" && CompareVersions(v, rel.Version) != 0 {
+				return v
+			}
+			break
+		}
+	}
+	return rel.Version
+}
+
+func (m *Manager) decorate(st *Status) *Status {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.downloading {
+		st.Downloading = true
+	}
+	if m.ready != nil {
+		st.Ready = true
+		st.ReadyVersion = m.ready.Version
+	}
+	return st
+}
+
+// Start 起一个低频后台检查：启动 20 秒后查一次，之后每 6 小时查一次；
+// 发现新版本就在后台下载并校验，用户点「重启并更新」时不用再等下载。
+func (m *Manager) Start(ctx context.Context) {
+	if !m.Enabled {
+		return
+	}
+	go func() {
+		timer := time.NewTimer(20 * time.Second)
+		defer timer.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-timer.C:
+				m.autoCheck(ctx)
+				timer.Reset(6 * time.Hour)
+			}
+		}
+	}()
+}
+
+func (m *Manager) autoCheck(ctx context.Context) {
+	st, err := m.Check(ctx, false)
+	if err != nil || st == nil || !st.HasUpdate {
+		return
+	}
+	_, _ = m.Prepare(ctx)
 }
 
 func trimNotes(s string) string {
@@ -532,13 +628,16 @@ func writeExec(dest string, r io.Reader) error {
 
 // ---------- 应用更新 ----------
 
-// Apply 下载最新包、校验、解出二进制、覆盖当前可执行文件，然后（后台）重启。
-// 调用方应在返回成功后尽快让进程退出（本函数会自己安排重启脚本）。
-func (m *Manager) Apply(ctx context.Context) (*Status, error) {
+// Prepare 下载最新包、校验、解包并验证包内二进制真实版本，成功后停在 ready 状态。
+// 重复调用是幂等的；自动检查和用户点击共用同一条路径。
+func (m *Manager) Prepare(ctx context.Context) (*Status, error) {
 	if !m.Enabled {
 		return &Status{Enabled: false, Current: m.Current}, errors.New("当前运行方式不支持自更新")
 	}
-	st, err := m.Check(ctx, true)
+	m.prepareMu.Lock()
+	defer m.prepareMu.Unlock()
+
+	st, err := m.Check(ctx, false)
 	if err != nil {
 		return st, err
 	}
@@ -546,12 +645,27 @@ func (m *Manager) Apply(ctx context.Context) (*Status, error) {
 		return st, errors.New("已经是最新版本")
 	}
 	rel := m.currentRelease()
+	if rel == nil {
+		return st, errors.New("没有可用的发布信息")
+	}
+	m.mu.Lock()
+	if m.ready != nil && CompareVersions(m.ready.Version, st.Latest) >= 0 {
+		m.mu.Unlock()
+		return m.decorate(st), nil
+	}
+	m.downloading = true
+	m.mu.Unlock()
+	defer func() {
+		m.mu.Lock()
+		m.downloading = false
+		m.mu.Unlock()
+	}()
+
 	asset := PickAsset(rel, runtime.GOOS, runtime.GOARCH)
 	if asset == nil {
 		return st, fmt.Errorf("上游 release 里没有当前平台（%s/%s）的桌面包", runtime.GOOS, runtime.GOARCH)
 	}
-
-	dir := filepath.Join(m.CacheDir, "update", rel.Version)
+	dir := filepath.Join(m.CacheDir, "update", st.Latest)
 	archive := filepath.Join(dir, asset.Name)
 	if err := m.download(ctx, asset.URL, archive, asset.Size); err != nil {
 		return st, err
@@ -566,11 +680,81 @@ func (m *Manager) Apply(ctx context.Context) (*Status, error) {
 	if err := extractBinary(archive, newBin, runtime.GOOS); err != nil {
 		return st, err
 	}
-	if err := m.replaceSelf(newBin); err != nil {
+	actual, err := probeVersion(newBin)
+	if err != nil {
+		return st, fmt.Errorf("无法校验下载包版本，已拒绝覆盖: %w", err)
+	}
+	if CompareVersions(actual, m.Current) <= 0 {
+		return st, fmt.Errorf("发布包实际版本 v%s 不高于当前 v%s，已拒绝覆盖（上游可能打错了 tag）", actual, m.Current)
+	}
+	if CompareVersions(actual, st.Latest) < 0 {
+		return st, fmt.Errorf("发布包实际版本 v%s 低于 tag v%s，已拒绝覆盖", actual, st.Latest)
+	}
+	m.mu.Lock()
+	m.ready = &prepared{Version: actual, Asset: asset.Name, Archive: archive, NewBin: newBin}
+	m.mu.Unlock()
+	st.Latest = actual
+	st.Ready = true
+	st.ReadyVersion = actual
+	return st, nil
+}
+
+// probeVersion 执行新二进制的 -version，确认 release 里真正装的是哪个版本。
+func probeVersion(bin string) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, bin, "-version")
+	cmd.Env = append(os.Environ(), "MPLAY_UPDATE_SKIP_CHECK=1")
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return "", fmt.Errorf("执行 %s -version 失败: %v (%s)", filepath.Base(bin), err, strings.TrimSpace(string(out)))
+	}
+	fields := strings.Fields(strings.TrimSpace(string(out)))
+	if len(fields) >= 2 && fields[0] == "mplay" {
+		return strings.TrimPrefix(fields[1], "v"), nil
+	}
+	return "", fmt.Errorf("无法解析版本输出: %q", strings.TrimSpace(string(out)))
+}
+
+// Apply 准备新版本、覆盖当前可执行文件，然后（后台）重启。
+func (m *Manager) Apply(ctx context.Context) (*Status, error) {
+	if !m.Enabled {
+		return &Status{Enabled: false, Current: m.Current}, errors.New("当前运行方式不支持自更新")
+	}
+	st, err := m.Prepare(ctx)
+	if err != nil {
 		return st, err
 	}
-	st.Notes = "已更新到 v" + rel.Version + "，正在重启…"
+	m.mu.Lock()
+	ready := m.ready
+	m.mu.Unlock()
+	if ready == nil {
+		return st, errors.New("新版本尚未准备好")
+	}
+	if err := m.replaceSelf(ready.NewBin, ready.Version, true); err != nil {
+		return st, err
+	}
+	m.mu.Lock()
+	m.applied = true
+	m.mu.Unlock()
+	st.Notes = "已更新到 v" + ready.Version + "，正在重启…"
 	return st, nil
+}
+
+// InstallOnExit 在用户正常关闭窗口/退出时，把后台已下载好的版本直接覆盖，
+// 不强行拉起新窗口；下次打开就是新版本。失败不影响退出。
+func (m *Manager) InstallOnExit() error {
+	if !m.Enabled {
+		return nil
+	}
+	m.mu.Lock()
+	ready := m.ready
+	applied := m.applied
+	m.mu.Unlock()
+	if ready == nil || applied {
+		return nil
+	}
+	return m.replaceSelf(ready.NewBin, ready.Version, false)
 }
 
 func selfPath() (string, error) {
@@ -584,15 +768,15 @@ func selfPath() (string, error) {
 	return exe, nil
 }
 
-// replaceSelf 把新二进制放到当前可执行文件的位置，并安排重启。
-func (m *Manager) replaceSelf(newBin string) error {
+// replaceSelf 把新二进制放到当前可执行文件的位置；relaunch=true 时安排自动重启。
+func (m *Manager) replaceSelf(newBin, version string, relaunch bool) error {
 	exe, err := selfPath()
 	if err != nil {
 		return err
 	}
 	if runtime.GOOS == "windows" {
 		// Windows 不允许覆盖正在运行的同名文件：交给重启脚本在进程退出后再 copy
-		return m.scheduleWindows(exe, newBin)
+		return m.scheduleWindows(exe, newBin, relaunch)
 	}
 	backup := exe + ".old"
 	_ = os.Remove(backup)
@@ -604,10 +788,32 @@ func (m *Manager) replaceSelf(newBin string) error {
 		_ = os.Rename(backup, exe)
 		return fmt.Errorf("写入新版本失败: %w", err)
 	}
+	_ = os.Remove(backup)
 	if runtime.GOOS == "darwin" {
+		updateAppVersion(exe, version)
 		resignApp(exe)
 	}
+	if !relaunch {
+		return nil
+	}
 	return m.scheduleUnix(exe)
+}
+
+// updateAppVersion 同步 Info.plist，Finder 里显示的版本号才不会停在旧版。
+func updateAppVersion(exe, version string) {
+	idx := strings.Index(filepath.ToSlash(exe), ".app/Contents/MacOS/")
+	if idx < 0 || version == "" {
+		return
+	}
+	appDir := filepath.ToSlash(exe)[:idx+len(".app")]
+	plist := filepath.Join(appDir, "Contents", "Info.plist")
+	if _, err := os.Stat(plist); err != nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	_ = exec.CommandContext(ctx, "/usr/libexec/PlistBuddy", "-c", "Set :CFBundleShortVersionString "+version, plist).Run()
+	_ = exec.CommandContext(ctx, "/usr/libexec/PlistBuddy", "-c", "Set :CFBundleVersion "+version, plist).Run()
 }
 
 // resignApp 覆盖 .app 里的二进制后重签，否则 macOS 会认为签名失效。

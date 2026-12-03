@@ -31,7 +31,7 @@ func (s *Server) handleUpdateApply(w http.ResponseWriter, r *http.Request) {
 		errJSON(w, http.StatusForbidden, errors.New("当前运行方式不支持自动更新"), "")
 		return
 	}
-	if !s.o.Desktop {
+	if !s.o.Desktop || !isLocal(r) {
 		errJSON(w, http.StatusForbidden, errors.New("为避免远程覆盖，自动更新只允许在桌面版本机操作"), "")
 		return
 	}

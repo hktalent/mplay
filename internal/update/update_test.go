@@ -6,6 +6,8 @@ import (
 	"compress/gzip"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
 )
 
@@ -105,5 +107,45 @@ func TestExtractBinaryTarGz(t *testing.T) {
 	b, _ := os.ReadFile(out)
 	if string(b) != "binary" {
 		t.Fatalf("content = %q", b)
+	}
+}
+
+func TestReleaseVersionUsesNotesOverTag(t *testing.T) {
+	rel := &Release{Version: "3.0.0", Tag: "v3.0.0", Notes: "\ufeff## v2.3.6 · 刷新后保留歌曲来源路径\n\n- x"}
+	if got := releaseVersion(rel); got != "2.3.6" {
+		t.Fatalf("releaseVersion = %q, want 2.3.6（BOM 也要能识别）", got)
+	}
+	rel.Notes = "## v3.0.0 · 标题"
+	if got := releaseVersion(rel); got != "3.0.0" {
+		t.Fatalf("tag 与 notes 一致时 = %q, want 3.0.0", got)
+	}
+}
+
+func TestProbeVersionRejectsOlderBinary(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell stub 只适用于 Unix")
+	}
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "mplay")
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\necho 'mplay 2.3.6'\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	v, err := probeVersion(bin)
+	if err != nil {
+		t.Fatalf("probeVersion: %v", err)
+	}
+	if CompareVersions(v, "3.0.1") >= 0 {
+		t.Fatalf("probe 出 %q 不应 >= 3.0.1", v)
+	}
+}
+
+func TestStatusDoesNotAdvertiseOlderLatest(t *testing.T) {
+	rel := &Release{Version: "3.0.0", Tag: "v3.0.0", Notes: "## v2.3.6 · old", Assets: []Asset{{Name: "mplay-desktop-3.0.0-macos-universal.zip"}}}
+	st := statusOf("3.0.2", rel)
+	if st.Latest != "3.0.2" || st.HasUpdate {
+		t.Fatalf("latest=%q hasUpdate=%v，不应显示比当前旧的版本", st.Latest, st.HasUpdate)
+	}
+	if !strings.Contains(st.Notes, "发布说明实际是 v2.3.6") {
+		t.Fatalf("notes 应保留 tag 不一致提示: %q", st.Notes)
 	}
 }

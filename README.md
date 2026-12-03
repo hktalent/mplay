@@ -170,7 +170,7 @@ Server deployment (public-facing):
 - urlbox lookup order: `MPLAY_URLBOX` → PATH → next to the binary → `~/MyWork/urlbox/target/release` → `/usr/local/bin`, `/opt/homebrew/bin`
 - If urlbox is missing it falls back to the system browser instead of failing to start
 - Desktop adds three abilities: **reveal in Finder/Explorer**, **open in the system player**, and system-level fullscreen
-- Desktop builds can **self-update**: Settings → Version updates checks the latest GitHub release, downloads the right platform package, verifies `SHA256SUMS`, replaces the binary and restarts automatically (only the mplay binary changes; library, config and cache are untouched). Server/container builds are excluded so a remote request can never overwrite a running process.
+- Desktop builds can **self-update**: ~20 seconds after launch, and every 6 hours, mplay checks the latest GitHub release, downloads the right platform package in the background, verifies `SHA256SUMS`, and probes the downloaded `mplay -version` before accepting it. Settings → Version updates shows when it is ready: restart now, or let it install silently when you quit. Only the mplay binary changes; library, config and cache are untouched. Server/container builds are excluded, and `POST /api/update` is loopback-only, so a remote request can never overwrite a running process.
 
 ### Packaging for three platforms
 

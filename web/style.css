@@ -235,6 +235,13 @@ h1 { margin: 0; font-size: clamp(24px, 2.4vw, 30px); letter-spacing: -0.02em; fo
   color: var(--accent); border-color: rgba(var(--accent-rgb), 0.45);
   background: var(--accent-soft);
 }
+.update-chip {
+  cursor: pointer;
+  color: var(--accent);
+  border-color: rgba(var(--accent-rgb), 0.5);
+  background: var(--accent-soft);
+}
+.update-chip:hover { transform: translateY(-1px); }
 .toolbar-right { display: flex; gap: 8px; align-items: center; }
 
 /* 曲库工具栏里的搜索框：比顶栏那个小一号，输入即筛当前列表 */

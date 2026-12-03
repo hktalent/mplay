@@ -36,7 +36,7 @@ import (
 )
 
 // version 可在构建时用 -ldflags "-X main.version=..." 覆盖。
-var version = "3.0.1"
+var version = "3.0.2"
 
 type stringList []string
 
@@ -138,6 +138,9 @@ func main() {
 	if v := strings.TrimSpace(os.Getenv("MPLAY_UPDATE_REPO")); v != "" {
 		updRepo = v
 	}
+	if v := strings.TrimSpace(os.Getenv("MPLAY_UPDATE_API")); v != "" {
+		update.APIBase = v
+	}
 	desktopModeOn := *desktopMode || config.IsDesktop()
 	opts.Upd = update.New(updRepo, version, cacheDir, desktopModeOn)
 	// 老版本把酷狗返回的「纯音乐，请欣赏」当成歌词存了下来，启动时先清一遍，
@@ -169,6 +172,9 @@ func main() {
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	if opts.Upd != nil {
+		opts.Upd.Start(ctx)
+	}
 	// 对端曲库后台刷新：启动先拉一遍，之后每 45 秒一次；ctx 结束自动停。
 	peers.Start(ctx, 45*time.Second)
 	if _, portStr, e := net.SplitHostPort(actualAddr); e == nil {
@@ -240,6 +246,12 @@ func main() {
 	_ = httpSrv.Shutdown(shutdownCtx)
 	srv.Close()
 	searchCache.Close() // 退出前把搜索结果刷盘
+	// 后台已经下载并校验好的更新，在正常退出时静默覆盖，下次启动即生效。
+	if opts.Upd != nil {
+		if err := opts.Upd.InstallOnExit(); err != nil {
+			log.Printf("[mplay] 退出时安装更新失败: %v", err)
+		}
+	}
 	log.Printf("[mplay] 已退出")
 }
 

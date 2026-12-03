@@ -1,3 +1,15 @@
+## v3.0.2 · 自动更新：后台预下载 + 退出静默安装
+
+- **自动发现**：桌面版启动 20 秒后后台检查一次最新 Release，之后每 6 小时一次；有新版本立即在后台下载、校验、解包，不打断当前播放。
+- **更新提示**：顶栏新增「新版本 vX · 重启安装」徽标，设置页同步显示「已下载 / 后台下载中 / 上次检查」。下载完成后按钮变成「重启并更新」，无需再等下载。
+- **两种安装时机**：点「重启并更新」立即覆盖并拉起新进程；什么都不点，正常关闭窗口/退出时也会静默覆盖，下次打开就是新版本。曲库、配置、缓存不动。
+- **拒绝错误 Release**：不再只看 `tag_name`，优先读 Release notes 第一行 `## vX`。上游 `v3.0.0` 的 tag 实际指向 2.3.6 的代码、notes 也写着 `## v2.3.6`，现在会按 2.3.6 判断并明确提示「tag 与发布说明不一致」，不会把 3.0.x 用户降级。BOM 开头的 notes 也能识别。
+- **下载后再验一次**：覆盖前执行下载包里 `mplay -version`，实际版本必须高于当前版本、且不低于 notes 版本，否则拒绝覆盖。
+- **只允许本机触发**：`POST /api/update` 除桌面版外还要求请求来自回环地址；带 token 的远程请求也一律 403，避免远程覆盖主机上的 App。
+- **macOS 签名**：覆盖 `MPlay.app/Contents/MacOS/mplay` 后同步更新 `Info.plist` 的 `CFBundleShortVersionString/CFBundleVersion`，再执行 `codesign --force --deep --sign -`；实测更新到 3.0.3 后 `codesign --verify --deep --strict` 通过。
+- **Windows**：运行中的 exe 不能覆盖，仍走 `.cmd` 等 PID 消失后 `copy /Y`；退出安装不强行拉起新窗口，重启安装才 `start`。
+- `MPLAY_UPDATE_REPO` 可指定 fork 的发布仓库，`MPLAY_UPDATE_API` 可指向自建镜像/测试服。
+
 ## v3.0.1 · 桌面版自动更新
 
 - 桌面版新增「设置 → 版本更新」：自动向 GitHub 查询最新 Release，显示当前 / 最新版本与更新说明。

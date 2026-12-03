@@ -2752,7 +2752,11 @@
   function upRender(st) {
     const card = $('card-update');
     if (!card || !st) return;
-    if (!st.enabled) { card.hidden = true; return; }
+    if (!st.enabled) {
+      card.hidden = true;
+      if ($('update-chip')) $('update-chip').hidden = true;
+      return;
+    }
     UP.st = st;
     card.hidden = false;
     $('up-current').textContent = 'v' + (st.current || '—');
@@ -2760,12 +2764,25 @@
     $('up-checked').textContent = upWhen(st.checkedAt);
     const note = $('up-note');
     if (st.error) note.textContent = T('检查失败：') + st.error;
+    else if (st.ready) note.textContent = T('新版本 v') + (st.readyVersion || st.latest) + T(' 已下载并校验，重启 app 即可安装；曲库和设置不会动。');
+    else if (st.downloading) note.textContent = T('后台正在下载并校验新版本，完成后可一键重启更新。');
     else if (st.hasUpdate) note.textContent = T('可以更新：') + 'v' + (st.current || '') + ' → v' + st.latest + (st.size ? '（' + fmtSize(st.size) + '）' : '');
     else if (st.latest) note.textContent = T('已是最新版本。');
     const apply = $('btn-up-apply');
     if (apply) {
       apply.hidden = !st.hasUpdate || UP.busy;
       apply.disabled = UP.busy;
+      apply.textContent = st.ready ? T('重启并更新') : T('下载并更新');
+    }
+    const chip = $('update-chip');
+    if (chip) {
+      const ver = st.ready ? st.readyVersion : st.latest;
+      if (st.ready || st.hasUpdate) {
+        chip.hidden = false;
+        chip.textContent = T('新版本 v') + (ver || '') + T(st.ready ? ' · 重启安装' : ' · 查看');
+      } else {
+        chip.hidden = true;
+      }
     }
     const notes = $('up-notes');
     if (notes) {
@@ -2775,10 +2792,21 @@
     }
   }
 
+  let upPollTimer = 0;
+  function upPoll(st) {
+    clearTimeout(upPollTimer);
+    // 后台下载/自动检查是异步的，页面开着时每 4 秒拉一次快照，直到 ready。
+    if (!st || !st.hasUpdate || st.ready || !S.desktop) return;
+    upPollTimer = setTimeout(function () {
+      upCheck(false, true);
+    }, 4000);
+  }
+
   async function upCheck(refresh, silent) {
     try {
       const st = await api('/api/update' + (refresh ? '?refresh=1' : ''));
       upRender(st);
+      upPoll(st);
       if (st && st.hasUpdate && !silent && !UP.notified) {
         UP.notified = true;
         toast(T('发现新版本 v') + st.latest + T('，可在「设置 → 版本更新」里一键更新'));
@@ -2824,9 +2852,12 @@
     UP.busy = true;
     btn.disabled = true;
     const label = btn.textContent;
-    btn.textContent = T('正在下载…');
+    const ready = !!(UP.st && UP.st.ready);
+    btn.textContent = T(ready ? '正在重启…' : '正在下载…');
     const note = $('up-note');
-    if (note) note.textContent = T('正在下载安装包并校验 SHA256，完成后会自动重启，请稍候（约 10–30 秒）。');
+    if (note) note.textContent = T(ready
+      ? '安装包已下载并通过校验，正在覆盖并重启…'
+      : '正在下载安装包并校验 SHA256，完成后会自动重启，请稍候（约 10–30 秒）。');
     try {
       const r = await api('/api/update', { method: 'POST' });
       if (note) note.textContent = (r && r.message) || T('已写入新版本，正在重启…');
@@ -2856,6 +2887,9 @@
       });
     }
     if ($('btn-up-apply')) $('btn-up-apply').addEventListener('click', function () { upApply(); });
+    if ($('update-chip')) $('update-chip').addEventListener('click', function () {
+      if (location.hash !== '#/settings') location.hash = '#/settings';
+    });
   }
 
   /* ── 设置 ─────────────────────────────────────────── */
