@@ -1685,6 +1685,7 @@
     if (!this.slots) return;
     this.bars = [];
     const main = this.slots.main;
+    let is3d = false;
     if (main) {
       let r;
       const glStyles = global.MPWebGLViz ? global.MPWebGLViz.STYLES : [];
@@ -1693,6 +1694,7 @@
       else if (glStyles.indexOf(style) >= 0) {
         r = new global.MPWebGLViz(main, VIZ_N, style);
         if (r.failed) { main.innerHTML = ''; r = new Neon(main, VIZ_N); }
+        else is3d = true;
       }
       else if (style === 'scope' || style === 'led' || style === 'waterfall' || style === 'radar' || style === 'speaker' ||
         style === 'vu' || style === 'lissajous' || style === 'ripples') r = new Phosphor(main, VIZ_N, style);
@@ -1705,8 +1707,7 @@
       this.bars.push(r);
     }
     const stage = global.document && global.document.getElementById('stage');
-    const glStyles = global.MPWebGLViz ? global.MPWebGLViz.STYLES : [];
-    if (stage) stage.classList.toggle('viz-3d-on', glStyles.indexOf(style) >= 0);
+    if (stage) stage.classList.toggle('viz-3d-on', is3d);
   };
 
   Spectrum.prototype.setColor = function (name) {
