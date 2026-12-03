@@ -33,10 +33,11 @@ import (
 	"github.com/hktalent/mplay/internal/peer"
 	"github.com/hktalent/mplay/internal/server"
 	"github.com/hktalent/mplay/internal/update"
+	"github.com/hktalent/mplay/internal/users"
 )
 
 // version 可在构建时用 -ldflags "-X main.version=..." 覆盖。
-var version = "3.3.0"
+var version = "3.4.0"
 
 type stringList []string
 
@@ -99,7 +100,20 @@ func main() {
 		log.Fatalf("[mplay] 内嵌前端资源损坏: %v", err)
 	}
 
-	lib := media.NewLibrary(cacheDir, func() []string { return cfg.MediaDirs })
+	// 账号库要在曲库之前建：多用户模式下「每个账号的私有目录」也要参与扫描，
+	// 扫描目录是动态取的，注册/新增目录后调 RequestScan 就能把新目录并进来。
+	ustore, err := users.New(cacheDir)
+	if err != nil {
+		log.Printf("[mplay] 账号库加载失败（本次不支持注册/多用户）: %v", err)
+	}
+	mediaDirsFn := func() []string {
+		dirs := append([]string{}, cfg.MediaDirs...)
+		if ustore != nil && ustore.Enabled() {
+			dirs = append(dirs, ustore.AllRoots()...)
+		}
+		return dirs
+	}
+	lib := media.NewLibrary(cacheDir, mediaDirsFn)
 	lyr := lyrics.NewClient(cfg.LRCLIBBase, cacheDir, cfg.EnableLRCLIB)
 	lyr.Kugou = cfg.EnableKugou
 	lyr.Netease = cfg.EnableNeteaseSource
@@ -132,6 +146,7 @@ func main() {
 		Version: version,
 		Desktop: *desktopMode || config.IsDesktop(),
 		Peers:   peers,
+		Users:   ustore,
 	}
 	// 桌面版才开自更新：服务端/容器版没有「覆盖自身再重启」这个语义。
 	updRepo := update.DefaultRepo

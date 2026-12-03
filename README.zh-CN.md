@@ -56,6 +56,8 @@
 - **在线搜索接入网易云 / 酷狗（v3.1.0）**：顶栏搜索现在同时打网易云、酷我、酷狗三路（外加 Apple 试听 / Internet Archive / 自定义源）。每路一个 goroutine，前台只等 2.5 秒，慢源转后台补齐并写回缓存；单源结果 5 分钟内复用、并发只打一次外网；落盘缓存超过 20 分钟会先返回旧结果再后台刷新。播放走 `/api/netease/stream/<id>`、`/api/kugou/stream/<hash>` 同源代理并透传 Range，在线歌也能出频谱。只走官方搜索与外链播放，会员/付费曲目会标「可能需会员」并提示换源。
 - **酷我「完整但播不了」修复（v3.2.1）**：酷我对收费曲目返回的是 11 秒「请使用酷我客户端」提示音（固定 181521 字节），换 UA 也没用。现在播前探测指纹直接判不可播，自动去网易云/酷狗找同名可播版本（响应头 `X-MPlay-Fallback` 标注来源）；完整播放过的在线音频写入 `<缓存目录>/online-audio/`，重复播放走本地 Range，不再回源。缓存不设上限、不自动清理，清理时直接删缓存目录下的 `online-audio`。
 - **手机端发布：Android + HarmonyOS NEXT（v3.3.0）**：Android 装 `mplay-<版本>-android.apk` 即用——服务打包在 APK 里，自动扫手机公共目录，锁屏切后台继续放；HarmonyOS 4.x 及更早直接装同一个 APK。纯血鸿蒙（NEXT）装 `mplay-<版本>-harmony.hap`：ArkTS + WebView 客户端连电脑上的 mplay，命令行 hvigor 编译、签名、验签全流程跑通，`make hap` 一条命令出包。
+- **简单注册 + 每人自己的收藏与曲库（v3.4.0）**：没人注册时仍是单人模式（打开即听），第一个注册的人自动是管理员，之后每人一份收藏、播放列表和播放进度，互不串号。登录用 HttpOnly Cookie（`mplay_session`，45 天），前端不碰 token；除共享扫描目录外，每个账号可以再挂自己的私人目录，那部分只有本人可见——列表、搜索、`/media/{id}`、`/cover/{id}` 都拦了一道。详见下面「账号、多人共用与库管理」。
+- **批量标签 / 批量重命名 / 重复检测（v3.4.0）**：曲库页右下角 🛠 打开库管理：按关键词筛出最多 500 首、勾选后一次改 `标题/歌手/专辑/专辑歌手/年份/风格/注释`（支持 `{artist}{title}…` 模板和「只补空字段」），MP3 只替换点名的那几帧、USLT 歌词与封面原样保留，FLAC 重建 Vorbis comment；批量重命名按模板改名并建子目录、同名冲突先报错、`.lrc` 跟着走；重复检测按大小+标题+时长归组并算出可省空间，清理一律移进 `<缓存>/trash/<时间戳>/`。所有写操作都能先 `dryRun` 预演。
 - **手机端适配（v3.2.2）**：宽度 ≤760px 时顶栏拆成「品牌+搜索」「标签」两行，四个统计瓦片两列且数字不折行，工具栏竖排、筛选条横滑，列表行与页脚收紧，长 URL 强制断行——390px 下曲库/搜索/设置/播放四页均无横向滚动。同时移除曲库标题下那行「共 N 个音视频…」统计文案，保留可点击的统计瓦片。
 - **在线搜索接入酷我（v2.0.0）**：在 iTunes / Internet Archive / 自定义音源之外多了 `kuwo.cn` 这一路，搜到的都是能直接播的完整 mp3（不是 30 秒试听）；结果里的播放地址是本机 `/api/kuwo/stream/<rid>`，点开时现解析签名直链再 302，链接过期也不影响第二天的播放
 - **搜索结果永久保存、所有人共享（v2.0.0）**：搜过一次就写进 `cache/search-cache.json`，重启、换浏览器都还在；同令牌的对端会互相同步——本机现搜出的结果 best-effort 推给所有在线实例，对端只读缓存、不再打外网。缓存按「搜索链路指纹」失效：改了音源开关、Jamendo ID 或自定义音源地址才会作废旧结果
@@ -275,6 +277,16 @@ CI 里 `urlbox` 是现场 `cargo build` 的（Linux 会装 webkit2gtk 依赖）�
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
+| GET/POST | `/api/auth/status`、`/api/auth/{register,login,logout,password}` | 账号：状态（`multiUser/userCount/allowRegister`）、注册（首个自动管理员）、登录（种 `mplay_session`）、登出、改密码 |
+| GET/POST/DELETE | `/api/auth/users[/{id}]` | 管理员查看 / 禁用、启用（`POST {id}`）/ 删除账号（`DELETE {id}`，最后一个管理员不能删） |
+| GET | `/api/me` | 当前账号信息（`loginRequired` 表示该接口需要登录） |
+| GET/POST/DELETE | `/api/me/roots` | 我的私有目录：列出 / 添加 `{dir}` / 移除 `{dir}` |
+| GET | `/api/me/recent?limit=&unfinished=1` | 最近播放（可按「还没播完」筛，带 `percent`） |
+| GET/POST/DELETE | `/api/me/progress[/{id}]` | 读取 / 上报 `{pos,dur,played}` / 清掉某首进度 |
+| POST | `/api/library/tags` | 批量改标签 `{ids,patch,dryRun,onlyEmpty}`；`patch` 值可为模板；M4A/MP4 返回不支持 |
+| POST | `/api/library/rename` | 批量重命名 `{ids,pattern,dryRun}`，`dryRun` 缺省 `true` |
+| GET | `/api/library/duplicates` | 重复检测：分组、建议保留项、可回收体积（`reclaim`） |
+| POST | `/api/library/trash` | 把 `{ids}` 移入 `<缓存>/trash/<时间戳>/`（含同名 `.lrc`），不物理删除 |
 | GET | `/api/health`、`/api/version` | 健康检查、版本 |
 | GET/POST | `/api/config` | 配置读写（密钥只回布尔） |
 | GET | `/api/library?q=&kind=&filter=&sort=&limit=` | 曲库，`filter=lyric|nolyric|pending|instrumental`，`kind=audio|video`；条目里的 `noLyric` 表示「确认没有歌词（纯音乐）」 |
@@ -306,6 +318,27 @@ CI 里 `urlbox` 是现场 `cargo build` 的（Linux 会装 webkit2gtk 依赖）�
 设置 `authToken` 后，`/api`、`/media`、`/cover` 都要求 `X-Mplay-Token` 头、`?token=` 或 `mplay_token` Cookie。
 
 **没设令牌时（v1.4.1 起）**：只有「本机直连」放行，经反向代理或公网进来的请求一律 `403`。判据是请求来源而不是监听地址：对端必须是回环、且没有任何转发头（`X-Forwarded-For`/`X-Real-IP`/`Forwarded`…）、且浏览器没标 `Sec-Fetch-Site: cross-site`。原因很实在——监听 `127.0.0.1` 再挂 HTTPS 反代对外时，`RemoteAddr` 永远是 `127.0.0.1`，只按监听地址判断等于把公网当本机。详见下面「安全模型」。
+
+## 账号、多人共用与库管理（v3.4.0）
+
+**三种身份，按顺序降级**：设了 `authToken` 就只认令牌；没人注册就是单人模式（本机直连可写）；有人注册就进入多用户模式，写接口接受「登录会话 / 本机直连 / 访问令牌」任一。
+
+| 需求 | 做法 |
+| --- | --- |
+| 新建第一个账号 | 页面右下角 👤 → 「注册」。第一个注册者是管理员 |
+| 每人各自的收藏/列表 | 直接点 ❤️ / 建列表即可，自动挂到当前账号 |
+| 挂自己的目录 | 👤 面板 → 「我的目录」填绝对路径；只有本人可见 |
+| 接着上次听 | 播放页自动续播；👤 面板的「最近播放」也能点回去 |
+| 批量整理 | 右下角 🛠 → 载入（最多 500 首）→ 勾选 → 预演 → 写入 |
+| 清理重复 | 🛠 → 「检测重复」→ 每组标「建议保留」→ 「其余移到回收站」 |
+
+**多用户下谁看不到什么**
+
+- 不登录也能听共享目录里的歌（同一个屋檐下没必要人人登录），但收藏/列表/进度一律返回空 + `loginRequired:true`。
+- 私有目录里的条目对匿名和其他账号完全不可见，`/media/{id}`、`/cover/{id}` 也按账号校验，猜 ID 拉不到。
+- 老版本攒下的收藏/列表在第一个账号注册时自动认领给它。
+
+**改标签的安全边界**：只写 MP3（ID3v2.3）和 FLAC（Vorbis comment）。MP3 走合并写入，只替换点名的帧，歌词帧（USLT/SYLT）和封面帧（APIC）保留；FLAC 重建元数据块后流式重写音频数据。M4A/MP4/APE/OGG 明确返回「不支持写标签」，不会写坏文件。所有写操作先 `dryRun` 看结果，`onlyEmpty` 可以只填空字段。
 
 ## 智能识别歌名（本地规则 + 可选 AI）
 

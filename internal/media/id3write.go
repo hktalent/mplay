@@ -21,13 +21,15 @@ import (
 
 // ID3Meta 是要写进文件的信息。空字段会被跳过（不覆盖成空标签）。
 type ID3Meta struct {
-	Title     string
-	Artist    string
-	Album     string
-	Year      string
-	Comment   string
-	Cover     []byte
-	CoverMIME string
+	Title       string
+	Artist      string
+	Album       string
+	AlbumArtist string
+	Year        string
+	Genre       string
+	Comment     string
+	Cover       []byte
+	CoverMIME   string
 	// Extra 写进 TXXX 帧，例如 KUWO_RID / KUWO_URL：既保留来源，也方便以后回溯。
 	Extra map[string]string
 }
@@ -115,6 +117,8 @@ func buildID3v23(m ID3Meta) []byte {
 	add("TIT2", id3TextPayload(m.Title))
 	add("TPE1", id3TextPayload(m.Artist))
 	add("TALB", id3TextPayload(m.Album))
+	add("TPE2", id3TextPayload(m.AlbumArtist))
+	add("TCON", id3TextPayload(m.Genre))
 	if len(m.Year) >= 4 {
 		add("TYER", id3TextPayload(m.Year[:4]))
 	}

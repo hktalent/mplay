@@ -31,7 +31,12 @@ func (s *Server) handleFavorites(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"items": []any{}, "count": 0})
 		return
 	}
-	items := s.fav.List()
+	uid := s.userID(r)
+	if s.needsLogin(r) {
+		writeJSON(w, http.StatusOK, map[string]any{"items": []any{}, "count": 0, "loginRequired": true})
+		return
+	}
+	items := s.fav.ListFor(uid)
 	out := make([]map[string]any, 0, len(items))
 	for _, it := range items {
 		m := map[string]any{
@@ -151,13 +156,18 @@ func (s *Server) handleFavoriteAdd(w http.ResponseWriter, r *http.Request) {
 	if it.Title == "" && strings.HasPrefix(it.ID, "kuwo:") {
 		it.Title = "酷我 " + strings.TrimPrefix(it.ID, "kuwo:")
 	}
-	added, err := s.fav.Add(it)
+	uid := s.userID(r)
+	if s.needsLogin(r) {
+		writeJSON(w, http.StatusUnauthorized, map[string]any{"error": "收藏需要先登录", "loginRequired": true})
+		return
+	}
+	added, err := s.fav.AddFor(uid, it)
 	if err != nil {
 		errJSON(w, http.StatusInternalServerError, err, "写收藏失败")
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"ok": true, "added": added, "count": s.fav.Count(),
+		"ok": true, "added": added, "count": s.fav.CountFor(s.userID(r)),
 		"note": map[bool]string{true: "已收藏", false: "已在收藏里"}[added],
 	})
 }
@@ -173,7 +183,12 @@ func (s *Server) handleFavoriteRemove(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "缺少 id"})
 		return
 	}
-	err := s.fav.Remove(id)
+	uid := s.userID(r)
+	if s.needsLogin(r) {
+		writeJSON(w, http.StatusUnauthorized, map[string]any{"error": "取消收藏需要先登录", "loginRequired": true})
+		return
+	}
+	err := s.fav.RemoveFor(uid, id)
 	if err != nil {
 		if err == favorites.ErrNotFound {
 			writeJSON(w, http.StatusNotFound, map[string]any{"error": "这首不在收藏里"})
@@ -182,7 +197,7 @@ func (s *Server) handleFavoriteRemove(w http.ResponseWriter, r *http.Request) {
 		errJSON(w, http.StatusInternalServerError, err, "")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "count": s.fav.Count()})
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "count": s.fav.CountFor(uid)})
 }
 
 // trackPlaylistInfo 是「这首歌所在的列表」的一行。
@@ -212,7 +227,8 @@ func (s *Server) handleTrackPlaylists(w http.ResponseWriter, r *http.Request) {
 	}
 
 	out := make([]trackPlaylistInfo, 0, 16)
-	for _, p := range s.play.List() {
+	uid := s.userID(r)
+	for _, p := range s.play.ListFor(uid) {
 		row := trackPlaylistInfo{ID: p.ID, Name: p.Name, Count: len(p.Tracks)}
 		for _, t := range p.Tracks {
 			if t.ID == id || (path != "" && t.Path == path) ||
@@ -236,10 +252,10 @@ func sameSongLoose(a, b, aa, ba string) bool {
 		strings.EqualFold(strings.TrimSpace(aa), strings.TrimSpace(ba))
 }
 
-// favPlaylists 只是给 stats 用的轻量统计。
-func (s *Server) favCount() int {
+// favCount 只是给 stats 用的轻量统计（多用户时统计当前账号的）。
+func (s *Server) favCount(r *http.Request) int {
 	if s.fav == nil {
 		return 0
 	}
-	return s.fav.Count()
+	return s.fav.CountFor(s.userID(r))
 }

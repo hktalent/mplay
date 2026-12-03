@@ -230,12 +230,35 @@ func (s *Server) requirePlaylists(w http.ResponseWriter) (*playlists.Store, bool
 	return s.play, true
 }
 
+// playOwned 判断这张列表是否属于当前账号（单人模式永远 true）。
+func (s *Server) playOwned(r *http.Request, st *playlists.Store, id string) bool {
+	if id == "" {
+		return true
+	}
+	if !s.multiUser() {
+		return true
+	}
+	return st.OwnedBy(id, s.userID(r))
+}
+
+// guardPlaylist 在按 id 操作的 handler 开头统一拦一道「不是你的列表」。
+// 返回 false 表示已经写过 404 响应，调用方直接 return。
+func (s *Server) guardPlaylist(w http.ResponseWriter, r *http.Request, st *playlists.Store) bool {
+	if s.playOwned(r, st, r.PathValue("id")) {
+		return true
+	}
+	// 不返回 403：403 等于告诉对方「这张列表存在但你没权限」，
+	// 家庭共享场景下 404 更省心。
+	errJSON(w, http.StatusNotFound, playlists.ErrNotFound, "这张列表不在你的账号下")
+	return false
+}
+
 func (s *Server) handlePlaylists(w http.ResponseWriter, r *http.Request) {
 	st, ok := s.requirePlaylists(w)
 	if !ok {
 		return
 	}
-	list := st.List()
+	list := st.ListFor(s.userID(r))
 	out := make([]map[string]any, 0, len(list))
 	for _, p := range list {
 		out = append(out, s.playlistSummary(p))
@@ -257,7 +280,7 @@ func (s *Server) handlePlaylistCreate(w http.ResponseWriter, r *http.Request) {
 		errJSON(w, http.StatusBadRequest, err, "请求体必须是 JSON")
 		return
 	}
-	p, err := st.Create(body.Name)
+	p, err := st.CreateFor(s.userID(r), body.Name)
 	if err != nil {
 		errJSON(w, http.StatusInternalServerError, err, "")
 		return
@@ -306,6 +329,9 @@ func (s *Server) handlePlaylistGet(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if !s.guardPlaylist(w, r, st) {
+		return
+	}
 	p, found := st.Get(r.PathValue("id"))
 	if !found {
 		errJSON(w, http.StatusNotFound, playlists.ErrNotFound, "")
@@ -317,6 +343,9 @@ func (s *Server) handlePlaylistGet(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handlePlaylistUpdate(w http.ResponseWriter, r *http.Request) {
 	st, ok := s.requirePlaylists(w)
 	if !ok {
+		return
+	}
+	if !s.guardPlaylist(w, r, st) {
 		return
 	}
 	id := r.PathValue("id")
@@ -359,6 +388,9 @@ func (s *Server) handlePlaylistDelete(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if !s.guardPlaylist(w, r, st) {
+		return
+	}
 	if err := st.Delete(r.PathValue("id")); err != nil {
 		status := http.StatusInternalServerError
 		if errors.Is(err, playlists.ErrNotFound) {
@@ -388,6 +420,9 @@ func (s *Server) handlePlaylistAddTracks(w http.ResponseWriter, r *http.Request)
 		errJSON(w, http.StatusBadRequest, errors.New("没有可添加的曲目"), "ids 或 tracks 至少要有一个")
 		return
 	}
+	if !s.guardPlaylist(w, r, st) {
+		return
+	}
 	added, p, err := st.AddTracks(r.PathValue("id"), tracks)
 	if err != nil {
 		status := http.StatusInternalServerError
@@ -403,6 +438,9 @@ func (s *Server) handlePlaylistAddTracks(w http.ResponseWriter, r *http.Request)
 func (s *Server) handlePlaylistRemoveTrack(w http.ResponseWriter, r *http.Request) {
 	st, ok := s.requirePlaylists(w)
 	if !ok {
+		return
+	}
+	if !s.guardPlaylist(w, r, st) {
 		return
 	}
 	p, err := st.RemoveTrack(r.PathValue("id"), r.PathValue("track"))
@@ -428,6 +466,9 @@ func (s *Server) handlePlaylistMove(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := decodeBody(r, &body); err != nil {
 		errJSON(w, http.StatusBadRequest, err, "请求体必须是 JSON")
+		return
+	}
+	if !s.guardPlaylist(w, r, st) {
 		return
 	}
 	p, err := st.Move(r.PathValue("id"), body.Track, body.Dir)
@@ -522,7 +563,7 @@ func (s *Server) handlePlaylistImport(w http.ResponseWriter, r *http.Request) {
 		if src == "" {
 			src = "music"
 		}
-		out, err := st.UpsertByName(p.Name, src, p.Tracks)
+		out, err := st.UpsertByNameFor(s.userID(r), p.Name, src, p.Tracks)
 		if err != nil {
 			errJSON(w, http.StatusInternalServerError, err, "")
 			return

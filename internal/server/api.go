@@ -330,6 +330,10 @@ func (s *Server) handleLibrary(w http.ResponseWriter, r *http.Request) {
 
 	// 本地曲库 + 同令牌对端的曲库（同一首歌只留本地那条，见 mergePeerEntries）。
 	items := s.mergePeerEntries(s.o.Lib.List())
+	// 多用户模式下按「共享目录 + 我的私有目录」过滤（v3.4.0）。
+	if s.multiUser() {
+		items = s.filterVisible(r, items)
+	}
 	stats := s.o.Lib.Stats()
 	// 统计必须按「合并、去重后的列表」算：自动发现的对端不写进 Cfg.Peers，
 	// 旧条件 len(Cfg.Peers)>0 会让顶部统计只显示本机数量（例如曲库 623 首
@@ -431,7 +435,7 @@ func (s *Server) handleScan(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
 	st := s.o.Lib.Stats()
-	st["favorites"] = s.favCount()
+	st["favorites"] = s.favCount(r)
 	st["searchCache"] = s.o.Search.CacheSize()
 	writeJSON(w, http.StatusOK, st)
 }
@@ -512,6 +516,11 @@ func (s *Server) handleMedia(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusNotFound, map[string]any{"error": "曲目不存在"})
 		return
 	}
+	// 多用户模式下，别人私有目录里的歌不能靠猜 ID 直接拉流（v3.4.0）。
+	if !s.visibleFor(s.userID(r), e) {
+		writeJSON(w, http.StatusNotFound, map[string]any{"error": "曲目不在你的曲库里"})
+		return
+	}
 	f, err := os.Open(e.Path)
 	if err != nil {
 		errJSON(w, http.StatusNotFound, err, "文件已被移动或删除，请重新扫描曲库")
@@ -547,7 +556,7 @@ func (s *Server) handleCover(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	e, ok := s.o.Lib.Get(r.PathValue("id"))
-	if !ok {
+	if !ok || !s.visibleFor(s.userID(r), e) {
 		http.NotFound(w, r)
 		return
 	}

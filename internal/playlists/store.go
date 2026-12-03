@@ -40,6 +40,8 @@ type Playlist struct {
 	Tracks    []Track `json:"tracks"`
 	CreatedAt int64   `json:"createdAt"`
 	UpdatedAt int64   `json:"updatedAt"`
+	// Owner 是创建者（v3.4.0）。空串表示单人模式下的「本机」。
+	Owner string `json:"owner,omitempty"`
 }
 
 // ErrNotFound 表示列表不存在。
@@ -123,6 +125,74 @@ func (s *Store) List() []Playlist {
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].CreatedAt > out[j].CreatedAt })
 	return out
+}
+
+// ListFor 返回某账号可见的列表：自己的，以及单人模式下没有归属的历史列表。
+func (s *Store) ListFor(owner string) []Playlist {
+	s.mu.RLock()
+	tmp := make([]Playlist, 0, len(s.list))
+	for _, p := range s.list {
+		if owner == "" || p.Owner == owner {
+			tmp = append(tmp, p)
+		}
+	}
+	s.mu.RUnlock()
+	out := make([]Playlist, len(tmp))
+	for i := range tmp {
+		out[i] = clonePlaylist(tmp[i])
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].CreatedAt > out[j].CreatedAt })
+	return out
+}
+
+// OwnedBy 判断这张列表是否属于 owner（owner 为空表示单人模式，全部可见）。
+func (s *Store) OwnedBy(id, owner string) bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	for _, p := range s.list {
+		if p.ID == id {
+			return owner == "" || p.Owner == owner
+		}
+	}
+	return false
+}
+
+// CreateFor 为某个账号新建空列表。
+func (s *Store) CreateFor(owner, name string) (Playlist, error) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		name = "新建列表"
+	}
+	now := time.Now().Unix()
+	p := Playlist{ID: newID(), Name: name, Source: "manual", Tracks: []Track{}, CreatedAt: now, UpdatedAt: now, Owner: owner}
+	s.mu.Lock()
+	s.list = append(s.list, p)
+	err := s.saveLocked()
+	s.mu.Unlock()
+	if err != nil {
+		return Playlist{}, err
+	}
+	return p, nil
+}
+
+// AssignOwnerless 把历史列表划给某个账号（开启多用户时调用一次）。
+func (s *Store) AssignOwnerless(owner string) (int, error) {
+	if owner == "" {
+		return 0, nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n := 0
+	for i := range s.list {
+		if s.list[i].Owner == "" {
+			s.list[i].Owner = owner
+			n++
+		}
+	}
+	if n == 0 {
+		return 0, nil
+	}
+	return n, s.saveLocked()
 }
 
 // Get 按 id 取一张列表。
@@ -362,6 +432,12 @@ func (s *Store) CreateWith(name, source string, tracks []Track) (Playlist, error
 
 // UpsertByName 按名字找到就整体替换，找不到就新建。
 func (s *Store) UpsertByName(name, source string, tracks []Track) (Playlist, error) {
+	return s.UpsertByNameFor("", name, source, tracks)
+}
+
+// UpsertByNameFor 是带归属的 UpsertByName（v3.4.0）：导入的列表归当前账号。
+// 同名判断也按「同账号」范围，两个人都有一张「周杰伦」互不覆盖。
+func (s *Store) UpsertByNameFor(owner, name, source string, tracks []Track) (Playlist, error) {
 	now := time.Now().Unix()
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -374,7 +450,7 @@ func (s *Store) UpsertByName(name, source string, tracks []Track) (Playlist, err
 		clean = append(clean, t)
 	}
 	for i := range s.list {
-		if s.list[i].Name == name {
+		if s.list[i].Name == name && s.list[i].Owner == owner {
 			s.list[i].Tracks = clean
 			s.list[i].Source = source
 			s.list[i].UpdatedAt = now
@@ -384,7 +460,7 @@ func (s *Store) UpsertByName(name, source string, tracks []Track) (Playlist, err
 			return clonePlaylist(s.list[i]), nil
 		}
 	}
-	p := Playlist{ID: newID(), Name: name, Source: source, Tracks: clean, CreatedAt: now, UpdatedAt: now}
+	p := Playlist{ID: newID(), Name: name, Source: source, Tracks: clean, CreatedAt: now, UpdatedAt: now, Owner: owner}
 	s.list = append(s.list, p)
 	if err := s.saveLocked(); err != nil {
 		return Playlist{}, err

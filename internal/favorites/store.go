@@ -35,6 +35,9 @@ type Item struct {
 	Stream  string `json:"stream,omitempty"`
 	Page    string `json:"page,omitempty"`
 	AddedAt int64  `json:"addedAt"`
+	// Owner 是收藏者（v3.4.0）：空串表示单人模式下的「本机」。
+	// 多用户模式下每条收藏都带账号 id，彼此看不见、删不到对方的。
+	Owner string `json:"owner,omitempty"`
 }
 
 type fileShape struct {
@@ -108,38 +111,48 @@ func (s *Store) saveLocked() error {
 	return nil
 }
 
-// List 返回按收藏时间倒序的副本。
-func (s *Store) List() []Item {
+// owns 判断某条收藏是否属于 owner。owner 为空表示单人模式：全部可见。
+func owns(it Item, owner string) bool {
+	return owner == "" || it.Owner == owner
+}
+
+// ListFor 返回某账号的收藏（按收藏时间倒序）。
+func (s *Store) ListFor(owner string) []Item {
 	s.mu.RLock()
-	out := make([]Item, len(s.items))
-	copy(out, s.items)
+	out := make([]Item, 0, len(s.items))
+	for _, it := range s.items {
+		if owns(it, owner) {
+			out = append(out, it)
+		}
+	}
 	s.mu.RUnlock()
 	sort.SliceStable(out, func(i, j int) bool { return out[i].AddedAt > out[j].AddedAt })
 	return out
 }
 
-// Has 判断是否已收藏。
-func (s *Store) Has(id string) bool {
+// HasFor 判断某账号是否已收藏这首。
+func (s *Store) HasFor(owner, id string) bool {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	for _, it := range s.items {
-		if it.ID == id {
+		if it.ID == id && owns(it, owner) {
 			return true
 		}
 	}
 	return false
 }
 
-// Add 收藏一首；已存在则更新元信息（不重复插入）。返回是否为新增。
-func (s *Store) Add(it Item) (bool, error) {
+// AddFor 为某账号收藏一首；已存在则更新元信息（不重复插入）。返回是否为新增。
+func (s *Store) AddFor(owner string, it Item) (bool, error) {
 	it.ID = strings.TrimSpace(it.ID)
 	if it.ID == "" {
 		return false, errors.New("收藏条目缺少 id")
 	}
+	it.Owner = owner
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for i := range s.items {
-		if s.items[i].ID == it.ID {
+		if s.items[i].ID == it.ID && s.items[i].Owner == owner {
 			// 保留原始收藏时间，只刷新可能变了的元信息/路径。
 			it.AddedAt = s.items[i].AddedAt
 			s.items[i] = merge(s.items[i], it)
@@ -178,14 +191,15 @@ func merge(old, next Item) Item {
 	return next
 }
 
-// Remove 取消收藏；不存在时返回 ErrNotFound。
+// ErrNotFound 表示这首不在收藏里。
 var ErrNotFound = errors.New("这首不在收藏里")
 
-func (s *Store) Remove(id string) error {
+// RemoveFor 取消某账号的收藏；不存在时返回 ErrNotFound。
+func (s *Store) RemoveFor(owner, id string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for i := range s.items {
-		if s.items[i].ID == id {
+		if s.items[i].ID == id && owns(s.items[i], owner) {
 			s.items = append(s.items[:i], s.items[i+1:]...)
 			return s.saveLocked()
 		}
@@ -193,9 +207,44 @@ func (s *Store) Remove(id string) error {
 	return ErrNotFound
 }
 
-// Count 返回收藏数量。
-func (s *Store) Count() int {
+// CountFor 返回某账号的收藏数量。
+func (s *Store) CountFor(owner string) int {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	return len(s.items)
+	n := 0
+	for _, it := range s.items {
+		if owns(it, owner) {
+			n++
+		}
+	}
+	return n
 }
+
+// AssignOwnerless 把「没有归属」的历史收藏划给某个账号（开启多用户时调用一次），
+// 返回被认领的条数。不这样做的话，第一个注册的人会看到空收藏，老收藏就丢了。
+func (s *Store) AssignOwnerless(owner string) (int, error) {
+	if owner == "" {
+		return 0, nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n := 0
+	for i := range s.items {
+		if s.items[i].Owner == "" {
+			s.items[i].Owner = owner
+			n++
+		}
+	}
+	if n == 0 {
+		return 0, nil
+	}
+	return n, s.saveLocked()
+}
+
+// 下面是单人模式的便捷入口（owner="")。保留它们是为了让「没有账号」的老
+// 调用点和测试完全不用改，行为与 v3.3.0 一致。
+func (s *Store) List() []Item              { return s.ListFor("") }
+func (s *Store) Has(id string) bool        { return s.HasFor("", id) }
+func (s *Store) Add(it Item) (bool, error) { return s.AddFor("", it) }
+func (s *Store) Remove(id string) error    { return s.RemoveFor("", id) }
+func (s *Store) Count() int                { return s.CountFor("") }

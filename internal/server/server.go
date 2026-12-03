@@ -25,7 +25,9 @@ import (
 	"github.com/hktalent/mplay/internal/netguard"
 	"github.com/hktalent/mplay/internal/peer"
 	"github.com/hktalent/mplay/internal/playlists"
+	"github.com/hktalent/mplay/internal/progress"
 	"github.com/hktalent/mplay/internal/update"
+	"github.com/hktalent/mplay/internal/users"
 )
 
 // Options 是服务端依赖，由 main 装配。
@@ -42,6 +44,8 @@ type Options struct {
 	Peers *peer.Pool
 	// Upd 是桌面版自更新管理器；nil 或 Enabled=false 表示不支持自更新。
 	Upd *update.Manager
+	// Users 是账号库（v3.4.0）；nil 表示不支持注册（测试/嵌入式场景）。
+	Users *users.Store
 }
 
 // Server 是 HTTP 层：一个 mux 同时服务静态资源、API 与媒体流。
@@ -82,6 +86,10 @@ type Server struct {
 	listeners *Listeners
 	// 收藏（v2.0.0）：缓存在曲库缓存目录下的 favorites.json
 	fav *favorites.Store
+	// 账号（v3.4.0）：users.json / sessions.json
+	users *users.Store
+	// 播放进度（v3.4.0）：progress.json，支持续播与最近播放
+	prog *progress.Store
 
 	// peerHTTP 是访问对端用的客户端：没有整体超时（媒体流可能很长），
 	// 但限制了建连与响应头时间，避免「对端假死」把播放页拖住。
@@ -111,8 +119,14 @@ func New(o Options) *Server {
 		chat:      NewChatPresence(),
 		peerHTTP:  newPeerHTTPClient(),
 	}
+	s.users = o.Users
 	// 播放列表挂在缓存目录里：跟曲库索引同一个地方，备份/迁移只要搬一个目录。
 	if o.Lib != nil {
+		if p, err := progress.New(o.Lib.CacheDir()); err != nil {
+			log.Printf("[mplay] 播放进度加载失败（本次不记录续播）: %v", err)
+		} else {
+			s.prog = p
+		}
 		if f, err := favorites.New(o.Lib.CacheDir()); err != nil {
 			log.Printf("[mplay] 收藏加载失败（本次不保存收藏）: %v", err)
 		} else {
@@ -133,6 +147,30 @@ func New(o Options) *Server {
 			s.ensureImportedFiles()
 		}
 	}
+
+	// 账号与会话（v3.4.0）
+	s.mux.HandleFunc("GET /api/auth/status", s.handleAuthStatus)
+	s.mux.HandleFunc("POST /api/auth/register", s.handleRegister)
+	s.mux.HandleFunc("POST /api/auth/login", s.handleLogin)
+	s.mux.HandleFunc("POST /api/auth/logout", s.handleLogout)
+	s.mux.HandleFunc("POST /api/auth/password", s.handlePassword)
+	s.mux.HandleFunc("GET /api/auth/users", s.handleUsers)
+	s.mux.HandleFunc("POST /api/auth/users/{id}", s.handleUserUpdate)
+	s.mux.HandleFunc("DELETE /api/auth/users/{id}", s.handleUserDelete)
+	// 个人数据（v3.4.0）：我的汇总 / 私有目录 / 最近播放 / 续播
+	s.mux.HandleFunc("GET /api/me", s.handleMe)
+	s.mux.HandleFunc("GET /api/me/roots", s.handleMeRoots)
+	s.mux.HandleFunc("POST /api/me/roots", s.handleRootsAdd)
+	s.mux.HandleFunc("DELETE /api/me/roots", s.handleRootsRemove)
+	s.mux.HandleFunc("GET /api/me/recent", s.handleRecent)
+	s.mux.HandleFunc("POST /api/me/progress", s.handleProgressSave)
+	s.mux.HandleFunc("GET /api/me/progress/{id}", s.handleProgressGet)
+	s.mux.HandleFunc("DELETE /api/me/progress/{id}", s.handleProgressClear)
+	// 库管理（v3.4.0）：批量标签 / 批量重命名 / 重复检测
+	s.mux.HandleFunc("POST /api/library/tags", s.handleBatchTags)
+	s.mux.HandleFunc("POST /api/library/rename", s.handleBatchRename)
+	s.mux.HandleFunc("GET /api/library/duplicates", s.handleDuplicates)
+	s.mux.HandleFunc("POST /api/library/trash", s.handleTrash)
 
 	s.mux.HandleFunc("GET /api/update", s.handleUpdateStatus)
 	s.mux.HandleFunc("POST /api/update", s.handleUpdateApply)
@@ -226,7 +264,7 @@ func (s *Server) Close() {
 
 // Handler 返回给 http.Server 的最终 handler（带鉴权与安全头）。
 func (s *Server) Handler() http.Handler {
-	return s.securityHeaders(s.auth(s.mux))
+	return s.securityHeaders(s.auth(s.identify(s.mux)))
 }
 
 func (s *Server) securityHeaders(next http.Handler) http.Handler {
@@ -284,6 +322,11 @@ func (s *Server) auth(next http.Handler) http.Handler {
 				writeJSON(w, http.StatusForbidden, map[string]any{
 					"error": "拒绝跨站请求（Origin 与本站不一致）", "localRequest": local,
 				})
+				return
+			}
+			// 已登录的账号可以写自己的数据（v3.4.0）：收藏、列表、标签、目录。
+			if s.userFrom(r) != nil {
+				next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), ctxKeyLocal, local)))
 				return
 			}
 			// 对端通信接口：只写缓存/聊天状态，不是本机配置，匿名放行。

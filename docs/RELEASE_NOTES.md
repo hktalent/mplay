@@ -1,3 +1,19 @@
+## v3.4.0 · 多用户 + 每人自己的收藏/曲库 + 批量标签·重命名·去重
+
+这一版补的是上一轮横向对比里被点名的短板：没有账号、多人共用一份数据、库管理只能一首一首手改。
+
+- **简单注册，零账号仍然是单人模式**：没人注册时行为和 v3.3.0 一模一样——打开就能听，本机直连就能写。第一个注册的人自动是管理员；注册第二个人才真正进入多用户模式。用户名 2–32 字符（支持中文），密码 ≥6 位，用 `pbkdf2-sha256`（12 万次迭代、随机盐、定长比较）存 `users.json`，文件 0600。
+- **会话走 HttpOnly Cookie**：登录后种 `mplay_session`（SameSite=Lax，45 天），前端完全不碰 token；中间件 `identify` 把用户解析进请求上下文。多用户模式下写接口允许「登录会话 / 本机直连 / 访问令牌」三选一；曲库读接口仍然开放，不登录也能听同一个屋檐下的歌。
+- **每人一份收藏、列表与播放进度**：`favorites.json` / `playlists.json` 的条目多了 `owner`，`/api/favorites`、`/api/playlists` 按账号作用域；`progress.json` 记录每人每首的 `pos/dur/plays/done`（每人上限 600 首，最旧的淘汰）。匿名访问这些接口返回空列表 + `loginRequired:true`，不会串号。
+- **续播与最近播放**：播放页 `loadedmetadata` 时拉 `/api/me/progress/{id}`，位置在 5 秒之后、距结尾 3 秒之外就自动跳回去并提示；`timeupdate` 每 10 秒上报、暂停/播完/关页面（`sendBeacon`）补报。账号面板里「最近播放」按未播完筛选，点一下 `#/player?play=<id>&t=<秒>` 接着听。
+- **「自己的曲库」= 共享目录 ∪ 私人目录**：每个账号可以加自己的目录（`/api/me/roots`），这些目录只有本人可见，匿名和其他账号在列表、搜索、`/media/{id}`、`/cover/{id}` 里都看不到——按 ID 猜也拉不到。
+- **老数据不丢**：第一个账号注册时，历史上没有 owner 的收藏/列表自动认领给它，v3.3.0 攒下的收藏不会变成孤儿。
+- **批量改标签**（`POST /api/library/tags`）：一次最多 500 首，字段 `title/artist/album/albumArtist/year/genre/comment`，值可以是模板（`{title}{artist}{album}{albumArtist}{year}{ext}{dir}`），支持 `dryRun` 预演和 `onlyEmpty` 只补空。写 MP3 走「只换点名的那几帧」的合并写入，USLT 歌词、SYLT、APIC 封面和其它帧原样保留；FLAC 重建 Vorbis comment 后流式重写音频区。M4A/MP4 明确返回「不支持写标签」，不会悄悄写坏文件。
+- **批量重命名**（`POST /api/library/rename`）：模板默认 `{artist} - {title}`，相对当前目录；模板里的 `/` 会建子目录，非法字符替换为空格，同名冲突先报出来不覆盖，`.lrc` 侧车跟着一起改名。`dryRun` 缺省就是 `true`，必须显式传 `false` 才落盘。
+- **重复检测 + 回收站**（`GET /api/library/duplicates`、`POST /api/library/trash`）：按文件大小分桶、再按标题/时长聚类，给出「建议保留」那一条（带歌词/封面、路径更规整的优先），并算出清理后能省多少空间。删除一律是移到 `<缓存>/trash/<时间戳>/`（带同名 `.lrc`），不做物理删除，随时能捞回来。
+- **界面**：新增右下角账号按钮（未登录时是登录入口，登录后是「我的」面板：收藏数、最近播放、我的目录、管理员可见的账号管理）和 🛠 库管理面板（筛选 → 勾选 → 批量标签/重命名预演与写入、重复组一键清理）。两者都是独立脚本、由 JS 注入样式，符合 `script-src 'self'` 的 CSP。
+- 版本号 `v3.4.0`；Android/HarmonyOS 壳不需要跟着改，重新打包即带新网页。
+
 ## v3.3.0 · 手机端发布：Android APK + HarmonyOS 客户端
 
 - **Android 装完就能用，不连电脑也能播**：APK 里直接带着 Go 服务（静态编译的 `linux/<abi>` 二进制以 `lib/<abi>/libmplay.so` 的名字放进 APK，运行时从 `nativeLibraryDir` exec），Java 壳只负责起进程 + 一个全屏 WebView。启动后自动扫 `/sdcard/Music`、`Download`、`Movies`、`Podcasts`、`Recordings`，无需配置。

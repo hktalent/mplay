@@ -5,7 +5,7 @@
  * 模板　：/Users/51pwn/MyWork/site-links/footer.template.js
  * 重新生成：python3 /Users/51pwn/MyWork/site-links/sync.py
  *
- * 生成时间：2026-12-03 18:22:18　版本：20261127b　站点：mplay
+ * 生成时间：2026-12-04 00:39:21　版本：20261127b　站点：mplay
  */
 (function () {
   var CFG = {
@@ -73,7 +73,7 @@
     "extras": [
       {
         "label": "GitHub",
-        "href": "https://github.com/hktalent/urlbox",
+        "href": "https://github.com/hktalent/mplay",
         "external": true
       }
     ],
