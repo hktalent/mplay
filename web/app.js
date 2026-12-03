@@ -4147,6 +4147,18 @@
     renderMini();
 
     const r = parseHash();
+    // 刷新落在播放页时，先用水合会话里的来源和当前曲名，避免首屏短暂显示「曲库 › 正在播放」。
+    if (r.view === 'player') {
+      const resumed = LS.get('session', null);
+      if (resumed) {
+        if (resumed.origin && resumed.origin.view) S.origin = resumed.origin;
+        if (resumed.queue && resumed.queue.length) {
+          const qi = Math.max(0, Math.min(resumed.queue.length - 1, Number(resumed.qi) || 0));
+          const t = resumed.queue[qi] || {};
+          S.current = { title: t.title || '', artist: t.artist || '', album: t.album || '' };
+        }
+      }
+    }
     show(r.view);
     if (r.view === 'search' && r.params.get('q')) {
       $('q').value = r.params.get('q');
