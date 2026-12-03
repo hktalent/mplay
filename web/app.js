@@ -1524,6 +1524,9 @@
     if (s.repeat === 'one' || s.repeat === 'all' || s.repeat === 'off') S.repeat = s.repeat;
     const at = Number(s.time) || 0;
     playItem(queue[qi], queue, qi, at > 0 ? at : undefined, { keepView: true });
+    // 刷新后先 show('player') 再恢复会话；此时 S.origin / S.current 才就位，重绘来源路径，
+    // 否则会退回默认的「曲库 › 正在播放」。
+    if (S.view === 'player') renderPlayerPath();
     toast(T('已恢复上次播放') + (at > 1 ? T('，从 ') + fmtTime(at) + T(' 继续') : ''));
     if (at > 1) {
       setTimeout(function () {
