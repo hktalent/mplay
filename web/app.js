@@ -23,21 +23,8 @@
     }
   };
 
-  /* v2.2.8：三套主题只改 CSS token，持久化在本机。 */
-  const THEMES = ['amber', 'ocean', 'dawn'];
-  function applyTheme(name, persist) {
-    const id = THEMES.indexOf(name) >= 0 ? name : 'amber';
-    document.documentElement.dataset.theme = id;
-    if (persist) LS.set('theme', id);
-    const grid = $('theme-grid');
-    if (grid) {
-      $$('.theme-opt', grid).forEach(function (b) {
-        b.classList.toggle('is-on', b.dataset.theme === id);
-      });
-    }
-    return id;
-  }
-  applyTheme(LS.get('theme', 'amber'), false);
+  /* v2.3.3：背景色色盘。只选背景色，其余 token 由 MPPalette 按对比度计算。 */
+  const PAL = window.MPPalette;
 
   const AUDIO_EXT = ['mp3', 'flac', 'm4a', 'm4b', 'aac', 'ogg', 'oga', 'opus', 'wav', 'ape', 'wma', 'aiff', 'aif', 'alac'];
   const VIDEO_EXT = ['mp4', 'm4v', 'mkv', 'webm', 'mov', 'avi', 'ts', 'flv', 'wmv'];
@@ -50,6 +37,7 @@
     return v === 'zh' ? 'zh' : 'en';
   })();
   I18N.setLang(bootLang);
+  if (PAL) PAL.boot();
   if (document.documentElement) document.documentElement.lang = bootLang === 'zh' ? 'zh-CN' : 'en';
 
   const S = {
@@ -3854,6 +3842,7 @@
       // 存到服务端配置，换设备/换浏览器时保持一致；失败也不影响本地已生效
       api('/api/config', { method: 'POST', body: { language: v === 'zh' ? 'zh-CN' : 'en' } }).catch(function () {});
       I18N.localizeDOM(document.body);
+      if (PAL) PAL.apply(document.documentElement.style.getPropertyValue('--bg'), false);
       $('lang-select').value = v;
       // 不重载页面：保住当前播放、队列与进度，只把当前视图的动态文案重画一遍
       renderMini();
@@ -4067,13 +4056,22 @@
     bindPointerGlow();
     bindLibraryPin();
     bindViewHeads();
-    const themeGrid = $('theme-grid');
-    if (themeGrid) {
-      themeGrid.addEventListener('click', function (e) {
-        const b = e.target.closest('.theme-opt');
+    const themePresets = $('theme-presets');
+    if (themePresets && PAL) {
+      themePresets.addEventListener('click', function (e) {
+        const b = e.target.closest('.theme-swatch');
         if (!b) return;
-        applyTheme(b.dataset.theme, true);
+        PAL.apply(b.dataset.bg, true);
       });
+    }
+    const themeBg = $('theme-bg');
+    if (themeBg && PAL) {
+      themeBg.addEventListener('input', function () { PAL.apply(this.value, false); });
+      themeBg.addEventListener('change', function () { PAL.apply(this.value, true); });
+    }
+    const themeReset = $('theme-reset');
+    if (themeReset && PAL) {
+      themeReset.addEventListener('click', function () { PAL.apply(PAL.DEFAULT_BG, true); });
     }
     setInterval(paintSeekWave, 700);
     // 播放列表模块：注入它需要的少数几个能力，避免两个文件互相引用内部函数

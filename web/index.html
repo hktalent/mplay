@@ -3,11 +3,11 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#0b0d11">
+<meta name="theme-color" content="#0b1c25">
 <meta name="description" content="mplay：本地曲库、在线搜歌、歌词与字幕自动同步的音视频播放器">
 <title>mplay · 随身影音</title>
 <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
-<link rel="stylesheet" href="/style.css">
+<link rel="stylesheet" href="/style.css?v=20261203b">
 </head>
 <body>
 <header class="topbar">
@@ -391,23 +391,25 @@
       <section class="card" id="card-theme">
         <header class="card-head">
           <h2>外观主题</h2>
-          <span class="tag">3</span>
+          <span class="tag">色盘</span>
         </header>
-        <p class="card-desc">三套配色，切换立即生效，并保存在这台浏览器。</p>
-        <div class="theme-grid" id="theme-grid">
-          <button type="button" class="theme-opt is-on" data-theme="amber">
-            <span class="theme-sw theme-sw-amber" aria-hidden="true"><i></i><i></i><i></i></span>
-            <span class="theme-txt"><b>琥珀夜色</b><small>暖橙 · 深色</small></span>
-          </button>
-          <button type="button" class="theme-opt" data-theme="ocean">
-            <span class="theme-sw theme-sw-ocean" aria-hidden="true"><i></i><i></i><i></i></span>
-            <span class="theme-txt"><b>深海蓝</b><small>冷青 · 深色</small></span>
-          </button>
-          <button type="button" class="theme-opt" data-theme="dawn">
-            <span class="theme-sw theme-sw-dawn" aria-hidden="true"><i></i><i></i><i></i></span>
-            <span class="theme-txt"><b>晨雾白</b><small>蓝紫 · 浅色</small></span>
-          </button>
+        <p class="card-desc">选一个背景色，文字、卡片、浮层提示和强调色都会按对比度动态计算；默认「湖泊夜色」。</p>
+        <div class="theme-presets" id="theme-presets">
+          <button type="button" class="theme-swatch" data-bg="#0b1c25"><span class="theme-swatch-preview" aria-hidden="true"><i></i><i></i><i></i></span><b>湖泊夜色</b></button>
+          <button type="button" class="theme-swatch" data-bg="#061321"><span class="theme-swatch-preview" aria-hidden="true"><i></i><i></i><i></i></span><b>深海夜</b></button>
+          <button type="button" class="theme-swatch" data-bg="#0e1b15"><span class="theme-swatch-preview" aria-hidden="true"><i></i><i></i><i></i></span><b>松林夜</b></button>
+          <button type="button" class="theme-swatch" data-bg="#1a1024"><span class="theme-swatch-preview" aria-hidden="true"><i></i><i></i><i></i></span><b>暮紫夜</b></button>
+          <button type="button" class="theme-swatch" data-bg="#21130f"><span class="theme-swatch-preview" aria-hidden="true"><i></i><i></i><i></i></span><b>陶土夜</b></button>
+          <button type="button" class="theme-swatch" data-bg="#eef2f8"><span class="theme-swatch-preview" aria-hidden="true"><i></i><i></i><i></i></span><b>晨雾白</b></button>
+          <button type="button" class="theme-swatch" data-bg="#f2ebdd"><span class="theme-swatch-preview" aria-hidden="true"><i></i><i></i><i></i></span><b>沙丘白</b></button>
+          <button type="button" class="theme-swatch" data-bg="#e8f2ec"><span class="theme-swatch-preview" aria-hidden="true"><i></i><i></i><i></i></span><b>雾绿白</b></button>
         </div>
+        <div class="theme-custom">
+          <label class="theme-color-label" for="theme-bg"><span>自定义背景色</span><input type="color" id="theme-bg" value="#0b1c25"></label>
+          <span class="theme-hex" id="theme-bg-hex">#0B1C25</span>
+          <button type="button" class="btn ghost" id="theme-reset">恢复湖泊夜色</button>
+        </div>
+        <p class="tiny" id="theme-contrast"></p>
       </section>
 
       <section class="card">
@@ -805,6 +807,7 @@
 <script src="/playlists.js"></script>
 <script src="/favdl.js"></script>
 <script src="/audiofx.js"></script>
-<script src="/app.js"></script>
+<script src="/palette.js?v=20261203b"></script>
+<script src="/app.js?v=20261203b"></script>
 </body>
 </html>
