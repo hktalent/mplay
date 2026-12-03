@@ -25,6 +25,7 @@ import (
 	"github.com/hktalent/mplay/internal/netguard"
 	"github.com/hktalent/mplay/internal/peer"
 	"github.com/hktalent/mplay/internal/playlists"
+	"github.com/hktalent/mplay/internal/update"
 )
 
 // Options 是服务端依赖，由 main 装配。
@@ -39,6 +40,8 @@ type Options struct {
 	Desktop bool
 	// Peers 是同令牌的其他实例（v1.7.0）；nil 表示不启用跨实例。
 	Peers *peer.Pool
+	// Upd 是桌面版自更新管理器；nil 或 Enabled=false 表示不支持自更新。
+	Upd *update.Manager
 }
 
 // Server 是 HTTP 层：一个 mux 同时服务静态资源、API 与媒体流。
@@ -128,6 +131,8 @@ func New(o Options) *Server {
 		}
 	}
 
+	s.mux.HandleFunc("GET /api/update", s.handleUpdateStatus)
+	s.mux.HandleFunc("POST /api/update", s.handleUpdateApply)
 	s.mux.HandleFunc("GET /api/health", s.handleHealth)
 	s.mux.HandleFunc("GET /api/version", s.handleVersion)
 	s.mux.HandleFunc("GET /api/config", s.handleGetConfig)

@@ -779,6 +779,33 @@
     ["节奏云雾（体积雾）", "Beat Fog (volumetric)"],
     ["粒子链（连动星链）", "Particle Links"],
 
+    ["版本更新", "Version updates"],
+    ["桌面版", "Desktop build"],
+    ["当前版本", "Current version"],
+    ["最新版本", "Latest version"],
+    ["上次检查", "Last checked"],
+    ["检查更新", "Check for updates"],
+    ["下载并更新", "Download & update"],
+    ["正在下载…", "Downloading…"],
+    ["等待重启…", "Waiting for restart…"],
+    ["检查中…", "Checking…"],
+    ["更新说明", "Release notes"],
+    ["有新版本", "update available"],
+    ["尚未检查", "not checked yet"],
+    ["已是最新版本。", "You are on the latest version."],
+    ["发现新版本 v", "New version v"],
+    ["可以更新：", "Update available: "],
+    ["正在下载安装包并校验 SHA256，完成后会自动重启，请稍候（约 10–30 秒）。", "Downloading and verifying SHA256; the app will restart automatically (about 10–30s)."],
+    ["已写入新版本，正在重启…", "New version written, restarting…"],
+    ["等待重启超时，请手动重新打开 mplay。", "Restart timed out; please reopen mplay manually."],
+    ["已更新到 v", "Updated to v"],
+    ["，正在刷新界面…", ", refreshing the UI…"],
+    ["更新失败：", "Update failed: "],
+    ["检查更新失败：", "Update check failed: "],
+    ["检查失败：", "Check failed: "],
+    ["当前运行方式不支持自动更新", "Auto-update is not available in this run mode"],
+    ["自动更新只对桌面版启用（服务端/容器版请用发布包或 git pull 升级）", "Auto-update is desktop-only; server/container builds upgrade via the release package or git pull"],
+
   ];
 
   var RE_CJK = /[\u3400-\u9fff\uf900-\ufaff]/;

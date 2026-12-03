@@ -1,3 +1,13 @@
+## v3.0.1 · 桌面版自动更新
+
+- 桌面版新增「设置 → 版本更新」：自动向 GitHub 查询最新 Release，显示当前 / 最新版本与更新说明。
+- 一键更新流程：按本机平台挑选正确的桌面包（macOS 取带 `MPlay.app` 的 `macos-universal.zip`，跳过 `-cli` 包）→ 下载 → 用 Release 里的 `SHA256SUMS` 校验 → 解包出 mplay → 覆盖自身。
+- 覆盖后自动重启：Unix 走 `launch-mplay` / `start-mplay.sh`，先收掉旧的 urlbox 子进程再拉起，不会留下两个窗口；Windows 因为不能覆盖运行中的 exe，改为等 PID 消失后 `copy /Y` + `start`。
+- macOS 覆盖 `.app` 内二进制后自动 `codesign --force --deep --sign -` 重签，避免签名失效打不开。
+- 前端启动时静默检查一次（10 分钟缓存，`?refresh=1` 强刷），有新版本在设置卡片里亮出「下载并更新」；更新后轮询 `/api/version`，版本变了自动刷新页面。
+- 只对桌面版启用：服务端 / 容器版调用 `/api/update` 返回 `enabled:false`，`POST` 直接 403，避免远程覆盖正在跑的进程。
+- 已知边界：只替换 mplay 本体，不更新 `urlbox` 外壳；Windows 分支未在真机验证。
+
 ## v2.4.3 · 7 种 WebGL 3D 频谱
 
 - 新增独立 `web/viz3d.js`：一个全屏三角形 + fragment shader，不引入 three.js，不依赖 CDN。把 48 段频谱压成 16 段 uniform，直接驱动画面的大小、亮度、流速与光晕。

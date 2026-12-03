@@ -724,6 +724,28 @@
         </div>
       </section>
 
+      <section class="card" id="card-update" hidden>
+        <header class="card-head">
+          <h2>版本更新</h2>
+          <span class="tag" id="up-tag">桌面版</span>
+        </header>
+        <p class="card-desc">桌面版会自动向 GitHub 查询最新发布：下载对应平台的安装包、校验 SHA256、覆盖当前程序，然后自动重启。更新只替换 mplay 本体，你的曲库、配置和缓存不受影响。</p>
+        <div class="kv">
+          <div><span>当前版本</span><b id="up-current">—</b></div>
+          <div><span>最新版本</span><b id="up-latest">尚未检查</b></div>
+          <div><span>上次检查</span><b id="up-checked">—</b></div>
+        </div>
+        <div class="row end">
+          <button class="btn ghost" id="btn-up-check" type="button">检查更新</button>
+          <button class="btn" id="btn-up-apply" type="button" hidden>下载并更新</button>
+        </div>
+        <p class="tiny" id="up-note">—</p>
+        <details id="up-notes-wrap" hidden>
+          <summary class="tiny">更新说明</summary>
+          <p class="tiny" id="up-notes"></p>
+        </details>
+      </section>
+
       <section class="card">
         <header class="card-head"><h2>访问与运行</h2></header>
         <div class="kv" id="server-kv"></div>

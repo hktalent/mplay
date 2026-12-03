@@ -32,10 +32,11 @@ import (
 	"github.com/hktalent/mplay/internal/music"
 	"github.com/hktalent/mplay/internal/peer"
 	"github.com/hktalent/mplay/internal/server"
+	"github.com/hktalent/mplay/internal/update"
 )
 
 // version 可在构建时用 -ldflags "-X main.version=..." 覆盖。
-var version = "2.4.3"
+var version = "3.0.1"
 
 type stringList []string
 
@@ -132,6 +133,13 @@ func main() {
 		Desktop: *desktopMode || config.IsDesktop(),
 		Peers:   peers,
 	}
+	// 桌面版才开自更新：服务端/容器版没有「覆盖自身再重启」这个语义。
+	updRepo := update.DefaultRepo
+	if v := strings.TrimSpace(os.Getenv("MPLAY_UPDATE_REPO")); v != "" {
+		updRepo = v
+	}
+	desktopModeOn := *desktopMode || config.IsDesktop()
+	opts.Upd = update.New(updRepo, version, cacheDir, desktopModeOn)
 	// 老版本把酷狗返回的「纯音乐，请欣赏」当成歌词存了下来，启动时先清一遍，
 	// 免得界面里挂着假歌词、统计也虚高。
 	if n := lyr.MigrateNoLyricCache(); n > 0 {

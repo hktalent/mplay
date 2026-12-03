@@ -2739,11 +2739,131 @@
     else p.placeholder = T('/Users/you/Music 或 /home/you/Music');
   }
 
+  /* ── 版本自更新（仅桌面版） ─────────────────────────── */
+  const UP = { st: null, busy: false, notified: false, checked: false };
+
+  function upWhen(iso) {
+    if (!iso) return T('—');
+    const d = new Date(iso);
+    if (isNaN(d.getTime())) return T('—');
+    try { return d.toLocaleString(); } catch (e) { return iso; }
+  }
+
+  function upRender(st) {
+    const card = $('card-update');
+    if (!card || !st) return;
+    if (!st.enabled) { card.hidden = true; return; }
+    UP.st = st;
+    card.hidden = false;
+    $('up-current').textContent = 'v' + (st.current || '—');
+    $('up-latest').textContent = st.latest ? ('v' + st.latest + (st.hasUpdate ? ' · ' + T('有新版本') : '')) : T('尚未检查');
+    $('up-checked').textContent = upWhen(st.checkedAt);
+    const note = $('up-note');
+    if (st.error) note.textContent = T('检查失败：') + st.error;
+    else if (st.hasUpdate) note.textContent = T('可以更新：') + 'v' + (st.current || '') + ' → v' + st.latest + (st.size ? '（' + fmtSize(st.size) + '）' : '');
+    else if (st.latest) note.textContent = T('已是最新版本。');
+    const apply = $('btn-up-apply');
+    if (apply) {
+      apply.hidden = !st.hasUpdate || UP.busy;
+      apply.disabled = UP.busy;
+    }
+    const notes = $('up-notes');
+    if (notes) {
+      const txt = (st.notes || '').trim();
+      notes.textContent = txt;
+      if ($('up-notes-wrap')) $('up-notes-wrap').hidden = !txt;
+    }
+  }
+
+  async function upCheck(refresh, silent) {
+    try {
+      const st = await api('/api/update' + (refresh ? '?refresh=1' : ''));
+      upRender(st);
+      if (st && st.hasUpdate && !silent && !UP.notified) {
+        UP.notified = true;
+        toast(T('发现新版本 v') + st.latest + T('，可在「设置 → 版本更新」里一键更新'));
+      }
+      if (st && !st.enabled && silent) { const c = $('card-update'); if (c) c.hidden = true; }
+      return st;
+    } catch (e) {
+      const note = $('up-note');
+      if (note) note.textContent = T('检查更新失败：') + e.message;
+      if (!silent) toastErr(e);
+      return null;
+    }
+  }
+
+  function upWaitRestart(target) {
+    const t0 = Date.now();
+    const timer = setInterval(async function () {
+      if (Date.now() - t0 > 120000) {
+        clearInterval(timer);
+        const n = $('up-note');
+        if (n) n.textContent = T('等待重启超时，请手动重新打开 mplay。');
+        return;
+      }
+      try {
+        const r = await fetch('/api/version', { cache: 'no-store' });
+        if (!r.ok) return;
+        const j = await r.json();
+        const v = j && j.version;
+        if (v && v !== (UP.st && UP.st.current)) {
+          clearInterval(timer);
+          const n = $('up-note');
+          if (n) n.textContent = T('已更新到 v') + v + T('，正在刷新界面…');
+          setTimeout(function () { location.reload(); }, 800);
+        }
+      } catch (e) { /* 服务正在重启，继续等 */ }
+    }, 1500);
+  }
+
+  async function upApply() {
+    if (UP.busy) return;
+    const btn = $('btn-up-apply');
+    if (!btn) return;
+    UP.busy = true;
+    btn.disabled = true;
+    const label = btn.textContent;
+    btn.textContent = T('正在下载…');
+    const note = $('up-note');
+    if (note) note.textContent = T('正在下载安装包并校验 SHA256，完成后会自动重启，请稍候（约 10–30 秒）。');
+    try {
+      const r = await api('/api/update', { method: 'POST' });
+      if (note) note.textContent = (r && r.message) || T('已写入新版本，正在重启…');
+      btn.textContent = T('等待重启…');
+      upWaitRestart(r && r.to);
+    } catch (e) {
+      UP.busy = false;
+      btn.disabled = false;
+      btn.textContent = label;
+      if (note) note.textContent = T('更新失败：') + e.message;
+      toastErr(e);
+      upCheck(true, true);
+    }
+  }
+
+  function upInit() {
+    if ($('btn-up-check')) {
+      $('btn-up-check').addEventListener('click', function () {
+        const b = this;
+        b.disabled = true;
+        const t = b.textContent;
+        b.textContent = T('检查中…');
+        upCheck(true).finally(function () {
+          b.disabled = false;
+          b.textContent = t;
+        });
+      });
+    }
+    if ($('btn-up-apply')) $('btn-up-apply').addEventListener('click', function () { upApply(); });
+  }
+
   /* ── 设置 ─────────────────────────────────────────── */
   async function loadConfig() {
     try {
       S.config = await api('/api/config');
       S.desktop = !!S.config.desktop;
+      if (S.desktop) setTimeout(function () { upCheck(false, true); }, 900);
       // 浏览器还没有本地语言选择时，沿用服务端配置的语言
       const saved = LS.get('lang', '');
       const srv = S.config.language === 'zh-CN' || S.config.language === 'zh' ? 'zh' : 'en';
@@ -3469,6 +3589,7 @@
       });
     }
 
+    upInit();
     $('btn-rescan').addEventListener('click', function () { runRescan(); });
     if ($('btn-chat')) $('btn-chat').addEventListener('click', function () { chatStart(); });
     if ($('chat-chip')) $('chat-chip').addEventListener('click', function () { chatStart(); });
