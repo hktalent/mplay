@@ -95,6 +95,8 @@ type Server struct {
 	fav *favorites.Store
 	// 本机行为统计（v3.5.0）：大家在搜 / 听歌榜，落盘 insights.json
 	insights *insightStore
+	// 夜间热词任务（v4.1.0）：采集官网热词并预热搜索缓存
+	harvest *harvestJob
 	// 账号（v3.4.0）：users.json / sessions.json
 	users *users.Store
 	// 播放进度（v3.4.0）：progress.json，支持续播与最近播放
@@ -150,6 +152,10 @@ func New(o Options) *Server {
 	// 播放列表挂在缓存目录里：跟曲库索引同一个地方，备份/迁移只要搬一个目录。
 	if o.Lib != nil {
 		s.insights = newInsightStore(o.Lib.CacheDir())
+		if o.Search != nil {
+			s.harvest = newHarvestJob(s, o.Lib.CacheDir())
+			go s.harvest.start()
+		}
 		if p, err := progress.New(o.Lib.CacheDir()); err != nil {
 			log.Printf("[mplay] 播放进度加载失败（本次不记录续播）: %v", err)
 		} else {
@@ -291,6 +297,9 @@ func New(o Options) *Server {
 	// 发现页（v3.5.0）：热门榜单 / 大家在搜 / 听歌榜
 	s.mux.HandleFunc("GET /api/charts", s.handleCharts)
 	s.mux.HandleFunc("GET /api/trends", s.handleTrends)
+	// 夜间热词任务：状态与手动触发（手动触发只是排队，仍走后台执行）
+	s.mux.HandleFunc("GET /api/harvest/status", s.handleHarvestStatus)
+	s.mux.HandleFunc("POST /api/harvest/run", s.handleHarvestRun)
 	s.mux.HandleFunc("GET /api/stats/top", s.handleTopPlayed)
 	s.mux.HandleFunc("GET /api/stats/downloads", s.handleTopDownloaded)
 	s.mux.HandleFunc("POST /api/stats/play", s.handlePlayStat)

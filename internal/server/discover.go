@@ -1,7 +1,7 @@
 // discover.go 是「发现页」的三个只读接口（v3.5.0）：
 //
 //	GET  /api/charts       热门榜单（三家官方榜融合成热歌/新歌/飙升，10 分钟缓存）
-//	GET  /api/trends       大家在搜（本机近 7 天搜索词 Top N）
+//	GET  /api/trends       大家在搜（本机近 5 天搜索词 + 夜间任务采集的热词 Top N）
 //	GET  /api/stats/top      听歌榜（本机播放次数 Top N）
 //	GET  /api/stats/downloads 下载榜（本机入库次数 Top N）
 //	POST /api/stats/play   前端开始播放时上报一次
@@ -67,10 +67,21 @@ func (s *Server) handleTrends(w http.ResponseWriter, r *http.Request) {
 			items = append(items, trendEntry{Query: q})
 		}
 	}
+	// 只把展示需要的字段发出去：source/harvestDay 是内部统计标记，
+	// 前端不关心，也没必要出现在接口里。
+	type trendView struct {
+		Query  string `json:"query"`
+		Count  int    `json:"count"`
+		LastAt int64  `json:"lastAt"`
+	}
+	view := make([]trendView, 0, len(items))
+	for _, it := range items {
+		view = append(view, trendView{Query: it.Query, Count: it.Count, LastAt: it.LastAt})
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"items":  items,
+		"items":  view,
 		"seeded": seeded,
-		"window": "7d",
+		"window": "5d",
 	})
 }
 

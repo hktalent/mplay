@@ -91,7 +91,8 @@ The web UI is its first client; the full list is in `docs/RELEASE_NOTES.md`.
 | GET | `/media/{id}`, `/cover/{id}` | Media stream (Range), cover |
 | GET | `/api/lyric/{id}`, `/api/lyric/{id}/candidates`, `/api/remote/lyric` | Lyrics and candidates |
 | GET | `/api/search?q=&page=&pageSize=`, `/api/search/lyrics` | Online track search: 1000 per source, merged/deduped, playable-only, paginated 20 (auto-caches page); lyric-fragment search |
-| GET | `/api/charts`, `/api/trends`, `/api/stats/top`, `/api/stats/downloads` | Merged charts, search trends, most-played, most-downloaded |
+| GET | `/api/charts`, `/api/trends`, `/api/stats/top`, `/api/stats/downloads` | Merged charts, 5-day search trends, most-played, most-downloaded |
+| GET/POST | `/api/harvest/status`, `/api/harvest/run` | Nightly hot-keyword prewarm status / manual trigger |
 | POST | `/api/stats/play` | Record a play for the leaderboard |
 | GET/POST/DELETE | `/api/playlists`, `/api/favorites`, `/api/smartlists` | Playlists, favorites, smart lists |
 | GET/POST | `/api/scrape/status`, `/api/track/{id}/scrape`, `/api/library/scrape` | MusicBrainz/AcoustID scraping |

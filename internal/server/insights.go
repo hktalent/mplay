@@ -1,7 +1,8 @@
 // insights.go 是「大家在搜」与「听歌榜」的本地统计（v3.5.0）。
 //
 // 两个榜单都不依赖任何平台接口，全部来自本机真实行为：
-//   - 大家在搜：/api/search 每次成功（或命中缓存）都记一次关键词，按 7 天窗口计数；
+//   - 大家在搜：/api/search 每次成功（或命中缓存）都记一次关键词；夜间热词任务
+//     也会把各音源官网的热门/搜索词合并进来，统一按最近 5 天窗口计数；
 //   - 听歌榜：前端开始播放时 POST /api/stats/play，按曲目累计播放次数。
 //
 // 数据落盘在曲库缓存目录的 insights.json，重启不丢；写入用 1.5 秒防抖，
@@ -22,7 +23,7 @@ import (
 
 const (
 	insightsFile     = "insights.json"
-	trendWindow      = 7 * 24 * time.Hour
+	trendWindow      = 5 * 24 * time.Hour
 	maxTrendsKept    = 800
 	maxPlaysKept     = 2000
 	maxDownloadsKept = 2000
@@ -33,6 +34,11 @@ type trendEntry struct {
 	Query  string `json:"query"`
 	Count  int    `json:"count"`
 	LastAt int64  `json:"lastAt"`
+	// Source 记录这个词是怎么进榜的：空表示真人搜索；夜间任务合并进来的
+	// 热词会标记 kuwo-hot / gequbao-hot / chart 等来源，方便追溯，不影响展示。
+	Source string `json:"source,omitempty"`
+	// LastHarvestDay 保证同一个词一晚只加一次热度，任务重跑不会把榜刷爆。
+	LastHarvestDay string `json:"harvestDay,omitempty"`
 }
 
 type playEntry struct {
@@ -95,6 +101,8 @@ func (s *insightStore) load() {
 			s.trends[strings.ToLower(t.Query)] = t
 		}
 	}
+	// 启动时顺手清掉超过 5 天的旧词，避免数据文件一直长胖。
+	removed := s.pruneTrendsLocked(time.Now().Unix())
 	for _, p := range f.Plays {
 		if p != nil && p.Key != "" {
 			s.plays[p.Key] = p
@@ -106,6 +114,10 @@ func (s *insightStore) load() {
 				s.downloads[k] = d
 			}
 		}
+	}
+	if removed > 0 {
+		// 内存里已经清掉，顺手把文件也写回，避免老数据一直留在磁盘上。
+		s.markDirty()
 	}
 }
 
@@ -159,6 +171,17 @@ func (s *insightStore) flush() {
 
 // recordQuery 记一次搜索关键词。空词、超长词（多半是整段歌词）不入榜。
 func (s *insightStore) recordQuery(q string) {
+	s.recordTrend(q, "", false)
+}
+
+// recordHarvest 把夜间任务采集到的官网热词合并进「大家在搜」。
+// 每个词每天只加一次热度（任务手动重跑不会重复计数），但如果用户当天
+// 真的搜过，真实搜索会照常累加，热词不会压过真实行为。
+func (s *insightStore) recordHarvest(q, source string) {
+	s.recordTrend(q, source, true)
+}
+
+func (s *insightStore) recordTrend(q, source string, harvest bool) {
 	if s == nil {
 		return
 	}
@@ -168,6 +191,7 @@ func (s *insightStore) recordQuery(q string) {
 	}
 	k := strings.ToLower(q)
 	now := time.Now().Unix()
+	day := time.Now().Format("2006-01-02")
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	e := s.trends[k]
@@ -175,24 +199,37 @@ func (s *insightStore) recordQuery(q string) {
 		e = &trendEntry{Query: q}
 		s.trends[k] = e
 	}
-	e.Count++
-	e.LastAt = now
-	if len(s.trends) > maxTrendsKept {
-		s.pruneTrendsLocked(now)
+	if harvest {
+		if e.LastHarvestDay != day {
+			// 热词给 2 点基础热度：一晚就能进入「大家在搜」前部，
+			// 但不会压过多次真实搜索（真实搜索每搜一次仍只加 1）。
+			e.Count += 2
+			e.LastHarvestDay = day
+		}
+		if e.Source == "" {
+			e.Source = source
+		}
+	} else {
+		e.Count++
 	}
+	e.LastAt = now
+	// 每次写入都清一遍超期词，保证文件里也只留最近 5 天，而不只是接口过滤。
+	s.pruneTrendsLocked(now)
 	s.markDirty()
 }
 
-func (s *insightStore) pruneTrendsLocked(now int64) {
-	cut := time.Now().Add(-trendWindow).Unix()
+func (s *insightStore) pruneTrendsLocked(now int64) int {
+	removed := 0
+	cut := now - int64(trendWindow/time.Second)
 	for k, e := range s.trends {
 		if e.LastAt < cut {
 			delete(s.trends, k)
+			removed++
 		}
 	}
 	// 还是太多就按「次数最少、最久没搜」淘汰到上限。
 	if len(s.trends) <= maxTrendsKept {
-		return
+		return removed
 	}
 	type kv struct {
 		k string
@@ -210,11 +247,12 @@ func (s *insightStore) pruneTrendsLocked(now int64) {
 	})
 	for i := 0; i < len(all)-maxTrendsKept; i++ {
 		delete(s.trends, all[i].k)
+		removed++
 	}
-	_ = now
+	return removed
 }
 
-// Trends 返回最近 7 天搜索次数最多的关键词。
+// Trends 返回最近 5 天搜索次数最多的关键词。
 func (s *insightStore) Trends(limit int) []trendEntry {
 	if s == nil {
 		return nil
