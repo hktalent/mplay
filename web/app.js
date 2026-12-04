@@ -417,6 +417,8 @@
   // 不再重新打接口 —— 否则同样的查询会换一批结果，观感就是「页面刷新了」。
   let lastSearchSnapshot = null;
   let restoreSearchOnRoute = false;
+  // 从播放页回原界面时保留原 DOM（收藏/列表/发现的滚动和已加载内容都不重来）。
+  let restoreOriginView = false;
 
   /* v2.2.6：记住「从哪来的」，播放页顶部显示多级路径并可一键返回。 */
   function captureOrigin() {
@@ -436,6 +438,7 @@
       };
     }
     if (S.view === 'playlists') return { view: 'playlists', label: T('列表') };
+    if (S.view === 'discover') return { view: 'discover', label: T('发现') };
     return { view: 'library', label: T('曲库') };
   }
 
@@ -449,6 +452,7 @@
   function returnToOrigin() {
     const o = S.origin;
     if (!o || o.view === 'player') { go('library'); return; }
+    restoreOriginView = true;
     if (o.view === 'playlist' && o.id) { go('playlist', { id: o.id }); return; }
     if (o.view === 'search' && o.q) {
       restoreSearchOnRoute = true;
@@ -474,20 +478,24 @@
       x.className = 'path-sep'; x.setAttribute('aria-hidden', 'true'); x.textContent = '›';
       nav.appendChild(x);
     };
-    addLink(T('曲库'), function () { go('library'); });
+    addLink(T('曲库'), function () { restoreOriginView = true; go('library'); });
     if (o.view === 'playlist') {
-      sep(); addLink(T('列表'), function () { go('playlists'); });
+      sep(); addLink(T('列表'), function () { restoreOriginView = true; go('playlists'); });
       sep();
       addLink(o.label || T('列表'), function () {
+        restoreOriginView = true;
         if (o.id) go('playlist', { id: o.id }); else go('playlists');
       });
-    } else if (o.view === 'favorites' || o.view === 'search') {
+    } else if (o.view === 'favorites' || o.view === 'search' || o.view === 'discover') {
       sep(); addLink(o.label, function () {
         if (o.view === 'search' && o.q) {
           // 走快照恢复，别重新搜一遍。
           restoreSearchOnRoute = true;
           go('search', { q: o.q, mode: o.mode || 'song' });
-        } else go(o.view);
+        } else {
+          restoreOriginView = true;
+          go(o.view);
+        }
       });
     }
     sep();
@@ -569,14 +577,16 @@
     renderMini();
     if (!opts.keepScroll) window.scrollTo(0, 0);
     if (view === 'settings') { renderSettings(); layoutSettingsMasonry(true); }
-    if (view === 'discover' && window.MPDiscover) window.MPDiscover.render();
-    if (view === 'player') renderPlayerPath();
-    if (view === 'playlists' && window.MPList) window.MPList.render();
-    if (view === 'favorites' && window.MPFav) window.MPFav.render();
-    if (view === 'playlist' && window.MPList) {
-      const id = new URLSearchParams((location.hash.split('?')[1] || '')).get('id');
-      if (id) window.MPList.renderDetail(id);
+    if (!opts.keepViewState) {
+      if (view === 'discover' && window.MPDiscover) window.MPDiscover.render();
+      if (view === 'playlists' && window.MPList) window.MPList.render();
+      if (view === 'favorites' && window.MPFav) window.MPFav.render();
+      if (view === 'playlist' && window.MPList) {
+        const id = new URLSearchParams((location.hash.split('?')[1] || '')).get('id');
+        if (id) window.MPList.renderDetail(id);
+      }
     }
+    if (view === 'player') renderPlayerPath();
   }
 
   function go(view, params) {
@@ -612,7 +622,9 @@
       }
     }
     if (r.view === 'player' && r.params.get('play')) deepPlay(r.params);
-    show(r.view, { keepScroll: true });
+    const keepViewState = restoreOriginView;
+    restoreOriginView = false;
+    show(r.view, { keepScroll: true, keepViewState: keepViewState });
   });
 
   /* ── 曲库 ─────────────────────────────────────────── */
