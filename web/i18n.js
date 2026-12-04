@@ -939,6 +939,10 @@
     ["网易云音乐", "NetEase Cloud Music"],
     ["歌曲宝", "Gequbao"],
 
+    /* ── 搜索下载/换源 ── */
+    ["勾选后可批量下载", "Select tracks to batch download"],
+    ["当前音源不可用，已自动换源", "Source unavailable — switched automatically"],
+
     /* ── 后端状态片段 ── */
     ["当前只监听 ", "Currently listening only on "],
     ["（回环地址）", " (loopback)"],

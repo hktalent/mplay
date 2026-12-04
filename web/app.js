@@ -2328,7 +2328,9 @@
   function appendLibraryHits(grid, lib) {
     const items = (lib && lib.items) || [];
 
-    items.slice(0, 12).forEach(function (e) {
+    // 曲库命中只放前 4 首：再往后就把在线结果和下载入口全顶到屏幕外，
+    // 看起来像「搜索页没有下载按钮」。
+    items.slice(0, 4).forEach(function (e) {
       const row = document.createElement('div');
       row.className = 'lib-hit-row';
       row.dataset.id = e.id;
@@ -2367,7 +2369,7 @@
       row.addEventListener('dblclick', function () { openPlayerForLibraryEntry(e, items); });
       grid.appendChild(row);
     });
-    return Math.min(items.length, 12);
+    return Math.min(items.length, 4);
   }
 
   /* v2.4.0 批量下载条：勾选 → 后台队列 → 轮询进度 → 完成后刷新曲库 */
@@ -2382,7 +2384,7 @@
     batchBarEl.classList.toggle('is-empty', !n && !batchBusy);
     if (count) count.textContent = batchBusy
       ? T('后台下载中…')
-      : (n ? T('已选 ') + n + T(' 首') : '');
+      : (n ? T('已选 ') + n + T(' 首') : T('勾选后可批量下载'));
     if (go) {
       go.disabled = batchBusy || !n;
       go.textContent = batchBusy ? T('下载中…') : T('下载选中') + (n ? ' (' + n + ')' : '');
@@ -2664,6 +2666,48 @@
     if (!item.preview && !item.duration) {
       toast(T('正在解析时长与歌词…'));
     }
+  }
+
+  // 榜单里的地址是平台给的稳定代理地址，但源站有时会临时拒绝（付费/版权/
+  // 链接过期）。这时别只留一句「播放失败」，按歌名+歌手再搜一次，换一个源。
+  async function tryAltSource(cur) {
+    if (!cur || cur.source !== 'remote' || !cur.title || cur.altTried) return false;
+    cur.altTried = true;
+    const q = [cur.title, cur.artist].filter(Boolean).join(' ');
+    let data;
+    try {
+      data = await api('/api/search?q=' + encodeURIComponent(q) + '&pageSize=12');
+    } catch (e) { return false; }
+    const sameKey = cur.remoteKey || '';
+    const alt = (data.results || []).find(function (x) {
+      if (!x || !x.stream || x.preview) return false;
+      if (x.duration && x.duration < 45) return false;
+      if (/会员|付费|无法直接播放|无法播放|试听/.test(x.note || '')) return false;
+      return (x.key || x.stream) !== sameKey;
+    });
+    if (!alt) return false;
+    const item = {
+      key: 'remote:' + (alt.key || alt.stream),
+      remoteKey: alt.key || alt.stream,
+      rawStream: alt.stream,
+      page: alt.page || '',
+      kind: 'audio',
+      url: alt.stream,
+      title: alt.title || cur.title,
+      artist: alt.artist || cur.artist,
+      album: alt.album || '',
+      duration: alt.duration || 0,
+      cover: alt.cover || cur.cover || '',
+      preview: false,
+      note: alt.sourceName || alt.source || '',
+      source: 'remote',
+      altTried: true
+    };
+    if (S.queue && S.queue[S.qi] && S.queue[S.qi].key === cur.key) S.queue[S.qi] = item;
+    S.current = item;
+    player.load(item, true);
+    toast(T('当前音源不可用，已自动换源'));
+    return true;
   }
 
   function renderLyricSearch(data) {
@@ -4633,13 +4677,19 @@
         box.appendChild(retry);
         box.hidden = false;
       }
-      // 旧版 Android WebView 在切视图/重设 src 的瞬间会抛一次假 error，音频其实还在走。
-      // 等 600ms 复核：元素确实停在错误状态才报，避免「正在播却显示播放失败」。
-      setTimeout(function () {
-        const el = player.el;
-        if (el && !el.paused && !el.ended && el.readyState >= 2 && !el.error) return;
-        showPlayError(msg);
-      }, 600);
+      // 远程源放不了：先自动换一个音源，换不到再报错。
+      const retry = (cur && cur.source === 'remote') ? tryAltSource(cur) : Promise.resolve(false);
+      retry.then(function (ok) {
+        if (ok) return;
+        // 旧版 Android WebView 在切视图/重设 src 的瞬间会抛一次假 error，音频其实还在走。
+        // 等 600ms 复核：元素确实停在错误状态才报，避免「正在播却显示播放失败」。
+        setTimeout(function () {
+          const el = player.el;
+          if (S.current !== cur) return;
+          if (el && !el.paused && !el.ended && el.readyState >= 2 && !el.error) return;
+          showPlayError(msg);
+        }, 600);
+      });
     });
     player.on('blocked', function () {
       if (S.blockedShown) return;
