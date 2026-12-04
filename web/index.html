@@ -8,7 +8,7 @@
 <title>mplay · 随身影音</title>
 <link rel="icon" href="/static/icon.png" type="image/png" sizes="64x64">
 <link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
-<link rel="stylesheet" href="/style.css?v=20261204z41">
+<link rel="stylesheet" href="/style.css?v=20261204z49">
 </head>
 <body>
 <header class="topbar">
@@ -20,9 +20,13 @@
     </a>
     <form class="searchbox" id="search-form" role="search" autocomplete="off">
       <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg>
-      <input id="q" name="q" type="search" placeholder="歌名 / 歌手 / 一句歌词" enterkeyhint="search" aria-label="搜索">
+      <input id="q" name="q" type="search" placeholder="歌名 / 歌手 / 一句歌词" enterkeyhint="search" aria-label="搜索" aria-controls="search-history" aria-expanded="false">
+      <button type="button" class="search-clear" id="search-clear" aria-label="清除搜索" title="清除搜索" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
       <button type="button" class="search-mode-btn" id="search-mode-btn" title="切换歌曲 / 歌词片段搜索">歌曲</button>
       <button type="submit" class="search-go">搜索</button>
+      <div class="search-history" id="search-history" hidden></div>
     </form>
     <span class="chip swarm-chip" id="swarm-chip" hidden title="同一枚访问令牌下的 mplay 实例"></span>
     <span class="chip update-chip" id="update-chip" hidden></span>
@@ -155,7 +159,7 @@
         <button class="btn ghost" id="btn-pld-back" type="button">返回列表</button>
       </div>
     </div>
-    <div class="list" id="pld-list" aria-live="polite"></div>
+    <div class="list cards-grid" id="pld-list" aria-live="polite"></div>
   </section>
 
   <!-- 收藏 -->
@@ -877,23 +881,24 @@
 </div>
 
 <script src="/footer.js?v=20261127b"></script>
-<script src="/thumb.js?v=20261204z41"></script>
-<script src="/i18n.js?v=20261204z41"></script>
-<script src="/viz3d.js?v=20261204z41"></script>
-<script src="/lyrics.js?v=20261204z41"></script>
-<script src="/player.js?v=20261204z41"></script>
-<script src="/playlists.js?v=20261204z41"></script>
-<script src="/favdl.js?v=20261204z41"></script>
-<script src="/audiofx.js?v=20261204z41"></script>
-<script src="/palette.js?v=20261204z41"></script>
-<script src="/app.js?v=20261204z41"></script>
-<script src="/discover.js?v=20261204z41"></script>
-<script src="/account.js?v=20261204z41"></script>
-<script src="/libops.js?v=20261204z41"></script>
-<script src="/media-session.js?v=20261204z41"></script>
-<script src="/gapless.js?v=20261204z41"></script>
-<script src="/smart.js?v=20261204z41"></script>
-<script src="/transcode.js?v=20261204z41"></script>
-<script src="/desktop-lyric.js?v=20261204z41"></script>
+<script src="/thumb.js?v=20261204z49"></script>
+<script src="/trackrow.js?v=20261204z49"></script>
+<script src="/i18n.js?v=20261204z49"></script>
+<script src="/viz3d.js?v=20261204z49"></script>
+<script src="/lyrics.js?v=20261204z49"></script>
+<script src="/player.js?v=20261204z49"></script>
+<script src="/playlists.js?v=20261204z49"></script>
+<script src="/favdl.js?v=20261204z49"></script>
+<script src="/audiofx.js?v=20261204z49"></script>
+<script src="/palette.js?v=20261204z49"></script>
+<script src="/app.js?v=20261204z49"></script>
+<script src="/discover.js?v=20261204z49"></script>
+<script src="/account.js?v=20261204z49"></script>
+<script src="/libops.js?v=20261204z49"></script>
+<script src="/media-session.js?v=20261204z49"></script>
+<script src="/gapless.js?v=20261204z49"></script>
+<script src="/smart.js?v=20261204z49"></script>
+<script src="/transcode.js?v=20261204z49"></script>
+<script src="/desktop-lyric.js?v=20261204z49"></script>
 </body>
 </html>

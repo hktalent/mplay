@@ -94,6 +94,8 @@
     ["远程修改设置需要先在本机设置一个访问令牌", "To change settings remotely, set an access token on the host machine first"],
     ["粘贴这个实例的访问令牌", "Paste this instance's access token"],
     ["清除", "Clear"],
+    ["最近搜索", "Recent searches"],
+    ["清除搜索", "Clear search"],
     ["填对后所有 /api 与 /media 请求都会带上它；换设备、换浏览器各填一次即可。", "Once correct, every /api and /media request carries it. Fill it in once per device or browser."],
     ["服务端访问令牌（公开部署时建议设置）", "Server access token (recommended for public deployments)"],
     ["设置后，/api 与 /media 都要求 ", "Once set, /api and /media require "],

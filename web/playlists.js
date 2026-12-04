@@ -162,78 +162,45 @@
   };
 
   function detailRow(t, i, data) {
-    const row = document.createElement('div');
-    row.className = 'track-row pl-row' + (t.playable ? '' : ' is-missing');
-    // 和曲库用同一套图标：有封面用封面，没有（或文件不在）用歌名首字。
-    const cover = t.playable && t.hasCover ? B.withToken('/cover/' + encodeURIComponent(t.id)) : '';
-    const thumb = window.MPThumb
-      ? window.MPThumb.make({ title: t.title, cover: cover, seed: t.id })
-      : (function () {
-        const th = document.createElement('div');
-        th.className = 'thumb';
-        const ph = document.createElement('div');
-        ph.className = 'ph';
-        ph.textContent = (t.title || '?').trim().charAt(0).toUpperCase() || '♪';
-        th.appendChild(ph);
-        return th;
-      })();
-    const idx = document.createElement('span');
-    idx.className = 'pl-idx';
-    idx.textContent = String(i + 1);
-    thumb.appendChild(idx);
+    const sub = [t.artist || T('未知歌手'), t.album,
+      (t.remote ? T('在线') : ''),
+      (t.playable ? '' : T('不在当前曲库'))];
 
-    const meta = document.createElement('div');
-    meta.className = 'track-meta';
-    meta.innerHTML = '<div class="track-title">' + esc(t.title) + '</div>' +
-      '<div class="track-sub">' + esc(t.artist || T('未知歌手')) + (t.album ? ' · ' + esc(t.album) : '') +
-      (t.remote ? ' · ' + T('在线') : '') +
-      (t.playable ? '' : ' · ' + T('不在当前曲库')) + '</div>';
+    const play = t.playable ? {
+      playLabel: T('从这首开始播放'),
+      onPlay: function () { playAt(i, true); },
+      onPlayDblClick: function () { openAt(i); }
+    } : {};
 
-    const side = document.createElement('div');
-    side.className = 'track-side';
-    const dur = document.createElement('span');
-    dur.className = 'track-dur';
-    dur.textContent = t.duration ? B.fmtTime(t.duration) : '';
-    side.appendChild(dur);
-    if (t.playable) {
-      const b = document.createElement('button');
-      b.type = 'button';
-      b.className = 'play-btn';
-      b.title = T('从这首开始播放');
-      b.innerHTML = '<svg viewBox="0 0 24 24"><path d="M8 5l11 7-11 7z"/></svg>';
-      b.addEventListener('click', function (ev) {
-        ev.stopPropagation();
+    return window.MPTrackRow.create({
+      id: t.id,
+      title: t.title,
+      sub: sub,
+      durationText: t.duration ? B.fmtTime(t.duration) : '',
+      cover: t.playable && t.hasCover ? B.withToken('/cover/' + encodeURIComponent(t.id)) : '',
+      seed: t.id,
+      index: i + 1,
+      classes: 'pl-row',
+      missing: !t.playable,
+      actions: [{
+        className: 'ico pl-rm',
+        label: T('从列表里移除'),
+        icon: window.MPTrackRow.icons.remove,
+        onClick: function () { removeTrack(t); }
+      }],
+      playLabel: play.playLabel,
+      onPlay: play.onPlay,
+      onPlayDblClick: play.onPlayDblClick,
+      onClick: function (ev) {
         if (ev.detail > 1) return;
+        if (!t.playable) { B.toast(T('这首不在当前曲库，重新扫描或换个版本'), true); return; }
         playAt(i, true);
-      });
-      b.addEventListener('dblclick', function (ev) { ev.stopPropagation(); openAt(i); });
-      side.appendChild(b);
-    }
-    const rm = document.createElement('button');
-    rm.type = 'button';
-    rm.className = 'ico pl-rm';
-    rm.title = T('从列表里移除');
-    rm.setAttribute('aria-label', T('从列表里移除'));
-    rm.innerHTML = '<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6l-12 12"/></svg>';
-    rm.addEventListener('click', function (ev) {
-      ev.stopPropagation();
-      removeTrack(t);
+      },
+      onDblClick: function (ev) {
+        if (ev.target.closest('.track-side')) return;
+        if (t.playable) openAt(i);
+      }
     });
-    side.appendChild(rm);
-
-    row.appendChild(thumb);
-    row.appendChild(meta);
-    row.appendChild(side);
-    row.addEventListener('click', function (ev) {
-      if (ev.detail > 1) return;
-      if (!t.playable) { B.toast(T('这首不在当前曲库，重新扫描或换个版本'), true); return; }
-      playAt(i, true);
-    });
-    row.addEventListener('dblclick', function (ev) {
-      if (ev.target.closest('.track-side')) return;
-      if (t.playable) openAt(i);
-    });
-    return row;
   }
 
   function playAt(i, keepView) {

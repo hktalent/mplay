@@ -110,90 +110,59 @@
   };
 
   function favRow(it) {
-    const row = document.createElement('div');
-    row.className = 'track-row fav-row';
-    row.dataset.id = it.id;
-
-    // 和曲库用同一套图标：有封面用封面，没有用歌名首字。
+    const ref = refOf(it);
     const cover = it.cover ? (it.cover.indexOf('http') === 0 ? it.cover : B.withToken(it.cover)) : '';
-    const thumb = window.MPThumb
-      ? window.MPThumb.make({ title: it.title, cover: cover, seed: it.id })
-      : (function () {
-        const t = document.createElement('div');
-        t.className = 'thumb';
-        const ph = document.createElement('div');
-        ph.className = 'ph';
-        ph.textContent = (it.title || '?').trim().charAt(0).toUpperCase() || '♪';
-        t.appendChild(ph);
-        return t;
-      })();
-
-    const meta = document.createElement('div');
-    meta.className = 'track-meta';
-    const title = document.createElement('div');
-    title.className = 'track-title';
-    title.textContent = it.title || it.id;
-    const sub = document.createElement('div');
-    sub.className = 'track-sub';
     const bits = [it.artist || T('未知歌手'), it.album, sourceLabel(it)];
     if (it.mode === 'library' && it.inLibrary === false) bits.push(T('不在当前曲库'));
     if (it.mode !== 'library' && it.online === false) bits.push(T('来源离线'));
-    sub.textContent = bits.filter(Boolean).join(' · ');
-    meta.appendChild(title);
-    meta.appendChild(sub);
 
-    const side = document.createElement('div');
-    side.className = 'track-side';
-    const dur = document.createElement('span');
-    dur.className = 'track-dur';
-    dur.textContent = it.duration ? B.fmtTime(it.duration) : '';
-    side.appendChild(dur);
-
+    const actions = [];
     // 在线、本地曲库、对端共享都显示同一个下载入口；服务端统一并行取源，
     // 本地已有文件就直接复用，不会再存一份。
     if (it.mode === 'library' || playableRemote(it)) {
-      side.appendChild(iconBtn('ico', T('下载文件'), ICON_DL, function (ev) {
-        ev.stopPropagation();
-        MPFav.download(refOf(it));
-      }));
+      actions.push({
+        label: T('下载文件'),
+        icon: MPFav.icons.download,
+        onClick: function () { MPFav.download(ref); }
+      });
     }
-    side.appendChild(iconBtn('ico', T('查看所在列表'), ICON_LIST, function (ev) {
-      ev.stopPropagation();
-      MPFav.openLists(refOf(it));
-    }, true));
+    actions.push({
+      label: T('查看所在列表'),
+      icon: MPFav.icons.list,
+      onClick: function () { MPFav.openLists(ref); }
+    });
+    const favOn = MPFav.isFav(it.id);
+    actions.push({
+      className: 'ico fav-ico' + (favOn ? ' is-on' : ''),
+      label: T(favOn ? '取消收藏' : '收藏这首歌'),
+      icon: MPFav.icons.heart,
+      dataset: { favId: it.id },
+      onClick: function () { MPFav.toggle(ref); }
+    });
 
-    const heart = iconBtn('ico fav-ico is-on', T('取消收藏'), ICON_HEART, function (ev) {
-      ev.stopPropagation();
-      MPFav.toggle(refOf(it));
+    return window.MPTrackRow.create({
+      id: it.id,
+      title: it.title || it.id,
+      sub: bits,
+      durationText: it.duration ? B.fmtTime(it.duration) : '',
+      cover: cover,
+      seed: it.id,
+      kind: it.kind === 'video' ? T('视频') : (it.ext || '').replace('.', '').toUpperCase(),
+      classes: 'fav-row',
+      remoteOffline: it.mode !== 'library' && it.online === false,
+      actions: actions,
+      playLabel: T('播放'),
+      onPlay: function () { playOne(it, true); },
+      onPlayDblClick: function () { openOne(it); },
+      onClick: function (ev) {
+        if (ev.detail > 1) return;
+        playOne(it, true);
+      },
+      onDblClick: function (ev) {
+        if (ev.target.closest('.track-side')) return;
+        openOne(it);
+      }
     });
-    heart.dataset.favId = it.id;
-    side.appendChild(heart);
-
-    const play = document.createElement('button');
-    play.type = 'button';
-    play.className = 'play-btn';
-    play.setAttribute('aria-label', T('播放'));
-    play.innerHTML = '<svg viewBox="0 0 24 24"><path d="M8 5l11 7-11 7z"/></svg>';
-    play.addEventListener('click', function (ev) {
-      ev.stopPropagation();
-      if (ev.detail > 1) return;
-      playOne(it, true);
-    });
-    play.addEventListener('dblclick', function (ev) { ev.stopPropagation(); openOne(it); });
-    side.appendChild(play);
-
-    row.appendChild(thumb);
-    row.appendChild(meta);
-    row.appendChild(side);
-    row.addEventListener('click', function (ev) {
-      if (ev.detail > 1) return;
-      playOne(it, true);
-    });
-    row.addEventListener('dblclick', function (ev) {
-      if (ev.target.closest('.track-side')) return;
-      openOne(it);
-    });
-    return row;
   }
 
   function sourceLabel(it) {

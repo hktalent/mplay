@@ -143,6 +143,7 @@ svg {
 .brand-sub { color: var(--dim); font-size: 12px; letter-spacing: 0.06em; }
 
 .searchbox {
+  position: relative;
   flex: 1 1 320px;
   min-width: 0;
   display: flex; align-items: center; gap: 8px;
@@ -163,7 +164,59 @@ svg {
   padding: 8px 0; font-size: 14.5px;
 }
 .searchbox input::placeholder { color: var(--dim); }
-.searchbox input::-webkit-search-cancel-button { filter: invert(0.8); }
+/* 用自绘的清除按钮，避免 Chrome/Safari 原生小叉位置和主题不一致 */
+.searchbox input::-webkit-search-cancel-button {
+  -webkit-appearance: none; appearance: none; display: none;
+}
+.search-clear {
+  flex: 0 0 auto; width: 24px; height: 24px; padding: 0;
+  display: grid; place-items: center;
+  border: 0; border-radius: 50%;
+  background: rgba(var(--ink-rgb), 0.08); color: var(--muted);
+  cursor: pointer;
+}
+.search-clear[hidden] { display: none; }
+.search-clear:hover { color: var(--text); background: rgba(var(--ink-rgb), 0.16); }
+.search-clear svg {
+  width: 13px; height: 13px; fill: none;
+  stroke: currentColor; stroke-width: 2; stroke-linecap: round;
+}
+.search-history {
+  position: absolute; left: 0; right: 0; top: calc(100% + 8px);
+  z-index: 60; max-height: min(320px, 56vh); overflow-y: auto;
+  box-sizing: border-box;
+  padding: 6px; border: 1px solid var(--line-strong); border-radius: 16px;
+  background: rgba(var(--float-rgb), 0.98);
+  box-shadow: 0 20px 44px -22px rgba(var(--shadow-rgb), 0.95);
+  backdrop-filter: saturate(150%) blur(14px);
+  -webkit-backdrop-filter: saturate(150%) blur(14px);
+}
+.search-history[hidden] { display: none; }
+.sh-head {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 10px; padding: 5px 8px 7px 10px;
+  color: var(--dim); font-size: 11.5px;
+}
+.sh-clear {
+  border: 0; background: none; color: var(--muted);
+  padding: 2px 4px; font-size: 11.5px; cursor: pointer;
+}
+.sh-clear:hover { color: var(--text); }
+.sh-item {
+  display: flex; align-items: center; width: 100%;
+  border: 0; border-radius: 10px; background: transparent;
+  padding: 8px 10px; text-align: left;
+  color: var(--text); font-size: 13px; cursor: pointer;
+}
+.sh-item:hover, .sh-item:focus-visible {
+  background: rgba(var(--ink-rgb), 0.08); outline: none;
+}
+.sh-item .sh-q {
+  flex: 1 1 auto; min-width: 0;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.sh-item .sh-ico { flex: 0 0 auto; margin-right: 8px; color: var(--dim); font-size: 12px; }
+.sh-item .sh-mode { flex: 0 0 auto; margin-left: 8px; color: var(--dim); font-size: 10.5px; }
 .search-go {
   flex: 0 0 auto;
   border: 0; border-radius: 999px;
@@ -386,8 +439,12 @@ h1 { margin: 0; font-size: clamp(24px, 2.4vw, 30px); letter-spacing: -0.02em; fo
 .tile[data-filter="pending"].is-on { border-color: rgba(var(--info-rgb), 0.5); }
 .tile[data-filter="pending"].is-on b { color: var(--info); }
 
-/* ── 曲库列表 ───────────────────────────────────────── */
+/* 曲库列表 */
 .list { display: flex; flex-direction: column; gap: 6px; }
+/* 播放列表/收藏可能有 100+ 行。行是 flex 子项，默认 flex-shrink:1；
+   加上 overflow:hidden 后最小高度变成 0，会被整张列表压成 18px 的细条。
+   固定为不伸缩，让 .list 自己滚动。 */
+.list > .track-row { flex: 0 0 auto; }
 .track-row {
   display: grid;
   grid-template-columns: 58px minmax(0, 1fr) auto auto;
@@ -505,6 +562,7 @@ h1 { margin: 0; font-size: clamp(24px, 2.4vw, 30px); letter-spacing: -0.02em; fo
 }
 .cards-grid {
   display: grid; grid-template-columns: repeat(auto-fill, minmax(270px, 1fr));
+  grid-auto-rows: max-content;
   gap: 10px;
 }
 .song-card {
@@ -530,7 +588,7 @@ h1 { margin: 0; font-size: clamp(24px, 2.4vw, 30px); letter-spacing: -0.02em; fo
 .batch-go:not(:disabled) { background: var(--accent); color: var(--on-accent); border-color: transparent; }
 .song-card { position: relative; }
 .song-card.is-picked { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
-.song-card .pick {
+.track-row .pick {
   position: absolute; left: 6px; top: 6px; z-index: 4;
   width: 24px; height: 24px; display: grid; place-items: center;
   border-radius: 50%; cursor: pointer;
@@ -539,17 +597,17 @@ h1 { margin: 0; font-size: clamp(24px, 2.4vw, 30px); letter-spacing: -0.02em; fo
   box-shadow: 0 2px 8px rgba(0,0,0,0.35);
   backdrop-filter: blur(3px);
 }
-.song-card .pick input { position: absolute; opacity: 0; width: 1px; height: 1px; }
-.song-card .pick span {
+.track-row .pick input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.track-row .pick span {
   width: 15px; height: 15px; border-radius: 4px;
   border: 1.5px solid rgba(255,255,255,0.95); background: rgba(255,255,255,0.06);
   display: block; transition: all 0.15s;
 }
-.song-card .pick input:checked + span {
+.track-row .pick input:checked + span {
   background: var(--accent); border-color: var(--accent);
   box-shadow: 0 0 0 2px rgba(var(--accent-rgb, 120,120,255), 0.25);
 }
-.song-card .pick input:checked + span::after {
+.track-row .pick input:checked + span::after {
   content: ''; display: block; width: 4px; height: 8px;
   margin: 1px auto 0; border-right: 2px solid var(--on-accent); border-bottom: 2px solid var(--on-accent);
   transform: rotate(45deg);
@@ -1480,6 +1538,9 @@ body.pick-on #lib-list, body.pick-on #sr-list, body.pick-on #track-list { paddin
   border-radius: 6px; background: rgba(var(--float-rgb), 0.9);
   font-size: 10px; color: var(--text); text-align: center;
 }
+.pl-idx.is-top { color: var(--accent2); font-weight: 700; }
+.track-side-text { color: var(--dim); font-size: 12px; font-variant-numeric: tabular-nums; }
+.track-row.is-stat { cursor: pointer; }
 .pl-row.is-missing { opacity: 0.5; }
 .pl-row.is-missing .track-title { text-decoration: line-through; }
 .pl-rm { color: var(--muted); }
@@ -2672,7 +2733,8 @@ main {
 
 /* ── 统一成「搜索那样的方块卡片」 ── */
 #lib-list.cards-grid,
-#fav-list.cards-grid {
+#fav-list.cards-grid,
+#pld-list.cards-grid {
   display: grid; align-content: start;
   /* min(100%, …) 让容器比卡片最小宽度还窄时也不会横向溢出；
      卡片宽度随视口收缩，不再在断点处突然跳变。 */
@@ -2680,7 +2742,9 @@ main {
   gap: 10px;
   width: 100%; min-width: 0;
 }
-#lib-list.cards-grid > *, #fav-list.cards-grid > * { min-width: 0; }
+#lib-list.cards-grid > *,
+#fav-list.cards-grid > *,
+#pld-list.cards-grid > * { min-width: 0; }
 .cards-grid .track-row {
   grid-template-columns: clamp(42px, 4.2vw, 48px) minmax(0, 1fr) auto;
   gap: clamp(7px, 0.8vw, 9px); padding: clamp(7px, 0.8vw, 9px) clamp(8px, 0.9vw, 10px);
@@ -2818,11 +2882,14 @@ main {
 }
 
 /* ── 手机上歌曲列表回归单列一行一首 ───────────────────── */
-@media (max-width: 760px) {
-  .cards-grid { grid-template-columns: 1fr !important; }
-  /* 曲库/收藏仍按 260px 自动排，窄窗口才落到一行一首，避免缩放时列数突跳 */
-  #lib-list.cards-grid, #fav-list.cards-grid {
-    grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr)) !important;
+@media (max-width: 860px) {
+  /* 曲库、收藏、发现榜单、搜索结果统一一行一首；横屏手机也不并排 */
+  .cards-grid,
+  #lib-list.cards-grid,
+  #fav-list.cards-grid,
+  #pld-list.cards-grid,
+  .chart-list.cards-grid {
+    grid-template-columns: 1fr !important;
   }
   .cards-grid > * { min-width: 0; }
 }

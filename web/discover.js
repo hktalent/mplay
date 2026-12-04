@@ -98,86 +98,74 @@
   }
 
   function chartRow(t, rankNo) {
-    const el = document.createElement('div');
-    el.className = 'chart-row';
-    const rank = document.createElement('div');
-    rank.className = 'rank' + (rankNo <= 3 ? ' is-top' : '');
-    rank.textContent = String(rankNo);
-    const art = document.createElement('div');
-    art.className = 'chart-art';
-    // 首字永远垫在底下：封面加载中、404 或干脆没有封面时都不会出现空白格。
-    art.textContent = String(t.title || '·').slice(0, 1);
-    if (t.cover) {
-      const img = document.createElement('img');
-      img.alt = '';
-      img.loading = 'lazy';
-      img.src = String(t.cover);
-      img.addEventListener('error', function () { img.remove(); });
-      art.appendChild(img);
+    const song = songOf(t);
+    const key = song.key || song.stream;
+    const ref = {
+      id: key, key: key, title: song.title || '', artist: song.artist || '',
+      album: song.album || '', duration: song.duration || 0, cover: song.cover || '',
+      source: song.source || 'kuwo', stream: song.stream || '', mode: 'remote'
+    };
+    const actions = [];
+    if (window.MPFav) {
+      const favOn = window.MPFav.isFav(key);
+      actions.push({
+        className: 'ico fav-ico' + (favOn ? ' is-on' : ''),
+        label: T(favOn ? '取消收藏' : '收藏这首歌'),
+        icon: window.MPFav.icons.heart,
+        dataset: { favId: key },
+        onClick: function () { window.MPFav.toggle(ref); }
+      });
+      actions.push({
+        label: T('下载文件'),
+        icon: window.MPFav.icons.download,
+        onClick: function () { downloadSongs([song]); }
+      });
+      actions.push({
+        label: T('查看所在列表'),
+        icon: window.MPFav.icons.list,
+        onClick: function () { window.MPFav.openLists(ref); }
+      });
     }
-    const meta = document.createElement('div');
-    meta.className = 'chart-meta-text';
-    const ti = document.createElement('div');
-    ti.className = 'title';
-    ti.textContent = t.title || '';
-    const ar = document.createElement('div');
-    ar.className = 'artist';
-    // 不足 30 秒的多半是平台标的片段时长，不拿来误导人。
-    ar.textContent = [t.artist, t.duration >= 30 ? fmtTime(t.duration) : ''].filter(Boolean).join(' · ');
-    meta.appendChild(ti);
-    meta.appendChild(ar);
-    const acts = document.createElement('div');
-    acts.className = 'chart-acts';
-    const play = document.createElement('button');
-    play.type = 'button';
-    play.className = 'ico';
-    play.title = T('播放');
-    play.innerHTML = '<svg viewBox="0 0 24 24"><path d="M8 5l11 7-11 7z"/></svg>';
-    play.addEventListener('click', function (ev) {
-      ev.stopPropagation();
-      B.playRemote(songOf(t), true);
+
+    return window.MPTrackRow.create({
+      id: key,
+      title: song.title || '',
+      sub: [song.artist],
+      durationText: song.duration >= 30 ? fmtTime(song.duration) : '',
+      cover: song.cover || '',
+      seed: key,
+      index: rankNo,
+      indexTop: rankNo <= 3,
+      actions: actions,
+      playLabel: T('播放'),
+      onPlay: function () { B.playRemote(song, true); },
+      onPlayDblClick: function () { B.playRemote(song, false); },
+      onClick: function (ev) {
+        if (ev.detail > 1) return;
+        B.playRemote(song, true);
+      },
+      onDblClick: function (ev) {
+        if (ev.target.closest('.track-side')) return;
+        B.playRemote(song, false);
+      }
     });
-    acts.appendChild(play);
-    const dl = document.createElement('button');
-    dl.type = 'button';
-    dl.className = 'ico';
-    dl.title = T('下载文件');
-    dl.innerHTML = '<svg viewBox="0 0 24 24"><path d="M12 4v10"/><path d="M7 11l5 5 5-5"/><path d="M5 20h14"/></svg>';
-    dl.addEventListener('click', function (ev) {
-      ev.stopPropagation();
-      downloadSongs([songOf(t)]);
-    });
-    acts.appendChild(dl);
-    el.appendChild(rank);
-    el.appendChild(art);
-    el.appendChild(meta);
-    el.appendChild(acts);
-    el.addEventListener('click', function (ev) {
-      if (ev.target.closest('button')) return;
-      B.playRemote(songOf(t), true);
-    });
-    el.addEventListener('dblclick', function (ev) {
-      if (ev.target.closest('button')) return;
-      B.playRemote(songOf(t), false);
-    });
-    return el;
   }
 
   function statRow(it, rankNo) {
-    const el = document.createElement('button');
-    el.type = 'button';
-    el.className = 'chart-row is-stat';
-    el.innerHTML =
-      '<span class="rank">' + rankNo + '</span>' +
-      '<span class="chart-art">' + esc(String(it.title || it.key || '·').slice(0, 1)) + '</span>' +
-      '<span class="chart-meta-text"><span class="title">' + esc(it.title || it.key || '') + '</span>' +
-      '<span class="artist">' + esc(it.artist || '') + '</span></span>' +
-      '<span class="stat-count">' + Number(it.count || 0).toLocaleString() + '</span>';
-    el.addEventListener('click', function () {
-      const q = [it.title, it.artist].filter(Boolean).join(' ');
-      if (q) B.go('search', { q: q });
+    return window.MPTrackRow.create({
+      id: it.key || it.title,
+      title: it.title || it.key || '',
+      sub: [it.artist],
+      seed: it.key || it.title,
+      index: rankNo,
+      indexTop: rankNo <= 3,
+      classes: 'is-stat',
+      sideText: Number(it.count || 0).toLocaleString(),
+      onClick: function () {
+        const q = [it.title, it.artist].filter(Boolean).join(' ');
+        if (q) B.go('search', { q: q });
+      }
     });
-    return el;
   }
 
   function pageItems() {
