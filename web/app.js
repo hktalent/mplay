@@ -73,6 +73,7 @@
     nowTrans: '',
     searchMode: 'song',
     lastQuery: '',
+    searchPage: 1,
     seeking: false,
     files: [],
     blockedShown: false,
@@ -2105,33 +2106,46 @@
       : T('按歌名/歌手搜索在线歌曲，结果均可直接播放。');
   }
 
-  async function runSearch(q) {
+  function hideSearchPager() {
+    const pager = $('search-pager');
+    if (pager) { pager.hidden = true; pager.innerHTML = ''; }
+  }
+
+  async function runSearch(q, page) {
     q = (q || '').trim();
+    page = Math.max(1, Number(page) || 1);
     S.lastQuery = q;
+    S.searchPage = page;
     const box = $('search-results');
     if (!q) {
       box.innerHTML = T('<div class="empty"><div class="empty-art">⌕</div><h2>想听点什么？</h2>') +
         T('<p>在上面的搜索框输入歌名、歌手，或者输入一句歌词。</p></div>');
       $('search-sub').textContent = T('在线找歌，或输入一句歌词反查歌曲');
+      hideSearchPager();
       return;
     }
     box.innerHTML = T('<div class="empty"><p>正在搜索「') + esc(q) + '」…</p></div>';
+    hideSearchPager();
     try {
       if (S.searchMode === 'lyric') {
         const data = await api('/api/search/lyrics?q=' + encodeURIComponent(q));
         renderLyricSearch(data);
+        hideSearchPager();
       } else {
         // 曲库命中与在线音源一起拉：搜「牡丹亭」时本机明明有，却在搜索页只看到
         // 音源结果（或者一句「没有搜到」），是这个页面最容易让人误判的地方。
-        const libP = api('/api/library?q=' + encodeURIComponent(q) + '&limit=24')
-          .catch(function () { return { items: [], total: 0 }; });
-        const data = await api('/api/search?q=' + encodeURIComponent(q) + '&limit=30')
-          .catch(function (e) { return { query: q, results: [], errors: [e.message || '在线音源不可用'] }; });
+        const libP = page > 1
+          ? Promise.resolve({ items: [], total: 0 })
+          : api('/api/library?q=' + encodeURIComponent(q) + '&limit=24')
+            .catch(function () { return { items: [], total: 0 }; });
+        const data = await api('/api/search?q=' + encodeURIComponent(q) + '&page=' + page + '&pageSize=20')
+          .catch(function (e) { return { query: q, results: [], total: 0, page: page, pageSize: 20, totalPages: 1, errors: [e.message || '在线音源不可用'] }; });
         const lib = await libP;
-        renderSongSearch(data, lib);
+        renderSongSearch(data, lib, page);
       }
     } catch (e) {
       box.innerHTML = T('<div class="empty"><h2>搜索失败</h2><p>') + esc(e.message || '') + '</p></div>';
+      hideSearchPager();
     }
   }
 
@@ -2485,25 +2499,93 @@
     batchPoll = setTimeout(tick, 600);
   }
 
-  function renderSongSearch(data, lib) {
+  function searchPageNumbers(current, total) {
+    if (total <= 7) {
+      const out = [];
+      for (let i = 1; i <= total; i++) out.push(i);
+      return out;
+    }
+    const out = [1];
+    const from = Math.max(2, current - 1);
+    const to = Math.min(total - 1, current + 1);
+    if (from > 2) out.push('…');
+    for (let i = from; i <= to; i++) out.push(i);
+    if (to < total - 1) out.push('…');
+    out.push(total);
+    return out;
+  }
+
+  function renderSearchPager(data, page) {
+    const pager = $('search-pager');
+    if (!pager) return;
+    const pageSize = Math.max(1, Number(data.pageSize) || 20);
+    const total = Math.max(0, Number(data.total) || 0);
+    const totalPages = Math.max(1, Number(data.totalPages) || Math.ceil(total / pageSize));
+    if (total <= pageSize || totalPages <= 1) {
+      pager.hidden = true;
+      pager.innerHTML = '';
+      return;
+    }
+    pager.hidden = false;
+    pager.innerHTML = '';
+    const add = function (label, target, disabled, on) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'pg' + (on ? ' is-on' : '');
+      b.textContent = label;
+      b.disabled = !!disabled;
+      if (on) b.setAttribute('aria-current', 'page');
+      if (!disabled && !on) {
+        b.addEventListener('click', function () {
+          runSearch(S.lastQuery, target).then(function () {
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+          });
+        });
+      }
+      pager.appendChild(b);
+    };
+    add(T('首页'), 1, page <= 1, false);
+    add(T('上页'), page - 1, page <= 1, false);
+    searchPageNumbers(page, totalPages).forEach(function (n) {
+      if (n === '…') {
+        const gap = document.createElement('span');
+        gap.className = 'pg-gap';
+        gap.textContent = '…';
+        pager.appendChild(gap);
+        return;
+      }
+      add(String(n), n, false, n === page);
+    });
+    add(T('下页'), page + 1, page >= totalPages, false);
+    add(T('尾页'), totalPages, page >= totalPages, false);
+    const info = document.createElement('span');
+    info.className = 'pg-info';
+    info.textContent = T('第 ') + page + ' / ' + totalPages + T(' 页 · 共 ') + total + T(' 首');
+    pager.appendChild(info);
+  }
+
+  function renderSongSearch(data, lib, page) {
     const box = $('search-results');
     box.innerHTML = '';
     batchSel = new Map();
     batchBarEl = null;
-    // 只展示能完整播放的结果：30 秒预览、没有地址、标注要会员/付费或无法直连的一律不出现。
+    page = Math.max(1, Number(page) || 1);
+    // 后端已过滤过；前端再兜一层，保证试听/无地址/会员付费/超短片段绝不出现。
     const results = (data.results || []).filter(function (r) {
       if (!r || !r.stream || r.preview) return false;
-      if (r.duration && r.duration < 45) return false; // 十几秒的片段不算完整一首
-      return !/会员|付费|无法直接播放|无法播放/.test(r.note || '');
+      if (r.duration && r.duration < 45) return false;
+      return !/会员|付费|无法直接播放|无法播放|试听/.test(r.note || '');
     });
-    const libItems = (lib && lib.items) || [];
+    const total = Math.max(0, Number(data.total) || results.length);
+    const libItems = page === 1 ? ((lib && lib.items) || []) : [];
     if (libItems.length) box.appendChild(renderLibraryHits(lib, data.query || S.lastQuery));
     window.__lastSongResults = results;
     $('search-sub').textContent = '「' + esc(data.query || '') + '」' +
       (libItems.length ? T(' 曲库 ') + libItems.length + T(' 条 ·') : '') +
-      ' ' + results.length + T(' 条在线结果');
+      ' ' + total + T(' 条在线结果');
 
     if (!results.length) {
+      hideSearchPager();
       if (!libItems.length) {
         box.innerHTML = T('<div class="empty"><div class="empty-art">∅</div><h2>没有搜到</h2><p>') +
           esc((data.errors && data.errors.length) ? data.errors.join('；') : T('曲库里也没有这首歌；刚加的文件请点「重新扫描曲库」。')) + '</p>' +
@@ -2531,6 +2613,7 @@
       err.textContent = T('部分结果暂时取不到，已跳过');
       box.appendChild(err);
     }
+    renderSearchPager(data, page);
   }
 
   function openPlayerForResult(r) {

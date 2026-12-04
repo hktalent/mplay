@@ -499,6 +499,8 @@ h1 { margin: 0; font-size: clamp(24px, 2.4vw, 30px); letter-spacing: -0.02em; fo
 .segmented button.is-on { background: rgba(var(--ink-rgb), 0.1); color: var(--text); }
 .search-hint { color: var(--dim); font-size: 12px; margin-bottom: 10px; }
 .results { display: flex; flex-direction: column; gap: 10px; }
+.search-pager { margin-top: 6px; }
+.search-pager[hidden] { display: none; }
 .result-section { margin: 6px 0 18px; }
 .result-section h3 {
   margin: 0 0 8px; font-size: 13px; font-weight: 600;
@@ -2360,9 +2362,9 @@ input:disabled, select:disabled, textarea:disabled {
   top: calc(var(--header-h) + 8px);
   right: max(12px, calc((100vw - 1240px) / 2 + 12px));
   z-index: 36;
-  width: min(320px, calc(100vw - 24px));
-  display: flex; flex-direction: column; gap: 7px;
-  padding: 10px;
+  width: auto; max-width: calc(100vw - 24px);
+  display: flex; flex-direction: row; align-items: center; flex-wrap: nowrap; gap: 8px;
+  padding: 9px 10px;
   border: 1px solid var(--line-strong); border-radius: 14px;
   background: color-mix(in srgb, var(--bg) 94%, transparent);
   box-shadow: 0 18px 50px rgba(var(--shadow-rgb), 0.4);
@@ -2371,22 +2373,26 @@ input:disabled, select:disabled, textarea:disabled {
 }
 .lib-actions[hidden] { display: none !important; }
 .lib-actions-head {
-  display: flex; align-items: center; justify-content: space-between;
-  padding: 0 2px 4px; color: var(--muted); font-size: 12px;
+  flex: none; display: flex; align-items: center; gap: 5px;
+  padding: 0 2px; color: var(--muted); font-size: 12px; white-space: nowrap;
 }
 .lib-actions-x {
   width: 24px; height: 24px; border-radius: 7px; border: 1px solid transparent;
   background: none; color: var(--muted); cursor: pointer; font-size: 12px;
 }
 .lib-actions-x:hover { color: var(--text); border-color: var(--line); }
-.lib-actions .btn { width: 100%; justify-content: flex-start; }
-.lib-actions .watch-chip { align-self: flex-start; }
+.lib-actions .btn { width: auto; flex: none; justify-content: center; white-space: nowrap; }
+.lib-actions .watch-chip { flex: none; align-self: center; }
 @media (max-width: 760px) {
   .lib-actions {
     top: auto;
-    left: 12px; right: 12px; width: auto;
+    left: 12px; right: 12px; width: auto; max-width: none;
     bottom: calc(var(--footer-h) + var(--mini-h) + 12px);
+    flex-direction: column; align-items: stretch; gap: 7px;
   }
+  .lib-actions-head { justify-content: space-between; padding: 0 2px 4px; }
+  .lib-actions .btn { width: 100%; justify-content: flex-start; }
+  .lib-actions .watch-chip { align-self: flex-start; }
 }
 
 /* ── v3.5.0 发现页：多榜 + 20 条分页，tab/分页固定，只滚列表 ───── */

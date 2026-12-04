@@ -187,12 +187,12 @@ func (s *Searcher) kuwoMarkBlocked(rid string) {
 
 // searchKuwo 调酷我搜索接口。失败只影响这一个源，不影响其它音源。
 func (s *Searcher) searchKuwo(ctx context.Context, q string, limit int) ([]Result, error) {
-	rn := limit * 2
+	rn := limit
 	if rn < 10 {
 		rn = 10
 	}
-	if rn > 60 {
-		rn = 60
+	if rn > SearchFetchLimit*2 {
+		rn = SearchFetchLimit * 2
 	}
 	out, _, err := s.searchKuwoPage(ctx, q, 0, rn, limit)
 	return out, err
@@ -207,8 +207,8 @@ func (s *Searcher) SearchKuwoPage(ctx context.Context, q string, page, rn int) (
 	if rn < 10 {
 		rn = 10
 	}
-	if rn > 60 {
-		rn = 60
+	if rn > SearchFetchLimit {
+		rn = SearchFetchLimit
 	}
 	return s.searchKuwoPage(ctx, q, page, rn, rn)
 }

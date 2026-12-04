@@ -231,6 +231,9 @@ func (s *Searcher) RefreshAsync(q string, limit int) {
 	if q == "" {
 		return
 	}
+	if limit < SearchFetchLimit {
+		limit = SearchFetchLimit
+	}
 	key := normalizeQuery(q)
 	s.refreshMu.Lock()
 	if s.refreshing[key] {

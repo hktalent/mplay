@@ -154,8 +154,8 @@ func (s *Searcher) searchNetease(ctx context.Context, q string, limit int) ([]Re
 	if n < 10 {
 		n = 10
 	}
-	if n > 60 {
-		n = 60
+	if n > SearchFetchLimit {
+		n = SearchFetchLimit
 	}
 	v := url.Values{}
 	v.Set("s", q)

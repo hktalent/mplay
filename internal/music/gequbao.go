@@ -137,8 +137,8 @@ func (s *Searcher) searchGequbao(ctx context.Context, q string, limit int) ([]Re
 	if q == "" {
 		return nil, errors.New("搜索词为空")
 	}
-	if limit <= 0 || limit > 20 {
-		limit = 20
+	if limit <= 0 || limit > SearchFetchLimit {
+		limit = SearchFetchLimit
 	}
 	pageURL := gequbaoBase + "/s/" + url.PathEscape(q)
 	buf, code, err := s.gequbaoFetch(ctx, http.MethodGet, pageURL, "", nil)

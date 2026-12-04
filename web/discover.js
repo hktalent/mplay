@@ -124,7 +124,7 @@
     const play = document.createElement('button');
     play.type = 'button';
     play.className = 'ico';
-    play.title = T('试听');
+    play.title = T('播放');
     play.innerHTML = '<svg viewBox="0 0 24 24"><path d="M8 5l11 7-11 7z"/></svg>';
     play.addEventListener('click', function (ev) {
       ev.stopPropagation();
@@ -174,7 +174,13 @@
   }
 
   function pageItems() {
-    const list = lists[active] || [];
+    let list = lists[active] || [];
+    // 榜单只展示能直接播的：没有地址、十几秒片段的条目不进入前端。
+    if (active === 'hot') {
+      list = list.filter(function (it) {
+        return it && it.stream && (!it.duration || it.duration >= 45);
+      });
+    }
     const totalPages = Math.max(1, Math.ceil(list.length / PAGE_SIZE));
     if (page > totalPages) page = totalPages;
     const start = (page - 1) * PAGE_SIZE;

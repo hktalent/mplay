@@ -8,7 +8,7 @@
 <title>mplay · 随身影音</title>
 <link rel="icon" href="/static/icon.png" type="image/png" sizes="64x64">
 <link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
-<link rel="stylesheet" href="/style.css?v=20261204x">
+<link rel="stylesheet" href="/style.css?v=20261204y">
 </head>
 <body>
 <header class="topbar">
@@ -39,9 +39,6 @@
 <main id="main">
   <!-- 发现（v3.5.0）：热门榜单 / 大家在搜 / 听歌榜 / 下载队列 -->
   <section class="view" id="view-discover" hidden>
-    <div class="view-head">
-      <div class="head-text"><h1>发现</h1></div>
-    </div>
     <div class="disc-wrap">
       <div class="trend-strip">
         <span class="trend-label">大家在搜</span>
@@ -141,7 +138,6 @@
   <section class="view" id="view-playlists" hidden>
     <div class="view-head">
       <div class="head-text">
-        <h1>播放列表</h1>
         <p class="sub" id="pl-sub">新建列表，或从「音乐」App 导入</p>
       </div>
       <div class="head-actions">
@@ -176,8 +172,7 @@
   <section class="view" id="view-playlist" hidden>
     <div class="view-head">
       <div class="head-text">
-        <h1 id="pld-name">列表</h1>
-        <p class="sub" id="pld-sub"></p>
+        <p class="sub"><strong id="pld-name">列表</strong> <span id="pld-sub"></span></p>
       </div>
       <div class="head-actions">
         <button class="btn" id="btn-pld-play" type="button" title="从第一首开始，按这张列表的顺序播放">
@@ -197,7 +192,6 @@
   <section class="view" id="view-favorites" hidden>
     <div class="view-head">
       <div class="head-text">
-        <h1>收藏</h1>
         <p class="sub" id="fav-sub">点 ❤️ 收藏的歌都在这里，跨设备共享同一份收藏</p>
       </div>
       <div class="head-actions">
@@ -218,7 +212,6 @@
     <div class="search-pin" id="search-pin">
       <div class="view-head">
         <div class="head-text">
-          <h1>搜索</h1>
           <p class="sub" id="search-sub">在线找歌，或输入一句歌词反查歌曲</p>
         </div>
       </div>
@@ -229,6 +222,7 @@
       <div class="search-hint" id="search-hint"></div>
     </div>
     <div id="search-results" class="results" aria-live="polite"></div>
+    <div class="pager search-pager" id="search-pager" hidden></div>
   </section>
 
   <!-- 播放器 -->
@@ -379,7 +373,6 @@
   <section class="view" id="view-settings" hidden>
     <div class="view-head">
       <div class="head-text">
-        <h1>设置</h1>
         <p class="sub" id="settings-sub">媒体目录、歌词源与桌面能力</p>
       </div>
     </div>
@@ -878,8 +871,8 @@
 <script src="/favdl.js?v=20261204p"></script>
 <script src="/audiofx.js?v=20261203f"></script>
 <script src="/palette.js?v=20261203b"></script>
-<script src="/app.js?v=20261204x"></script>
-<script src="/discover.js?v=20261204d"></script>
+<script src="/app.js?v=20261204y"></script>
+<script src="/discover.js?v=20261204e"></script>
 <script src="/account.js?v=20261204n"></script>
 <script src="/libops.js?v=20261204n"></script>
 <script src="/media-session.js?v=20261204n"></script>

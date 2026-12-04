@@ -122,7 +122,7 @@ func main() {
 	subs := lyrics.NewSubtitleClient(cfg.OSAPIKey, cfg.OSUsername, cfg.OSPassword, cacheDir)
 	searcher := music.New(cfg)
 	// 搜索结果永久落盘（v2.0.0）：key 相同的查询下次直接命中，且能被同令牌实例取走。
-	searchCache := music.NewSearchCache(cacheDir, music.CacheStamp(cfg), 400)
+	searchCache := music.NewSearchCache(cacheDir, music.CacheStamp(cfg), 100)
 	searcher.SetCache(searchCache)
 
 	// 跨实例：同令牌的其他 mplay 实例（v1.7.0）。本机名没配就用主机名。

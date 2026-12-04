@@ -90,7 +90,7 @@ The web UI is its first client; the full list is in `docs/RELEASE_NOTES.md`.
 | POST | `/api/library/scan`, `/api/library/probe`, `/api/library/missing/clear` | Rescan, probe unplayable files, drop them from the index |
 | GET | `/media/{id}`, `/cover/{id}` | Media stream (Range), cover |
 | GET | `/api/lyric/{id}`, `/api/lyric/{id}/candidates`, `/api/remote/lyric` | Lyrics and candidates |
-| GET | `/api/search`, `/api/search/lyrics` | Online track search (auto-caches 16 results), lyric-fragment search |
+| GET | `/api/search?q=&page=&pageSize=`, `/api/search/lyrics` | Online track search: 1000 per source, merged/deduped, playable-only, paginated 20 (auto-caches page); lyric-fragment search |
 | GET | `/api/charts`, `/api/trends`, `/api/stats/top`, `/api/stats/downloads` | Merged charts, search trends, most-played, most-downloaded |
 | POST | `/api/stats/play` | Record a play for the leaderboard |
 | GET/POST/DELETE | `/api/playlists`, `/api/favorites`, `/api/smartlists` | Playlists, favorites, smart lists |

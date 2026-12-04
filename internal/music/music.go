@@ -162,7 +162,7 @@ func (s *Searcher) FlushCache() {
 // 旧缓存整体失效，避免用旧解析结果糊住新代码。
 func CacheStamp(cfg *config.Config) string {
 	var b strings.Builder
-	b.WriteString("mplay-search-5")
+	b.WriteString("mplay-search-6")
 	flag := func(name string, on bool) {
 		b.WriteByte('|')
 		b.WriteString(name)
@@ -201,8 +201,8 @@ func (s *Searcher) Search(ctx context.Context, q string, limit int) ([]Result, [
 	if limit <= 0 {
 		limit = 24
 	}
-	if limit > 60 {
-		limit = 60
+	if limit > SearchFetchLimit {
+		limit = SearchFetchLimit
 	}
 	// 先看落盘缓存：Query → 结果保留，直到搜索链路指纹变化。
 	// 旧条目（超过 refreshAfter）继续用，同时在后台补一次新结果。
@@ -215,11 +215,13 @@ func (s *Searcher) Search(ctx context.Context, q string, limit int) ([]Result, [
 		}
 	}
 
-	results, errs, complete := s.runSources(ctx, q, limit, softBudget)
-	// 有结果就落盘（哪怕个别音源报错：能放的那部分就是能放）；
-	// 一条都没有且全是错误时不写，免得一次网络抖动把「没有这首歌」钉死。
+	results, errs, complete := s.runSources(ctx, q, SearchFetchLimit, softBudget)
+	// 缓存存完整结果集，前端翻页/换设备都直接读这里；返回值再按调用方 limit 截断。
 	if s.cache != nil && (len(results) > 0 || len(errs) == 0) {
-		s.cache.Put(q, limit, results, errs)
+		s.cache.Put(q, SearchFetchLimit, results, errs)
+	}
+	if len(results) > limit {
+		results = results[:limit]
 	}
 	// 慢源还没回来：前台先交付，后台补齐后写回缓存。
 	if !complete {
@@ -234,8 +236,8 @@ func (s *Searcher) LiveSearch(ctx context.Context, q string, limit int) ([]Resul
 	if limit <= 0 {
 		limit = 24
 	}
-	if limit > 60 {
-		limit = 60
+	if limit > SearchFetchLimit {
+		limit = SearchFetchLimit
 	}
 	results, errs, _ := s.liveSearch(ctx, q, limit)
 	return results, errs
@@ -243,9 +245,12 @@ func (s *Searcher) LiveSearch(ctx context.Context, q string, limit int) ([]Resul
 
 // liveSearch 是「等满预算」的版本：手动刷新和后台补全都用它。
 func (s *Searcher) liveSearch(ctx context.Context, q string, limit int) ([]Result, []string, bool) {
-	results, errs, complete := s.runSources(ctx, q, limit, hardBudget)
+	results, errs, complete := s.runSources(ctx, q, SearchFetchLimit, hardBudget)
 	if s.cache != nil && (len(results) > 0 || len(errs) == 0) {
-		s.cache.Put(q, limit, results, errs)
+		s.cache.Put(q, SearchFetchLimit, results, errs)
+	}
+	if len(results) > limit {
+		results = results[:limit]
 	}
 	return results, errs, complete
 }
@@ -280,6 +285,42 @@ func dedupe(in []Result) []Result {
 		}
 		seen[k] = true
 		out = append(out, r)
+	}
+	return out
+}
+
+// SearchFetchLimit 是每个音源一次搜索最多拉取的条数，也是合并后保留的上限。
+// 前端只按页取 20 条，但后端先把大结果集合并、去重、过滤好，翻页时不再重复请求音源。
+const SearchFetchLimit = 1000
+
+// MinPlayableDuration 低于这个秒数的结果不当作一首完整的歌。
+const MinPlayableDuration = 45
+
+// PlayableResult 判断一条结果是否值得送到前端：必须有稳定播放地址、
+// 不是 30 秒试听、不是会员/付费/无法直连，也不能是十几秒的片段。
+func PlayableResult(r Result) bool {
+	if strings.TrimSpace(r.Stream) == "" || r.Preview {
+		return false
+	}
+	if r.Duration > 0 && r.Duration < MinPlayableDuration {
+		return false
+	}
+	note := r.Note
+	for _, bad := range []string{"会员", "付费", "无法直接播放", "无法播放", "试听"} {
+		if strings.Contains(note, bad) {
+			return false
+		}
+	}
+	return true
+}
+
+// PlayableResults 过滤掉不可播放的结果，保持原有顺序。
+func PlayableResults(in []Result) []Result {
+	out := make([]Result, 0, len(in))
+	for _, r := range in {
+		if PlayableResult(r) {
+			out = append(out, r)
+		}
 	}
 	return out
 }
@@ -395,7 +436,7 @@ func (s *Searcher) searchArchive(ctx context.Context, q string, limit int) ([]Re
 	v.Add("fl[]", "title")
 	v.Add("fl[]", "creator")
 	v.Add("fl[]", "year")
-	v.Set("rows", strconv.Itoa(minInt(limit, 12)))
+	v.Set("rows", strconv.Itoa(minInt(limit, SearchFetchLimit)))
 	v.Set("page", "1")
 	v.Set("output", "json")
 	var resp struct {

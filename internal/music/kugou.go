@@ -157,8 +157,8 @@ func (s *Searcher) searchKugou(ctx context.Context, q string, limit int) ([]Resu
 	if n < 10 {
 		n = 10
 	}
-	if n > 60 {
-		n = 60
+	if n > SearchFetchLimit {
+		n = SearchFetchLimit
 	}
 	v := url.Values{}
 	v.Set("format", "json")

@@ -30,6 +30,22 @@ func (s *Server) handleCharts(w http.ResponseWriter, r *http.Request) {
 		limit = 60
 	}
 	charts := s.o.Search.Charts(r.Context(), limit)
+	// 前端只拿能直接播的：没有稳定地址、十几秒片段的榜单项直接剔除，
+	// 并重排名次，避免点开才发现放不了。
+	for ci := range charts {
+		items := charts[ci].Items[:0]
+		for _, it := range charts[ci].Items {
+			if strings.TrimSpace(it.Stream) == "" {
+				continue
+			}
+			if it.Duration > 0 && it.Duration < 45 {
+				continue
+			}
+			it.Rank = len(items) + 1
+			items = append(items, it)
+		}
+		charts[ci].Items = items
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"charts": charts})
 	// 页面拿到数据后再悄悄把每榜前 10 首入库；用户不需要知道「缓存」这回事。
 	go s.autoSaveCharts(charts)
