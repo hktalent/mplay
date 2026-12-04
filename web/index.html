@@ -8,7 +8,7 @@
 <title>mplay · 随身影音</title>
 <link rel="icon" href="/static/icon.png" type="image/png" sizes="64x64">
 <link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
-<link rel="stylesheet" href="/style.css?v=20261204z6">
+<link rel="stylesheet" href="/style.css?v=20261204z9">
 </head>
 <body>
 <header class="topbar">
@@ -31,7 +31,6 @@
       <a href="#/library" data-tab="library">曲库<span class="tab-num" id="nav-count-library"></span></a>
       <a href="#/playlists" data-tab="playlists">列表<span class="tab-num" id="nav-count-playlists"></span></a>
       <a href="#/favorites" data-tab="favorites">收藏<span class="tab-num" id="nav-count-favorites"></span></a>
-      <a href="#/search" data-tab="search">搜索</a>
       <a href="#/settings" data-tab="settings">设置</a>
     </nav>
   </div>
@@ -349,6 +348,20 @@
             <option value="5">每 5 分钟</option>
             <option value="10">每 10 分钟</option>
             <option value="30">每 30 分钟</option>
+          </select>
+        </div>
+      </section>
+
+      <section class="card" id="card-auto-layout">
+        <header class="card-head">
+          <h2>自动布局</h2>
+          <span class="tag">排版</span>
+        </header>
+        <p class="card-desc">同一行卡片自动等高，短卡片不会被长卡片衬得参差不齐。</p>
+        <div class="row">
+          <select id="sel-auto-layout" class="select" aria-label="自动布局">
+            <option value="1">开启</option>
+            <option value="0">关闭</option>
           </select>
         </div>
       </section>
@@ -857,12 +870,12 @@
 <script src="/viz3d.js?v=20261203f"></script>
 <script src="/lyrics.js?v=20261203f"></script>
 <script src="/player.js?v=20261204n"></script>
-<script src="/playlists.js?v=20261204z6"></script>
-<script src="/favdl.js?v=20261204z6"></script>
+<script src="/playlists.js?v=20261204z9"></script>
+<script src="/favdl.js?v=20261204z9"></script>
 <script src="/audiofx.js?v=20261203f"></script>
 <script src="/palette.js?v=20261203b"></script>
-<script src="/app.js?v=20261204z6"></script>
-<script src="/discover.js?v=20261204z6"></script>
+<script src="/app.js?v=20261204z9"></script>
+<script src="/discover.js?v=20261204z9"></script>
 <script src="/account.js?v=20261204n"></script>
 <script src="/libops.js?v=20261204n"></script>
 <script src="/media-session.js?v=20261204n"></script>

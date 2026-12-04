@@ -2770,3 +2770,6 @@ main {
   .cards-grid { grid-template-columns: 1fr !important; }
   .cards-grid > * { min-width: 0; }
 }
+
+/* ── 自动布局：同一行卡片等高，消除参差 ───────────────── */
+html.layout-auto #view-settings .cards { align-items: stretch; }

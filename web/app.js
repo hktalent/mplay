@@ -73,6 +73,7 @@
     nowTrans: '',
     searchMode: 'song',
     autoRefresh: Number(LS.get('autoRefresh', 5)) || 0,
+    autoLayout: LS.get('autoLayout', '1') !== '0',
     lastQuery: '',
     searchPage: 1,
     seeking: false,
@@ -4683,6 +4684,12 @@
     updateNavCounts();
   }
 
+  function applyAutoLayout() {
+    document.documentElement.classList.toggle('layout-auto', !!S.autoLayout);
+    const sel = $('sel-auto-layout');
+    if (sel) sel.value = S.autoLayout ? '1' : '0';
+  }
+
   function applyAutoRefresh() {
     if (autoRefreshTimer) { clearInterval(autoRefreshTimer); autoRefreshTimer = 0; }
     const min = Math.max(0, Number(S.autoRefresh) || 0);
@@ -4708,6 +4715,16 @@
       });
     }
     applyAutoRefresh();
+    const layoutSel = $('sel-auto-layout');
+    if (layoutSel) {
+      layoutSel.value = S.autoLayout ? '1' : '0';
+      layoutSel.addEventListener('change', function () {
+        S.autoLayout = this.value === '1';
+        LS.set('autoLayout', S.autoLayout ? '1' : '0');
+        applyAutoLayout();
+      });
+    }
+    applyAutoLayout();
     bindPointerGlow();
     bindLibraryPin();
     bindViewHeads();
