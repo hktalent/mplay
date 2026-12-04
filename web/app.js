@@ -916,6 +916,23 @@
     return ph;
   }
 
+  // 全站统一图标（web/thumb.js）；万一分片没加载到，用本机占位兜底，样子相同。
+  function thumbIcon(title, cover, seed) {
+    if (window.MPThumb) return window.MPThumb.make({ title: title, cover: cover, seed: seed });
+    const thumb = document.createElement('div');
+    thumb.className = 'thumb';
+    thumb.appendChild(thumbPlaceholder({ title: title, id: seed }));
+    if (cover) {
+      const img = document.createElement('img');
+      img.loading = 'lazy';
+      img.alt = '';
+      img.src = cover;
+      img.addEventListener('error', function () { img.remove(); }, { once: true });
+      thumb.appendChild(img);
+    }
+    return thumb;
+  }
+
   function trackRow(e) {
     const row = document.createElement('div');
     row.className = 'track-row';
@@ -924,19 +941,7 @@
     if (e.peer && e.peerOnline === false) row.classList.add('is-remote-offline');
     if (e.missing) row.classList.add('is-missing');
 
-    const thumb = document.createElement('div');
-    thumb.className = 'thumb';
-    // 先把首字图标铺上，再把封面盖上去：图没加载完或加载失败都能看到首字。
-    thumb.appendChild(thumbPlaceholder(e));
-    if (e.hasCover) {
-      const img = document.createElement('img');
-      img.loading = 'lazy';
-      img.alt = '';
-      img.src = withToken('/cover/' + encodeURIComponent(e.id));
-      // 封面地址失效（文件被删、缓存没了、对端离线）时把图撤掉，露出底下的首字图标。
-      img.addEventListener('error', function () { img.remove(); }, { once: true });
-      thumb.appendChild(img);
-    }
+    const thumb = thumbIcon(e.title, e.hasCover ? withToken('/cover/' + encodeURIComponent(e.id)) : '', e.id);
     const kind = document.createElement('span');
     kind.className = 'kind';
     kind.textContent = e.kind === 'video' ? T('视频') : (e.ext || '').replace('.', '').toUpperCase();
@@ -2021,14 +2026,14 @@
     if (!item) return;
     $('mini-title').textContent = item.title || '';
     $('mini-artist').textContent = item.artist || (item.kind === 'video' ? T('视频') : '');
+    // 迷你条的图标和曲库/搜索/收藏/列表同一套：有封面用封面，没有用歌名首字。
     const cover = $('mini-cover');
-    if (item.cover) {
-      cover.style.backgroundImage = 'url("' + item.cover.replace(/"/g, '%22') + '")';
-      cover.textContent = '';
-    } else {
-      cover.style.backgroundImage = '';
-      cover.textContent = (item.title || '♪').trim().charAt(0).toUpperCase() || '♪';
-    }
+    const miniCover = item.cover
+      ? (item.cover.indexOf('http') === 0 ? item.cover : withToken(item.cover))
+      : '';
+    cover.style.backgroundImage = '';
+    cover.textContent = '';
+    cover.appendChild(thumbIcon(item.title, miniCover, item.mediaId || item.id));
   }
 
   function next(delta, keepView) {
@@ -2174,22 +2179,7 @@
     const bkey = batchKey(r);
     card.dataset.batchKey = bkey;
     if (batchSel.has(bkey)) card.classList.add('is-picked');
-    const thumb = document.createElement('div');
-    thumb.className = 'thumb';
-    if (r.cover) {
-      const img = document.createElement('img');
-      img.loading = 'lazy';
-      img.alt = '';
-      img.src = r.cover;
-      img.addEventListener('error', function () { img.remove(); thumb.innerHTML = '<div class="ph" style="--hue:' + hue(r.title) + '">♪</div>'; });
-      thumb.appendChild(img);
-    } else {
-      const ph = document.createElement('div');
-      ph.className = 'ph';
-      ph.style.setProperty('--hue', String(hue(r.title)));
-      ph.textContent = (r.title || '♪').charAt(0).toUpperCase();
-      thumb.appendChild(ph);
-    }
+    const thumb = thumbIcon(r.title, r.cover || '', r.id);
     const meta = document.createElement('div');
     meta.className = 'meta';
     const t = document.createElement('div');
@@ -2362,6 +2352,8 @@
       const row = document.createElement('div');
       row.className = 'lib-hit-row';
       row.dataset.id = e.id;
+      // 搜索页的曲库命中也是「一行一首」，图标跟曲库一致：有封面用封面，否则首字。
+      row.appendChild(thumbIcon(e.title || e.name, e.hasCover ? withToken('/cover/' + encodeURIComponent(e.id)) : '', e.id));
       const meta = document.createElement('div');
       meta.className = 'meta';
       const t = document.createElement('div');

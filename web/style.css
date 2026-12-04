@@ -408,7 +408,7 @@ h1 { margin: 0; font-size: clamp(24px, 2.4vw, 30px); letter-spacing: -0.02em; fo
 .track-row.is-playing { border-color: rgba(var(--accent-rgb), 0.4); background: var(--accent-soft); }
 
 .thumb {
-  position: relative; width: 58px; height: 58px; border-radius: 12px;
+  position: relative; flex: 0 0 auto; width: 58px; height: 58px; border-radius: 12px;
   overflow: hidden; background: var(--panel2);
   display: grid; place-items: center;
 }
@@ -558,7 +558,6 @@ h1 { margin: 0; font-size: clamp(24px, 2.4vw, 30px); letter-spacing: -0.02em; fo
   .batch-actions .batch-go { margin-left: auto; }
 }
 
-.song-card .thumb { width: 56px; height: 56px; }
 .song-card .meta { min-width: 0; }
 .song-card .title {
   font-size: 14px; font-weight: 600;
@@ -988,10 +987,13 @@ h1 { margin: 0; font-size: clamp(24px, 2.4vw, 30px); letter-spacing: -0.02em; fo
 @keyframes miniIn { from { opacity: 0; transform: translate(-50%, 8px); } to { opacity: 1; transform: translate(-50%, 0); } }
 .mini[hidden] { display: none; }
 .mini-cover {
-  width: 40px; height: 40px; border-radius: 9px; border: 0;
+  width: 40px; height: 40px; border-radius: 9px; border: 0; padding: 0;
   background: var(--panel2) center/cover; flex: 0 0 auto; overflow: hidden;
   display: grid; place-items: center; color: var(--accent); font-weight: 700;
 }
+/* 迷你条里的图标沿用统一缩略图，尺寸跟着按钮走 */
+.mini-cover .thumb { width: 100%; height: 100%; border-radius: inherit; box-shadow: none; }
+.mini-cover .thumb .ph { font-size: 17px; }
 .mini-meta { min-width: 0; flex: 0 1 220px; cursor: pointer; }
 .mini-title { color: var(--text); font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .mini-artist { color: var(--muted); font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -1601,8 +1603,6 @@ body.pick-on #lib-list, body.pick-on #sr-list, body.pick-on #track-list { paddin
 /* 收藏页 */
 #view-favorites .list { display: flex; flex-direction: column; gap: 8px; }
 .fav-row { padding: 10px 12px; }
-.fav-row .thumb { width: 46px; height: 46px; }
-.fav-row .thumb img { width: 100%; height: 100%; object-fit: cover; }
 #fav-empty { margin-top: 40px; }
 
 /* 「这首歌在哪些列表里」弹层 */
@@ -2263,7 +2263,6 @@ input:disabled, select:disabled, textarea:disabled {
   .track-title { font-size: 13.5px; }
 
   .song-card { grid-template-columns: 48px minmax(0, 1fr) auto auto; gap: 8px; padding: 8px; }
-  .song-card .thumb { width: 48px; height: 48px; }
   .song-card .title { font-size: 13.5px; }
   .song-card .go { width: 32px; height: 32px; }
 
@@ -2285,7 +2284,6 @@ input:disabled, select:disabled, textarea:disabled {
   .tile b { font-size: 20px; }
   .head-actions .btn { font-size: 12px; padding: 8px 4px; }
   .song-card { grid-template-columns: 44px minmax(0, 1fr) auto auto; }
-  .song-card .thumb { width: 44px; height: 44px; }
 }
 
 /* 无法播放的条目（文件被删/移走/无权限）：只隐藏不删除。

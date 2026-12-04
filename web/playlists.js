@@ -175,20 +175,19 @@
   function detailRow(t, i, data) {
     const row = document.createElement('div');
     row.className = 'track-row pl-row' + (t.playable ? '' : ' is-missing');
-    const thumb = document.createElement('div');
-    thumb.className = 'thumb';
-    if (t.playable && t.hasCover) {
-      const img = document.createElement('img');
-      img.loading = 'lazy';
-      img.alt = '';
-      img.src = B.withToken('/cover/' + encodeURIComponent(t.id));
-      thumb.appendChild(img);
-    } else {
-      const ph = document.createElement('div');
-      ph.className = 'ph';
-      ph.textContent = (t.title || '?').trim().charAt(0).toUpperCase() || '♪';
-      thumb.appendChild(ph);
-    }
+    // 和曲库用同一套图标：有封面用封面，没有（或文件不在）用歌名首字。
+    const cover = t.playable && t.hasCover ? B.withToken('/cover/' + encodeURIComponent(t.id)) : '';
+    const thumb = window.MPThumb
+      ? window.MPThumb.make({ title: t.title, cover: cover, seed: t.id })
+      : (function () {
+        const th = document.createElement('div');
+        th.className = 'thumb';
+        const ph = document.createElement('div');
+        ph.className = 'ph';
+        ph.textContent = (t.title || '?').trim().charAt(0).toUpperCase() || '♪';
+        th.appendChild(ph);
+        return th;
+      })();
     const idx = document.createElement('span');
     idx.className = 'pl-idx';
     idx.textContent = String(i + 1);

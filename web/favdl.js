@@ -116,22 +116,19 @@
     row.className = 'track-row fav-row';
     row.dataset.id = it.id;
 
-    const thumb = document.createElement('div');
-    thumb.className = 'thumb';
-    if (it.cover) {
-      const img = document.createElement('img');
-      img.loading = 'lazy';
-      img.alt = '';
-      img.src = it.cover.indexOf('http') === 0 ? it.cover : B.withToken(it.cover);
-      img.addEventListener('error', function () { img.remove(); });
-      thumb.appendChild(img);
-    }
-    if (!thumb.firstChild) {
-      const ph = document.createElement('div');
-      ph.className = 'ph';
-      ph.textContent = (it.title || '?').trim().charAt(0).toUpperCase() || '♪';
-      thumb.appendChild(ph);
-    }
+    // 和曲库用同一套图标：有封面用封面，没有用歌名首字。
+    const cover = it.cover ? (it.cover.indexOf('http') === 0 ? it.cover : B.withToken(it.cover)) : '';
+    const thumb = window.MPThumb
+      ? window.MPThumb.make({ title: it.title, cover: cover, seed: it.id })
+      : (function () {
+        const t = document.createElement('div');
+        t.className = 'thumb';
+        const ph = document.createElement('div');
+        ph.className = 'ph';
+        ph.textContent = (it.title || '?').trim().charAt(0).toUpperCase() || '♪';
+        t.appendChild(ph);
+        return t;
+      })();
 
     const meta = document.createElement('div');
     meta.className = 'track-meta';
