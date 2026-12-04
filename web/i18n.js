@@ -817,6 +817,9 @@
     /* ── v3.5.x 新界面文案 ── */
     ["发现", "Discover"],
     ["大家在搜", "Trending"],
+    ["大家在搜 · 全部", "Trending · all"],
+    ["展开全部", "Show all"],
+    ["收起", "Collapse"],
     ["热歌榜", "Hot songs"],
     ["下载榜", "Downloads"],
     ["听歌榜", "Most played"],

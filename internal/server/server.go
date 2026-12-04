@@ -115,6 +115,10 @@ type Server struct {
 	// peerHTTP 是访问对端用的客户端：没有整体超时（媒体流可能很长），
 	// 但限制了建连与响应头时间，避免「对端假死」把播放页拖住。
 	peerHTTP *http.Client
+
+	// guard 是公网侧反爬/限流层；staticCache 缓存 embed 静态资源，避免每次读盘。
+	guard       *antiCrawler
+	staticCache sync.Map
 }
 
 // newPeerHTTPClient 专门给对端请求用：连接/响应头有上限，body 不限时
@@ -139,6 +143,7 @@ func New(o Options) *Server {
 		events:    newEventHub(),
 		chat:      NewChatPresence(),
 		peerHTTP:  newPeerHTTPClient(),
+		guard:     newAntiCrawlerFor(o.Cfg),
 	}
 	s.users = o.Users
 	s.scrape = o.Scrape
@@ -308,6 +313,7 @@ func New(o Options) *Server {
 	s.mux.HandleFunc("GET /api/listeners", s.handleListeners)
 	s.mux.HandleFunc("GET /api/cache/status", s.handleCacheStatus)
 	s.mux.HandleFunc("POST /api/cache/run", s.handleCacheRun)
+	s.mux.HandleFunc("GET /robots.txt", s.handleRobots)
 	s.mux.HandleFunc("/", s.handleStatic)
 
 	go s.precacheWorker()
@@ -332,14 +338,19 @@ func (s *Server) Close() {
 
 // Handler 返回给 http.Server 的最终 handler（带鉴权与安全头）。
 func (s *Server) Handler() http.Handler {
-	return s.securityHeaders(s.auth(s.identify(s.mux)))
+	// identify 必须在 auth 之前：写接口要用当前会话判断「登录用户/管理员」，
+	// 旧顺序会让 userFrom 永远为空，远程登录用户改不了自己的收藏与列表。
+	return s.securityHeaders(s.identify(s.antiCrawl(s.auth(s.mux))))
 }
 
 func (s *Server) securityHeaders(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
 		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("X-Frame-Options", "DENY")
 		h.Set("Referrer-Policy", "no-referrer")
+		h.Set("X-Robots-Tag", "noindex, nofollow, noarchive, nosnippet")
+		h.Set("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=()")
 		h.Set("Content-Security-Policy", strings.Join([]string{
 			"default-src 'self'",
 			"img-src 'self' data: blob: https:",
@@ -350,9 +361,18 @@ func (s *Server) securityHeaders(next http.Handler) http.Handler {
 			"font-src 'self' data:",
 			"base-uri 'none'",
 			"form-action 'self'",
+			"frame-ancestors 'none'",
+			"object-src 'none'",
 		}, "; "))
 		if r.URL.Path == "/api/health" {
 			h.Set("Access-Control-Allow-Origin", "*")
+		}
+		if r.TLS != nil || strings.EqualFold(strings.TrimSpace(r.Header.Get("X-Forwarded-Proto")), "https") {
+			h.Set("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+		}
+		// 首页签发门禁 Cookie：浏览器后续的 /api、/media、/cover 请求自动带上。
+		if s.guard != nil && (r.URL.Path == "/" || r.URL.Path == "/index.html") {
+			s.guard.issueGate(w, r)
 		}
 		next.ServeHTTP(w, r)
 	})
@@ -393,7 +413,12 @@ func (s *Server) auth(next http.Handler) http.Handler {
 				return
 			}
 			// 已登录的账号可以写自己的数据（v3.4.0）：收藏、列表、标签、目录。
-			if s.userFrom(r) != nil {
+			// 但配置、扫描、更新、用户管理等运维接口只有管理员能碰。
+			if me := s.userFrom(r); me != nil {
+				if adminOnlyPath(p) && !me.Admin {
+					writeJSON(w, http.StatusForbidden, map[string]any{"error": "只有管理员能执行这个操作"})
+					return
+				}
 				next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), ctxKeyLocal, local)))
 				return
 			}
@@ -423,6 +448,20 @@ func (s *Server) auth(next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), ctxKeyLocal, local)))
 	})
+}
+
+// adminOnlyPath 是登录用户也必须再验管理员身份的运维/破坏性接口。
+func adminOnlyPath(p string) bool {
+	switch p {
+	case "/api/config", "/api/update", "/api/update/apply", "/api/pick/folder", "/api/open",
+		"/api/cache/run", "/api/library/scan", "/api/library/probe", "/api/library/trash",
+		"/api/library/tags", "/api/library/rename", "/api/library/identify", "/api/library/scrape",
+		"/api/library/missing/clear":
+		return true
+	}
+	return strings.HasPrefix(p, "/api/update/") ||
+		strings.HasPrefix(p, "/api/crawl/") ||
+		strings.HasPrefix(p, "/api/auth/users")
 }
 
 func isUnsafeMethod(m string) bool {
@@ -461,11 +500,18 @@ func (s *Server) handleStatic(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	data, err := fs.ReadFile(s.o.Web, name)
-	if err != nil {
-		// 前端是 hash 路由，未知静态路径统一 404，避免掩盖真实缺文件。
-		http.NotFound(w, r)
-		return
+	var data []byte
+	if v, ok := s.staticCache.Load(name); ok {
+		data = v.([]byte)
+	} else {
+		b, err := fs.ReadFile(s.o.Web, name)
+		if err != nil {
+			// 前端是 hash 路由，未知静态路径统一 404，避免掩盖真实缺文件。
+			http.NotFound(w, r)
+			return
+		}
+		data = b
+		s.staticCache.Store(name, data)
 	}
 	ctype := mime.TypeByExtension(path.Ext(name))
 	switch path.Ext(name) {
@@ -484,10 +530,33 @@ func (s *Server) handleStatic(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", ctype)
 	if name == "index.html" {
 		w.Header().Set("Cache-Control", "no-store")
+	} else if r.URL.Query().Get("v") != "" {
+		// index.html 里所有静态资源都带 ?v=<构建号>，旧版本不会复用新文件名。
+		w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
 	} else {
 		w.Header().Set("Cache-Control", "no-cache")
 	}
 	http.ServeContent(w, r, name, time.Time{}, bytes.NewReader(data))
+}
+
+// setSameOriginCORS 只给同源页面开媒体读权限。
+// 旧代码用 * 让任意站点都能 fetch 音频/封面并拖走数据；同源播放/WebAudio 根本不需要 CORS。
+func setSameOriginCORS(w http.ResponseWriter, r *http.Request) {
+	origin := strings.TrimSpace(r.Header.Get("Origin"))
+	if origin == "" || !netguard.SameOrigin(r) {
+		return
+	}
+	h := w.Header()
+	h.Set("Access-Control-Allow-Origin", origin)
+	h.Add("Vary", "Origin")
+	h.Set("Access-Control-Expose-Headers", "Content-Length, Content-Range, Accept-Ranges, Content-Type")
+}
+
+// handleRobots 明确拒绝所有搜索引擎收录：这是私人曲库，不是内容站。
+func (s *Server) handleRobots(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.Header().Set("Cache-Control", "public, max-age=86400")
+	_, _ = io.WriteString(w, "User-agent: *\nDisallow: /\n")
 }
 
 // writeJSON 统一 JSON 输出。

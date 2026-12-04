@@ -190,3 +190,39 @@ func CheckURL(ctx context.Context, raw string) error {
 	}
 	return nil
 }
+
+// ClientIP 返回用于限流/风控的客户端地址。
+//
+// 直连公网时只信 RemoteAddr（转发头可以被客户端随便写）。
+// 只有当对端是回环（典型是同机反代把 RemoteAddr 改成了 127.0.0.1）时，
+// 才按 Cloudflare / 通用反代的顺序读取转发头。
+// 内网来源（例如同一局域网的另一台机器）一律只信 RemoteAddr：否则对方随手写
+// 一个 X-Forwarded-For 就能绕过所有按 IP 的限速与封禁。
+func ClientIP(r *http.Request) string {
+	if r == nil {
+		return ""
+	}
+	remote := requestIP(r)
+	if remote != nil && !remote.IsLoopback() {
+		return remote.String()
+	}
+	for _, h := range []string{"CF-Connecting-IP", "True-Client-IP", "X-Real-IP"} {
+		if ip := net.ParseIP(strings.TrimSpace(r.Header.Get(h))); ip != nil {
+			return ip.String()
+		}
+	}
+	if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
+		// 从右往左取：最右侧是最近一层反代追加的真实对端。
+		// 取最左侧会被客户端自己伪造的 X-Forwarded-For 骗过，等于没有限速。
+		parts := strings.Split(xff, ",")
+		for i := len(parts) - 1; i >= 0; i-- {
+			if ip := net.ParseIP(strings.TrimSpace(parts[i])); ip != nil {
+				return ip.String()
+			}
+		}
+	}
+	if remote != nil {
+		return remote.String()
+	}
+	return strings.TrimSpace(r.RemoteAddr)
+}

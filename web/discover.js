@@ -290,25 +290,75 @@
     } catch (e) { B.toastErr(e); }
   }
 
+  let trendItems = [];
+  let trendBound = false;
+  const TREND_CHIPS = 10;
+
+  function trendChip(it, className) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'trend-chip' + (className ? ' ' + className : '');
+    b.textContent = it.query;
+    b.title = it.query;
+    b.addEventListener('click', function () {
+      setTrendOpen(false);
+      B.go('search', { q: it.query });
+    });
+    return b;
+  }
+
+  function renderTrendPop() {
+    const grid = $('trend-pop-grid');
+    if (!grid) return;
+    grid.innerHTML = '';
+    trendItems.forEach(function (it) { grid.appendChild(trendChip(it)); });
+  }
+
+  function setTrendOpen(open) {
+    const btn = $('trend-toggle');
+    const pop = $('trend-pop');
+    if (!btn || !pop) return;
+    pop.hidden = !open;
+    btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+    btn.title = T(open ? '收起' : '展开全部');
+    btn.setAttribute('aria-label', btn.title);
+    if (open) renderTrendPop();
+  }
+
+  function bindTrend() {
+    if (trendBound) return;
+    const btn = $('trend-toggle');
+    const pop = $('trend-pop');
+    const close = $('trend-pop-close');
+    if (!btn || !pop) return;
+    trendBound = true;
+    btn.addEventListener('click', function (ev) {
+      ev.stopPropagation();
+      setTrendOpen(pop.hidden);
+    });
+    if (close) close.addEventListener('click', function () { setTrendOpen(false); });
+    document.addEventListener('click', function (ev) {
+      if (pop.hidden) return;
+      if (pop.contains(ev.target) || btn.contains(ev.target)) return;
+      setTrendOpen(false);
+    });
+    document.addEventListener('keydown', function (ev) {
+      if (ev.key === 'Escape' && !pop.hidden) setTrendOpen(false);
+    });
+  }
+
   async function loadTrends() {
     try {
-      const data = await B.api('/api/trends?limit=14');
+      const data = await B.api('/api/trends?limit=30');
       const box = $('trend-chips');
       const strip = box && box.closest('.trend-strip');
       if (!box) return;
       box.innerHTML = '';
-      const items = (data.items || []);
-      if (strip) strip.hidden = !items.length;
-      items.forEach(function (it) {
-        const b = document.createElement('button');
-        b.type = 'button';
-        b.className = 'trend-chip';
-        b.textContent = it.query;
-        b.addEventListener('click', function () {
-          B.go('search', { q: it.query });
-        });
-        box.appendChild(b);
-      });
+      trendItems = (data.items || []).filter(function (it) { return it && it.query; });
+      if (strip) strip.hidden = !trendItems.length;
+      trendItems.slice(0, TREND_CHIPS).forEach(function (it) { box.appendChild(trendChip(it)); });
+      if (!trendItems.length) setTrendOpen(false);
+      bindTrend();
     } catch (e) { /* 静默 */ }
   }
 

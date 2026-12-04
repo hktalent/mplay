@@ -618,7 +618,9 @@ h1 { margin: 0; font-size: clamp(24px, 2.4vw, 30px); letter-spacing: -0.02em; fo
 /* v2.3.5：播放页高度跟随视口，短窗口只压缩舞台，不产生页面滚动条 */
 @media (min-width: 761px) {
   #view-player {
-    max-height: calc(100dvh - var(--header-h) - 22px - var(--footer-h) - 84px - var(--mini-h));
+    flex: 1 1 auto;
+    min-height: 0;
+    max-height: none;
     display: flex; flex-direction: column;
   }
   #view-player > .player-path { flex: 0 0 auto; }
@@ -922,7 +924,7 @@ h1 { margin: 0; font-size: clamp(24px, 2.4vw, 30px); letter-spacing: -0.02em; fo
 
 .lyrics {
   position: relative; flex: 1 1 auto; overflow-y: auto; overflow-x: hidden;
-  padding: 22px 10px 40% 10px;
+  padding: 22px 10px clamp(40px, 10%, 72px) 10px;
   scrollbar-width: thin; scrollbar-color: rgba(var(--ink-rgb), 0.15) transparent;
   mask-image: linear-gradient(180deg, transparent, #000 8%, #000 88%, transparent);
   -webkit-mask-image: linear-gradient(180deg, transparent, #000 8%, #000 88%, transparent);
@@ -1264,7 +1266,7 @@ h1 { margin: 0; font-size: clamp(24px, 2.4vw, 30px); letter-spacing: -0.02em; fo
   .player { grid-template-columns: 1fr; }
   .stage.is-audio { aspect-ratio: 4 / 3; }
   .lyric-side { max-height: 48vh; min-height: 320px; }
-  .lyrics { padding-bottom: 30%; }
+  .lyrics { padding-bottom: clamp(32px, 9%, 56px); }
   .track-row { grid-template-columns: 48px minmax(0, 1fr) auto; gap: 10px; padding: 8px 9px; }
   .thumb { width: 48px; height: 48px; }
   .track-side .track-dur { display: none; }
@@ -2391,12 +2393,13 @@ input:disabled, select:disabled, textarea:disabled {
 /* ── v3.5.0 发现页：多榜 + 20 条分页，tab/分页固定，只滚列表 ───── */
 .disc-wrap { display: grid; gap: 10px; padding: 0 0 18px; min-width: 0; }
 .trend-strip {
+  position: relative;
   display: flex; align-items: center; gap: 10px; min-width: 0;
   padding: 0 2px;
 }
 .trend-label { flex: none; font-size: 12px; color: var(--dim); letter-spacing: 0.02em; }
 .trend-chips {
-  display: flex; gap: 7px; min-width: 0; overflow-x: auto;
+  display: flex; flex: 1 1 auto; gap: 7px; min-width: 0; overflow-x: auto;
   scrollbar-width: none; padding: 1px 0;
 }
 .trend-chips::-webkit-scrollbar { display: none; }
@@ -2407,6 +2410,40 @@ input:disabled, select:disabled, textarea:disabled {
   transition: all 0.15s;
 }
 .trend-chip:hover { border-color: rgba(var(--accent-rgb), 0.5); background: var(--accent-soft); }
+.trend-toggle {
+  flex: none; width: 26px; height: 26px; padding: 0; border-radius: 999px;
+  border: 1px solid var(--line); background: rgba(var(--ink-rgb), 0.035); color: var(--dim);
+  display: inline-flex; align-items: center; justify-content: center; cursor: pointer;
+  transition: color .18s, border-color .18s, background .18s, transform .28s, box-shadow .18s;
+}
+.trend-toggle svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+.trend-toggle:hover { color: var(--text); border-color: rgba(var(--accent-rgb), .55); background: var(--accent-soft); box-shadow: 0 0 14px rgba(var(--accent-rgb), .28); }
+.trend-toggle[aria-expanded="true"] { color: var(--accent); border-color: rgba(var(--accent-rgb), .6); background: var(--accent-soft); transform: rotate(180deg); }
+
+.trend-pop {
+  position: absolute; left: 0; right: 0; top: calc(100% + 8px); z-index: 80;
+  max-height: min(56vh, 420px); overflow: auto; overscroll-behavior: contain;
+  padding: 12px; border-radius: 14px; border: 1px solid rgba(var(--accent-rgb), .28);
+  background: var(--panel);
+  background: color-mix(in srgb, var(--panel) 94%, transparent);
+  box-shadow: 0 24px 60px -22px rgba(var(--shadow-rgb), .85), 0 0 0 1px rgba(var(--accent-rgb), .08), 0 0 46px -12px rgba(var(--accent-rgb), .35);
+  backdrop-filter: blur(14px);
+  animation: trend-pop-in .18s cubic-bezier(.2,.8,.2,1);
+}
+.trend-pop[hidden] { display: none; }
+.trend-pop-head {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 0 2px 9px; font-size: 12px; color: var(--dim); letter-spacing: .02em;
+}
+.trend-pop-close {
+  width: 24px; height: 24px; padding: 0; border: 0; border-radius: 8px;
+  background: transparent; color: var(--dim); cursor: pointer;
+}
+.trend-pop-close:hover { color: var(--text); background: rgba(var(--ink-rgb), .07); }
+.trend-pop-close svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
+.trend-pop-grid { display: flex; flex-wrap: wrap; gap: 7px; }
+.trend-pop .trend-chip { height: 28px; }
+@keyframes trend-pop-in { from { opacity: 0; transform: translateY(-6px) scale(.99); } to { opacity: 1; transform: none; } }
 
 .disc-panel {
   border: 1px solid var(--line);
@@ -2838,4 +2875,63 @@ html.layout-auto #view-settings .cards { align-items: stretch; }
 #view-search .cards-grid { grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); }
 @media (max-width: 760px) {
   #view-search .cards-grid { grid-template-columns: 1fr; }
+}
+
+
+/* ── 歌曲卡片 hover：呼吸光 + 长幅扫光（v3.5.1） ───────────────────
+   只影响悬停态，不改变布局；光带被 .track-row 的 overflow:hidden 裁剪。 */
+@keyframes mplay-breathe {
+  0%, 100% {
+    border-color: rgba(var(--accent-rgb), 0.72);
+    box-shadow: 0 16px 34px -20px rgba(var(--shadow-rgb), 0.95),
+                0 0 0 1px rgba(var(--accent-rgb), 0.42),
+                0 0 34px 6px rgba(var(--accent-rgb), 0.38),
+                0 0 82px 18px rgba(var(--accent-rgb), 0.18);
+  }
+  50% {
+    border-color: rgba(var(--accent-rgb), 1);
+    box-shadow: 0 24px 52px -22px rgba(var(--shadow-rgb), 0.95),
+                0 0 0 2px rgba(var(--accent-rgb), 0.78),
+                0 0 52px 14px rgba(var(--accent-rgb), 0.62),
+                0 0 128px 38px rgba(var(--accent-rgb), 0.30);
+  }
+}
+@keyframes mplay-glow-pulse {
+  0%, 100% { opacity: .52; }
+  50% { opacity: .96; }
+}
+@keyframes mplay-sweep {
+  0%   { transform: translateX(-160%) skewX(-20deg); opacity: 0; }
+  12%  { opacity: .95; }
+  70%  { opacity: .7; }
+  100% { transform: translateX(260%) skewX(-20deg); opacity: 0; }
+}
+.track-row::before {
+  content: ""; position: absolute; top: -35%; bottom: -35%; left: 0;
+  width: 86%; pointer-events: none; z-index: 1; border-radius: inherit;
+  background: linear-gradient(100deg,
+    transparent 0%,
+    rgba(var(--accent-rgb), 0.16) 18%,
+    rgba(var(--accent-rgb), 0.52) 42%,
+    rgba(255, 255, 255, 0.48) 50%,
+    rgba(var(--accent-rgb), 0.42) 58%,
+    transparent 100%);
+  filter: blur(5px);
+  opacity: 0; transform: translateX(-160%) skewX(-20deg);
+}
+.track-row:hover::before {
+  animation: mplay-sweep 1.75s cubic-bezier(.35, 0, .25, 1) infinite;
+}
+.track-row:hover::after {
+  animation: mplay-glow-pulse 1.35s ease-in-out infinite;
+}
+.track-row:hover {
+  animation: mplay-breathe 1.9s ease-in-out infinite;
+  background-color: rgba(var(--accent-rgb), 0.055);
+}
+@media (prefers-reduced-motion: reduce) {
+  .track-row:hover { animation: none; }
+  .track-row:hover::before { animation: none; opacity: 0; }
+  .track-row:hover::after { animation: none; }
+  .trend-pop { animation: none; }
 }

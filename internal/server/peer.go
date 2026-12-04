@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"crypto/subtle"
 	"io"
 	"net/http"
 	"strconv"
@@ -21,6 +22,17 @@ import (
 // handlePeerSnapshot 给对端拉取用：只返回本机曲库，绝不把「从别人那儿合并来的
 // 那条」再往外发，否则 A↔B 互指会把条目翻倍。
 func (s *Server) handlePeerSnapshot(w http.ResponseWriter, r *http.Request) {
+	// 本机配了访问令牌时，快照也要求同一令牌：否则任何知道地址的人都能把整库
+	// 元数据拉走。未配令牌的实例仍按 P2P 共享的既有约定开放。
+	if !isLocal(r) {
+		if want := strings.TrimSpace(s.o.Cfg.AuthToken); want != "" {
+			given := strings.TrimSpace(r.Header.Get("X-Mplay-Token"))
+			if subtle.ConstantTimeCompare([]byte(given), []byte(want)) != 1 {
+				writeJSON(w, http.StatusUnauthorized, map[string]any{"error": "需要访问令牌"})
+				return
+			}
+		}
+	}
 	name := s.nodeName()
 	// v2.2.8：共享固定开启。旧配置里的 share:false 不再能把曲库藏起来；
 	// 导入列表能对回曲库的曲目本来就在 Lib 里，因此也随快照一起发出。

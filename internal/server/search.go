@@ -40,6 +40,10 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "缺少 q 参数"})
 		return
 	}
+	if len([]rune(q)) > 120 {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "搜索词过长"})
+		return
+	}
 	// 「大家在搜」按真实请求计数：缓存命中、对端共享都算搜过。
 	s.insights.recordQuery(q)
 	// 后端一次抓满（各音源 1000 条）再合并过滤，前端只按页取。
@@ -160,6 +164,10 @@ func (s *Server) handleSearchShared(w http.ResponseWriter, r *http.Request) {
 	q := strings.TrimSpace(r.URL.Query().Get("q"))
 	if q == "" {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "缺少 q 参数"})
+		return
+	}
+	if len([]rune(q)) > 120 {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "搜索词过长"})
 		return
 	}
 	limit := music.SearchFetchLimit

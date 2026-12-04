@@ -51,9 +51,6 @@ func sessionToken(r *http.Request) string {
 	if v := r.Header.Get("X-Mplay-Session"); v != "" {
 		return v
 	}
-	if v := r.URL.Query().Get("session"); v != "" {
-		return v
-	}
 	return ""
 }
 

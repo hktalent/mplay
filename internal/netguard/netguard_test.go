@@ -97,3 +97,21 @@ func TestSameOrigin(t *testing.T) {
 		t.Error("同源 Origin 应放行")
 	}
 }
+
+func TestClientIPIgnoresForwardedHeaderForLANPeer(t *testing.T) {
+	r := httptest.NewRequest(http.MethodGet, "/", nil)
+	r.RemoteAddr = "192.168.1.20:4567"
+	r.Header.Set("X-Forwarded-For", "8.8.8.8")
+	if got := ClientIP(r); got != "192.168.1.20" {
+		t.Fatalf("内网直连不应信任 XFF，实际 %q", got)
+	}
+}
+
+func TestClientIPUsesRightmostForwardedForBehindLoopbackProxy(t *testing.T) {
+	r := httptest.NewRequest(http.MethodGet, "/", nil)
+	r.RemoteAddr = "127.0.0.1:4567"
+	r.Header.Set("X-Forwarded-For", "1.2.3.4, 203.0.113.7")
+	if got := ClientIP(r); got != "203.0.113.7" {
+		t.Fatalf("同机反代应取最右侧真实地址，实际 %q", got)
+	}
+}

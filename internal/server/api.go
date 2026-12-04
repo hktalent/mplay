@@ -24,13 +24,17 @@ import (
 // ---------- 健康检查 / 配置 ----------
 
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
+	var stats any = map[string]any{}
+	if s.o.Lib != nil {
+		stats = s.o.Lib.Stats()
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":       true,
 		"version":  s.o.Version,
 		"desktop":  s.o.Desktop,
 		"platform": config.Platform(),
 		"uptime":   time.Since(s.start).Round(time.Second).String(),
-		"stats":    s.o.Lib.Stats(),
+		"stats":    stats,
 		// 健康检查是对外开放的（监控用），不能顺手把媒体目录的绝对路径送出去
 		"roots": len(s.o.Cfg.MediaDirs),
 	})
@@ -329,12 +333,25 @@ func (s *Server) handlePostConfig(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleLibrary(w http.ResponseWriter, r *http.Request) {
 	local := isLocal(r)
 	q := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("q")))
+	if len([]rune(q)) > 120 {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "搜索词过长"})
+		return
+	}
 	kind := r.URL.Query().Get("kind")
 	filter := r.URL.Query().Get("filter")
 	sortBy := r.URL.Query().Get("sort")
 	limit := 0
 	if v := r.URL.Query().Get("limit"); v != "" {
 		limit, _ = strconv.Atoi(v)
+	}
+	// 单次最多 500 条：既够库管批量操作，也避免一条请求把整库/带宽拖死。
+	if limit > 500 {
+		limit = 500
+	}
+	// 远程不给 limit 时不能返回整库（旧行为会让爬虫一次拉走全部元数据）；
+	// 本机保持原语义，桌面外壳的批量操作仍然可以拿全量。
+	if limit <= 0 && !local {
+		limit = 100
 	}
 	// offset 用于分页：曲库上万条时不至于只能看到前面一小截。
 	offset := 0
@@ -570,8 +587,7 @@ func (s *Server) handleMedia(w http.ResponseWriter, r *http.Request) {
 	// 允许跨源读取媒体：v1.9.0 起音效走 WebAudio，链上一旦有跨域资源且没有
 	// CORS 头，浏览器会直接静音。这里放开读权限（鉴权仍是令牌），换来的是
 	// 「同一枚令牌的几个实例之间」音效/频谱都能用。
-	w.Header().Set("Access-Control-Allow-Origin", "*")
-	w.Header().Set("Access-Control-Expose-Headers", "Content-Length, Content-Range, Accept-Ranges, Content-Type")
+	setSameOriginCORS(w, r)
 	if node, id, remote := s.peerOf(w, r); remote {
 		if node == nil {
 			return
@@ -618,7 +634,7 @@ func (s *Server) handleMedia(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleCover(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Access-Control-Allow-Origin", "*")
+	setSameOriginCORS(w, r)
 	if node, id, remote := s.peerOf(w, r); remote {
 		if node == nil {
 			return
@@ -647,6 +663,10 @@ func (s *Server) handleSearchLyrics(w http.ResponseWriter, r *http.Request) {
 	q := strings.TrimSpace(r.URL.Query().Get("q"))
 	if q == "" {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "缺少 q 参数"})
+		return
+	}
+	if len([]rune(q)) > 120 {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "搜索词过长"})
 		return
 	}
 	s.ensureSnippetIndex(r.Context())

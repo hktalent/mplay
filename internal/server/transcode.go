@@ -181,7 +181,7 @@ func (s *Server) serveTranscode(w http.ResponseWriter, r *http.Request, e media.
 		w.Header().Set("Cache-Control", "no-store")
 	}
 	w.Header().Set("X-MPlay-Transcode", format+"/"+strconv.Itoa(br))
-	w.Header().Set("Access-Control-Allow-Origin", "*")
+	setSameOriginCORS(w, r)
 	w.WriteHeader(http.StatusOK)
 
 	// 客户端一断开，r.Context() 被取消，CommandContext 会杀掉 ffmpeg；
