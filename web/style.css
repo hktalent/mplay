@@ -2730,3 +2730,43 @@ main {
 
 /* 未勾选时隐藏批量条，不占空间 */
 #search-results .batch-tools.is-empty { display: none !important; }
+
+/* ── 顶栏单行：导航回到最右侧，搜索框自适应 ───────────── */
+.bar { flex-wrap: nowrap; gap: 10px; }
+.brand-sub { display: none; }
+.searchbox { flex: 1 1 auto; min-width: 140px; }
+.tabs { margin-left: auto; gap: 2px; }
+.tabs a { padding: 8px 10px; font-size: 13px; }
+@media (max-width: 1100px) {
+  #swarm-chip, #update-chip { display: none !important; }
+}
+@media (max-width: 900px) {
+  .bar { flex-wrap: wrap; gap: 8px; }
+  .tabs { order: 2; margin-left: auto; max-width: 100%; overflow-x: auto; }
+  .searchbox { order: 3; flex: 1 1 100%; min-width: 0; }
+}
+
+/* ── 曲库浮层：竖排，关闭在右上，统计块在最下方 ───────── */
+.lib-actions-head { justify-content: space-between; width: 100%; }
+@media (min-width: 761px) {
+  .lib-actions {
+    width: 360px; max-width: calc(100vw - 24px);
+    flex-direction: column; align-items: stretch; gap: 7px;
+  }
+  .lib-actions .btn { width: 100%; justify-content: flex-start; }
+  .lib-actions #lib-tiles {
+    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px; margin: 4px 0 0; padding-top: 8px;
+    border-top: 1px solid var(--line);
+  }
+  .lib-actions #lib-tiles .tile-main { padding: 8px 10px; gap: 6px; }
+  .lib-actions #lib-tiles .tile b { font-size: 18px; }
+  .lib-actions #lib-tiles .tile em { display: none; }
+  .lib-actions #lib-tiles .tile-play { width: 28px; height: 28px; margin: 0 6px 0 0; }
+}
+
+/* ── 手机上歌曲列表回归单列一行一首 ───────────────────── */
+@media (max-width: 760px) {
+  .cards-grid { grid-template-columns: 1fr !important; }
+  .cards-grid > * { min-width: 0; }
+}

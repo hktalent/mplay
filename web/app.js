@@ -2306,10 +2306,8 @@
     playLibraryEntry(e, list, false);
   }
 
-  function renderLibraryHits(lib, q) {
+  function appendLibraryHits(grid, lib) {
     const items = (lib && lib.items) || [];
-    const wrap = document.createElement('div');
-    wrap.className = 'result-section lib-hits';
 
     items.slice(0, 12).forEach(function (e) {
       const row = document.createElement('div');
@@ -2348,9 +2346,9 @@
         playLibraryEntry(e, items, true);
       });
       row.addEventListener('dblclick', function () { openPlayerForLibraryEntry(e, items); });
-      wrap.appendChild(row);
+      grid.appendChild(row);
     });
-    return wrap;
+    return Math.min(items.length, 12);
   }
 
   /* v2.4.0 批量下载条：勾选 → 后台队列 → 轮询进度 → 完成后刷新曲库 */
@@ -2494,9 +2492,14 @@
       for (let i = 1; i <= total; i++) out.push(i);
       return out;
     }
+    if (current <= 3) {
+      const out = [1, 2, 3, 4, 5].filter(function (n) { return n <= total; });
+      if (total > 5) out.push('…', total);
+      return out;
+    }
     const out = [1];
-    const from = Math.max(2, current - 1);
-    const to = Math.min(total - 1, current + 1);
+    const from = Math.max(2, current - 2);
+    const to = Math.min(total - 1, current + 2);
     if (from > 2) out.push('…');
     for (let i = from; i <= to; i++) out.push(i);
     if (to < total - 1) out.push('…');
@@ -2567,38 +2570,36 @@
     });
     const total = Math.max(0, Number(data.total) || results.length);
     const libItems = page === 1 ? ((lib && lib.items) || []) : [];
-    if (libItems.length) box.appendChild(renderLibraryHits(lib, data.query || S.lastQuery));
     window.__lastSongResults = results;
+
+    const grid = document.createElement('div');
+    grid.className = 'cards-grid';
+    const libCount = libItems.length ? appendLibraryHits(grid, lib) : 0;
 
     if (!results.length) {
       hideSearchPager();
-      if (!libItems.length) {
+      if (!libCount) {
         box.innerHTML = T('<div class="empty"><div class="empty-art">∅</div><h2>没有搜到</h2><p>') +
           esc((data.errors && data.errors.length) ? data.errors.join('；') : T('曲库里也没有这首歌；刚加的文件请点「重新扫描曲库」。')) + '</p>' +
           '<div class="empty-actions"><button class="btn" type="button" id="sr-rescan">' + T('重新扫描曲库') + '</button>' +
           '<a class="btn ghost" href="#/search?mode=lyric&q=' + encodeURIComponent(S.lastQuery) + T('">改用歌词片段搜</a></div></div>');
         const rb = $('sr-rescan');
         if (rb) rb.addEventListener('click', function () { runRescan(); });
-      } else {
-        box.insertAdjacentHTML('beforeend', T('<p class="tiny search-note">在线音源没有结果，上面的曲库命中可以直接播放。</p>') +
-          ((data.errors && data.errors.length) ? T('<p class="tiny">') + esc(data.errors.join('；')) + '</p>' : ''));
+        return;
       }
+      const only = document.createElement('div');
+      only.className = 'result-section';
+      only.appendChild(grid);
+      box.appendChild(only);
       return;
     }
-    const grid = document.createElement('div');
-    grid.className = 'cards-grid';
+
     results.forEach(function (r) { grid.appendChild(songCard(r)); });
     const sec = document.createElement('div');
     sec.className = 'result-section';
     if (results.some(batchable)) sec.appendChild(buildBatchBar(results));
     sec.appendChild(grid);
     box.appendChild(sec);
-    if (data.errors && data.errors.length) {
-      const err = document.createElement('p');
-      err.className = 'tiny';
-      err.textContent = T('部分结果暂时取不到，已跳过');
-      box.appendChild(err);
-    }
     renderSearchPager(data, page);
   }
 

@@ -8,7 +8,7 @@
 <title>mplay · 随身影音</title>
 <link rel="icon" href="/static/icon.png" type="image/png" sizes="64x64">
 <link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
-<link rel="stylesheet" href="/style.css?v=20261204z5">
+<link rel="stylesheet" href="/style.css?v=20261204z6">
 </head>
 <body>
 <header class="topbar">
@@ -56,45 +56,6 @@
   <section class="view" id="view-library" hidden>
     <!-- v2.2.6：曲库页头、筛选、对端状态整块吸顶，滚动长列表时始终可见 -->
     <div class="lib-pin" id="lib-pin">
-    <div class="stat-tiles" id="lib-tiles" role="group" aria-label="曲库概览与筛选">
-      <div class="tile is-on" data-filter="all">
-        <button class="tile-main" type="button" data-filter="all">
-          <b id="st-total">–</b>
-          <span>全部<em>总音视频</em></span>
-        </button>
-        <button class="tile-play" type="button" data-play="all" data-collection="全部" aria-label="播放全部" title="按当前筛选播放这个集合">
-          <svg viewBox="0 0 24 24"><path d="M8 5.5l10 6.5-10 6.5z"/></svg>
-        </button>
-      </div>
-      <div class="tile" data-filter="audio">
-        <button class="tile-main" type="button" data-filter="audio">
-          <b id="st-audio">–</b>
-          <span>音频<em>总音频</em></span>
-        </button>
-        <button class="tile-play" type="button" data-play="audio" data-collection="音频" aria-label="播放全部音频" title="播放全部音频">
-          <svg viewBox="0 0 24 24"><path d="M8 5.5l10 6.5-10 6.5z"/></svg>
-        </button>
-      </div>
-      <div class="tile" data-filter="lyric">
-        <button class="tile-main" type="button" data-filter="lyric">
-          <b id="st-lyric">–</b>
-          <span>有歌词<em>音频带词</em></span>
-        </button>
-        <button class="tile-play" type="button" data-play="lyric" data-collection="有歌词" aria-label="播放全部有歌词的音频" title="播放全部有歌词的音频">
-          <svg viewBox="0 0 24 24"><path d="M8 5.5l10 6.5-10 6.5z"/></svg>
-        </button>
-      </div>
-      <div class="tile" data-filter="pending">
-        <button class="tile-main" type="button" data-filter="pending">
-          <b id="st-pending">–</b>
-          <span>待配歌词<em>音频缺词</em></span>
-        </button>
-        <button class="tile-play" type="button" data-play="pending" data-collection="待配歌词" aria-label="播放全部待配歌词的音频" title="播放全部待配歌词的音频">
-          <svg viewBox="0 0 24 24"><path d="M8 5.5l10 6.5-10 6.5z"/></svg>
-        </button>
-      </div>
-    </div>
-
     <div class="toolbar">
       <div class="toolbar-right">
         <div class="lib-search">
@@ -783,6 +744,46 @@
     <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6"/><path d="M16 16l5 5"/><path d="M11 8v6M8 11h6"/></svg>
     识别未匹配
   </button>
+
+  <div class="stat-tiles" id="lib-tiles" role="group" aria-label="曲库概览与筛选">
+    <div class="tile is-on" data-filter="all">
+      <button class="tile-main" type="button" data-filter="all">
+        <b id="st-total">–</b>
+        <span>全部<em>总音视频</em></span>
+      </button>
+      <button class="tile-play" type="button" data-play="all" data-collection="全部" aria-label="播放全部" title="按当前筛选播放这个集合">
+        <svg viewBox="0 0 24 24"><path d="M8 5.5l10 6.5-10 6.5z"/></svg>
+      </button>
+    </div>
+    <div class="tile" data-filter="audio">
+      <button class="tile-main" type="button" data-filter="audio">
+        <b id="st-audio">–</b>
+        <span>音频<em>总音频</em></span>
+      </button>
+      <button class="tile-play" type="button" data-play="audio" data-collection="音频" aria-label="播放全部音频" title="播放全部音频">
+        <svg viewBox="0 0 24 24"><path d="M8 5.5l10 6.5-10 6.5z"/></svg>
+      </button>
+    </div>
+    <div class="tile" data-filter="lyric">
+      <button class="tile-main" type="button" data-filter="lyric">
+        <b id="st-lyric">–</b>
+        <span>有歌词<em>音频带词</em></span>
+      </button>
+      <button class="tile-play" type="button" data-play="lyric" data-collection="有歌词" aria-label="播放全部有歌词的音频" title="播放全部有歌词的音频">
+        <svg viewBox="0 0 24 24"><path d="M8 5.5l10 6.5-10 6.5z"/></svg>
+      </button>
+    </div>
+    <div class="tile" data-filter="pending">
+      <button class="tile-main" type="button" data-filter="pending">
+        <b id="st-pending">–</b>
+        <span>待配歌词<em>音频缺词</em></span>
+      </button>
+      <button class="tile-play" type="button" data-play="pending" data-collection="待配歌词" aria-label="播放全部待配歌词的音频" title="播放全部待配歌词的音频">
+        <svg viewBox="0 0 24 24"><path d="M8 5.5l10 6.5-10 6.5z"/></svg>
+      </button>
+    </div>
+  </div>
+
 </div>
 
 <!-- 迷你播放条（固定头尾之间浮起） -->
@@ -856,12 +857,12 @@
 <script src="/viz3d.js?v=20261203f"></script>
 <script src="/lyrics.js?v=20261203f"></script>
 <script src="/player.js?v=20261204n"></script>
-<script src="/playlists.js?v=20261204z5"></script>
-<script src="/favdl.js?v=20261204z5"></script>
+<script src="/playlists.js?v=20261204z6"></script>
+<script src="/favdl.js?v=20261204z6"></script>
 <script src="/audiofx.js?v=20261203f"></script>
 <script src="/palette.js?v=20261203b"></script>
-<script src="/app.js?v=20261204z5"></script>
-<script src="/discover.js?v=20261204z5"></script>
+<script src="/app.js?v=20261204z6"></script>
+<script src="/discover.js?v=20261204z6"></script>
 <script src="/account.js?v=20261204n"></script>
 <script src="/libops.js?v=20261204n"></script>
 <script src="/media-session.js?v=20261204n"></script>
