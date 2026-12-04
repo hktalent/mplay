@@ -696,66 +696,12 @@
     } catch (e) {
       return null;
     }
-    const n = data.missing || 0;
-    // 同一数量只提示一次，避免每次加载都弹；数量变了再提醒。
-    if (n > 0 && S.missingAsked !== n) {
-      S.missingAsked = n;
-      // 启动时「已恢复上次播放」等 toast 会先出现，这里稍等一下再弹，
-      // 避免刚显示就被别的提示覆盖掉（提示条只有一个）。
-      setTimeout(function () {
-        if (S.missingAsked !== n || !document.getElementById('lib-miss-toggle')) return;
-        toastAction(T('有 ') + n + T(' 首文件已无法访问，已从列表隐藏'), T('清除这些条目'), function () {
-          clearMissing();
-        });
-      }, 1600);
-    } else if (!n) {
-      S.missingAsked = 0;
-    }
+    // 无法播放的条目只在后台标记并从列表隐藏，不再打扰用户。
     if (opts.reload !== false) loadLibrary().catch(function () {});
     return data;
   }
 
-  async function clearMissing() {
-    try {
-      const d = await api('/api/library/missing/clear', { method: 'POST' });
-      S.missingAsked = 0;
-      S.showMissing = false;
-      toast(T('已清除 ') + (d.removed || 0) + T(' 条无法播放的记录，文件未被删除'));
-      loadLibrary().catch(function () {});
-    } catch (e) {
-      toastErr(e);
-    }
-  }
 
-  // 手机端把「显示 N 首无法播放 / 清除」做成列表顶部一条窄提示：
-  // 手机上统计卡、筛选、路径行都收起来了，#lib-chips 里的芯片看不到，
-  // 但这条功能不能跟着消失。
-  function renderMissBar(n) {
-    const bar = $('lib-miss-bar');
-    if (!bar) return;
-    n = n || 0;
-    if (!n) {
-      bar.hidden = true;
-      bar.innerHTML = '';
-      return;
-    }
-    const label = S.showMissing
-      ? T('隐藏 ') + n + T(' 首无法播放')
-      : T('显示 ') + n + T(' 首无法播放');
-    bar.hidden = false;
-    bar.innerHTML =
-      '<span class="miss-txt">' + esc(T('有 ') + n + T(' 首文件打不开，已隐藏')) + '</span>' +
-      '<button class="chip is-warn" type="button" data-miss="toggle">' + esc(label) + '</button>' +
-      (S.showMissing
-        ? '<button class="chip is-warn" type="button" data-miss="clear">' + esc(T('清除这些条目')) + '</button>'
-        : '');
-    bar.querySelector('[data-miss="toggle"]').addEventListener('click', function () {
-      S.showMissing = !S.showMissing;
-      loadLibrary().catch(function (e) { toastErr(e); });
-    });
-    const clr = bar.querySelector('[data-miss="clear"]');
-    if (clr) clr.addEventListener('click', clearMissing);
-  }
 
   function renderLibrary() {
     const st = S.lib.stats || {};
@@ -782,23 +728,17 @@
     const items = fuzzyFilter(S.localQ, all, libFields);
     const localQ = String(S.localQ || '').trim();
 
-    $('lib-chips').innerHTML =
-      T('<span>显示 ') + items.length + ' / ' + (localQ ? all.length : S.lib.total) + '</span>' +
-      (localQ ? T('<span>当前列表内模糊筛选</span>') : '') +
-      (S.q ? '<button class="chip is-on" id="lib-q-clear" type="button">' + T('全库搜索：') + esc(S.q) + ' ✕</button>' : '') +
-      (S.lib.roots && S.lib.roots.length ? '<span>' + esc(S.lib.roots.join(' · ')) + '</span>' : ('<span>' + T('未配置媒体目录') + '</span>')) +
-      peerChips(S.lib.peers) +
-      missChips(S.lib.unplayable);
+    // 曲库头部只保留搜索上下文；条目数、媒体目录、无法播放数量都不再占据空间。
+    const chipBits = [];
+    if (localQ) chipBits.push('<span>' + T('当前列表内筛选') + '</span>');
+    if (S.q) chipBits.push('<button class="chip is-on" id="lib-q-clear" type="button">' + T('全库搜索：') + esc(S.q) + ' ✕</button>');
+    const chips = $('lib-chips');
+    if (chips) {
+      chips.innerHTML = chipBits.join('');
+      chips.hidden = !chipBits.length;
+    }
     const clearQ = $('lib-q-clear');
     if (clearQ) clearQ.addEventListener('click', function () { resetLibSearch(); });
-    const missToggle = $('lib-miss-toggle');
-    if (missToggle) missToggle.addEventListener('click', function () {
-      S.showMissing = !S.showMissing;
-      loadLibrary().catch(function (e) { toastErr(e); });
-    });
-    const missClear = $('lib-miss-clear');
-    if (missClear) missClear.addEventListener('click', clearMissing);
-    renderMissBar(S.lib.unplayable);
 
     const list = $('lib-list');
     list.innerHTML = '';
@@ -880,18 +820,7 @@
   }
 
   // 「N 首无法播放」芯片：默认隐藏这些条目，点开才显示（只标记，不删文件和条目）。
-  function missChips(n) {
-    n = n || 0;
-    if (!n) return '';
-    const label = S.showMissing
-      ? T('隐藏 ') + n + T(' 首无法播放')
-      : T('显示 ') + n + T(' 首无法播放');
-    return '<button class="chip is-warn" id="lib-miss-toggle" type="button" title="' +
-      esc(T('文件已被删除、移走或暂时访问不到：只从列表隐藏，不会删除文件')) + '">' +
-      esc(label) + '</button>' +
-      (S.showMissing ? '<button class="chip is-warn" id="lib-miss-clear" type="button">' +
-        esc(T('清除这些条目')) + '</button>' : '');
-  }
+
 
   function peerChips(list) {
     // v2.2.6：只显示手写配置的对端；本机自身与自动发现的节点不重复占一行。
@@ -3593,9 +3522,6 @@
 
   /* ── 事件绑定 ─────────────────────────────────────── */
   function syncFilters() {
-    $$('#lib-filters .chip').forEach(function (c) {
-      c.classList.toggle('is-on', c.dataset.filter === S.filter);
-    });
     $$('#lib-tiles .tile').forEach(function (t) {
       t.classList.toggle('is-on', t.dataset.filter === S.filter);
     });
@@ -3725,9 +3651,6 @@
       syncFilters();
       loadLibrary().catch(function (e) { toastErr(e); });
     };
-    $$('#lib-filters .chip').forEach(function (c) {
-      c.addEventListener('click', function () { applyFilter(c.dataset.filter); });
-    });
     // 用事件委托：点 ▶、点 ▶ 里的 svg、点到按钮边缘都能命中，不再依赖逐个绑定
     const tiles = $('lib-tiles');
     if (tiles) {

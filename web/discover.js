@@ -1,17 +1,27 @@
 /* mplay · 发现页（v3.5.0）
  *
- * 三个榜、三个列表，都只呈现「结果」：不写音源、不写更新频率、不解释缓存。
- * 榜单由后端把几家官方榜融合去重后给出；前端只负责渲染、试听、下载。
+ * 榜单：热歌榜 / 新歌榜 / 飙升榜 / 下载榜 / 听歌榜。
+ * 每个榜每页 20 条；tab 与分页固定在列表上下，只有歌曲列表自身滚动。
+ * 不出现音源、更新频率、缓存之类与听歌无关的信息。
  */
 (function (global) {
   'use strict';
   const D = (global.MPDiscover = global.MPDiscover || {});
   let B = null;
-  let charts = [];
-  let activeChart = 0;
-  let loading = false;
-  let lastLoadedAt = 0;
+  let active = 'hot';
+  let page = 1;
+  const PAGE_SIZE = 20;
+  const TAB_DEFS = [
+    { id: 'hot', name: '热歌榜' },
+    { id: 'new', name: '新歌榜' },
+    { id: 'rise', name: '飙升榜' },
+    { id: 'downloads', name: '下载榜' },
+    { id: 'plays', name: '听歌榜' }
+  ];
+  const lists = { hot: [], new: [], rise: [], downloads: [], plays: [] };
+  const loaded = { charts: false, stats: false };
   let chartTimer = 0;
+  let loading = false;
 
   const T = function (s) { return B ? B.T(s) : s; };
   const esc = function (s) { return B ? B.esc(s) : String(s == null ? '' : s); };
@@ -21,6 +31,12 @@
     const n = Math.max(0, Math.round(Number(v) || 0));
     return Math.floor(n / 60) + ':' + String(n % 60).padStart(2, '0');
   };
+  const tabName = function (id) {
+    const c = (D.charts || []).find(function (x) { return x.id === id; });
+    if (c && c.name) return c.name;
+    const d = TAB_DEFS.find(function (x) { return x.id === id; });
+    return d ? d.name : id;
+  };
 
   D.boot = function (bridge) { B = bridge; };
 
@@ -28,15 +44,22 @@
     if (loading) return;
     loading = true;
     try {
-      const data = await B.api('/api/charts?limit=30');
-      charts = (data && data.charts) || [];
-      lastLoadedAt = Date.now();
-      if (activeChart >= charts.length) activeChart = 0;
+      const data = await B.api('/api/charts?limit=60');
+      const charts = (data && data.charts) || [];
+      D.charts = charts;
+      lists.hot = []; lists.new = []; lists.rise = [];
+      charts.forEach(function (c) {
+        if (lists[c.id]) lists[c.id] = c.items || [];
+      });
+      loaded.charts = true;
       renderTabs();
-      renderChart();
+      renderList();
     } catch (e) {
-      const box = $('chart-list');
-      if (box) box.innerHTML = '<div class="disc-empty">' + esc(T('榜单暂时加载不出来')) + '</div>';
+      loaded.charts = true;
+      if (!lists.hot.length && !lists.new.length && !lists.rise.length) {
+        const box = $('chart-list');
+        if (box) box.innerHTML = '<div class="disc-empty">' + esc(T('榜单暂时加载不出来')) + '</div>';
+      }
     } finally {
       loading = false;
     }
@@ -46,16 +69,19 @@
     const box = $('chart-tabs');
     if (!box) return;
     box.innerHTML = '';
-    charts.forEach(function (c, i) {
+    TAB_DEFS.forEach(function (t) {
       const b = document.createElement('button');
       b.type = 'button';
-      b.className = 'chart-tab' + (i === activeChart ? ' is-on' : '');
-      b.textContent = c.name;
+      b.className = 'chart-tab' + (t.id === active ? ' is-on' : '');
+      b.textContent = tabName(t.id);
+      b.setAttribute('role', 'tab');
+      b.setAttribute('aria-selected', t.id === active ? 'true' : 'false');
       b.addEventListener('click', function () {
-        if (activeChart === i) return;
-        activeChart = i;
+        if (active === t.id) return;
+        active = t.id;
+        page = 1;
         renderTabs();
-        renderChart();
+        renderList();
       });
       box.appendChild(b);
     });
@@ -74,12 +100,12 @@
     };
   }
 
-  function row(t, idx) {
+  function chartRow(t, rankNo) {
     const el = document.createElement('div');
     el.className = 'chart-row';
     const rank = document.createElement('div');
-    rank.className = 'rank' + (idx < 3 ? ' is-top' : '');
-    rank.textContent = String(t.rank || idx + 1);
+    rank.className = 'rank' + (rankNo <= 3 ? ' is-top' : '');
+    rank.textContent = String(rankNo);
     const art = document.createElement('div');
     art.className = 'chart-art';
     if (t.cover) art.style.backgroundImage = 'url("' + String(t.cover).replace(/"/g, '%22') + '")';
@@ -132,18 +158,106 @@
     return el;
   }
 
-  function renderChart() {
+  function statRow(it, rankNo) {
+    const el = document.createElement('button');
+    el.type = 'button';
+    el.className = 'chart-row is-stat';
+    el.innerHTML =
+      '<span class="rank">' + rankNo + '</span>' +
+      '<span class="chart-art">' + esc(String(it.title || it.key || '·').slice(0, 1)) + '</span>' +
+      '<span class="chart-meta-text"><span class="title">' + esc(it.title || it.key || '') + '</span>' +
+      '<span class="artist">' + esc(it.artist || '') + '</span></span>' +
+      '<span class="stat-count">' + Number(it.count || 0).toLocaleString() + '</span>';
+    el.addEventListener('click', function () {
+      const q = [it.title, it.artist].filter(Boolean).join(' ');
+      if (q) B.go('search', { q: q });
+    });
+    return el;
+  }
+
+  function pageItems() {
+    const list = lists[active] || [];
+    const totalPages = Math.max(1, Math.ceil(list.length / PAGE_SIZE));
+    if (page > totalPages) page = totalPages;
+    const start = (page - 1) * PAGE_SIZE;
+    return { list: list.slice(start, start + PAGE_SIZE), total: list.length, totalPages: totalPages, start: start };
+  }
+
+  function renderList() {
     const box = $('chart-list');
     if (!box) return;
-    const c = charts[activeChart];
-    if (!c) { box.innerHTML = ''; return; }
+    const info = pageItems();
     box.innerHTML = '';
-    const list = (c && c.items) || [];
-    if (!list.length) {
-      box.innerHTML = '<div class="disc-empty">' + esc(T('这个榜暂时没有数据')) + '</div>';
-      return;
+    if (!info.list.length) {
+      const empty = !loaded.charts && !loaded.stats ? '正在加载榜单…'
+        : (active === 'downloads' ? '还没有下载记录' : active === 'plays' ? '还没有播放记录' : '这个榜暂时没有数据');
+      box.innerHTML = '<div class="disc-empty">' + esc(T(empty)) + '</div>';
+    } else {
+      info.list.forEach(function (it, i) {
+        const kind = (active === 'downloads' || active === 'plays') ? 'stat' : 'chart';
+        box.appendChild(kind === 'stat' ? statRow(it, info.start + i + 1) : chartRow(it, info.start + i + 1));
+      });
     }
-    list.forEach(function (t, i) { box.appendChild(row(t, i)); });
+    box.scrollTop = 0;
+    renderPager(info);
+  }
+
+  function pageNumbers(current, total) {
+    if (total <= 7) {
+      const out = [];
+      for (let i = 1; i <= total; i++) out.push(i);
+      return out;
+    }
+    const out = [1];
+    const from = Math.max(2, current - 1);
+    const to = Math.min(total - 1, current + 1);
+    if (from > 2) out.push('…');
+    for (let i = from; i <= to; i++) out.push(i);
+    if (to < total - 1) out.push('…');
+    out.push(total);
+    return out;
+  }
+
+  function renderPager(info) {
+    const box = $('chart-pager');
+    if (!box) return;
+    const total = info.totalPages;
+    box.innerHTML = '';
+    const btn = function (label, disabled, go, on) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'pg' + (on ? ' is-on' : '');
+      b.textContent = label;
+      b.disabled = !!disabled;
+      if (!disabled && go) b.addEventListener('click', function () { gotoPage(go); });
+      box.appendChild(b);
+    };
+    btn('首页', page <= 1, 1);
+    btn('上页', page <= 1, page - 1);
+    pageNumbers(page, total).forEach(function (n) {
+      if (n === '…') {
+        const gap = document.createElement('span');
+        gap.className = 'pg-gap';
+        gap.textContent = '…';
+        box.appendChild(gap);
+      } else {
+        btn(String(n), false, n, n === page);
+      }
+    });
+    btn('下页', page >= total, page + 1);
+    btn('尾页', page >= total, total);
+    const hint = document.createElement('span');
+    hint.className = 'pg-info';
+    hint.textContent = page + ' / ' + total + ' 页 · ' + info.total + ' 首';
+    box.appendChild(hint);
+  }
+
+  function gotoPage(n) {
+    const info = pageItems();
+    n = Math.max(1, Math.min(info.totalPages, n));
+    if (n === page) return;
+    page = n;
+    renderList();
   }
 
   async function downloadSongs(songs) {
@@ -161,7 +275,7 @@
     try {
       const data = await B.api('/api/download/batch', { method: 'POST', body: { items: items } });
       B.toast(T('已开始下载：') + (data.total || items.length) + T(' 首'));
-      setTimeout(loadDownloads, 6000);
+      setTimeout(loadStats, 6000);
     } catch (e) { B.toastErr(e); }
   }
 
@@ -169,9 +283,12 @@
     try {
       const data = await B.api('/api/trends?limit=14');
       const box = $('trend-chips');
+      const strip = box && box.closest('.trend-strip');
       if (!box) return;
       box.innerHTML = '';
-      (data.items || []).forEach(function (it) {
+      const items = (data.items || []);
+      if (strip) strip.hidden = !items.length;
+      items.forEach(function (it) {
         const b = document.createElement('button');
         b.type = 'button';
         b.className = 'trend-chip';
@@ -184,42 +301,16 @@
     } catch (e) { /* 静默 */ }
   }
 
-  function renderRank(box, items, emptyText) {
-    box.innerHTML = '';
-    if (!items.length) {
-      box.innerHTML = '<p class="disc-empty">' + esc(T(emptyText)) + '</p>';
-      return;
-    }
-    items.forEach(function (it, i) {
-      const rowEl = document.createElement('button');
-      rowEl.type = 'button';
-      rowEl.className = 'top-row';
-      rowEl.innerHTML = '<span class="rank">' + (i + 1) + '</span>' +
-        '<span class="top-text"><b>' + esc(it.title || it.key) + '</b><i>' + esc(it.artist || '') + '</i></span>' +
-        '<span class="top-count">' + it.count + '</span>';
-      rowEl.addEventListener('click', function () {
-        const q = [it.title, it.artist].filter(Boolean).join(' ');
-        if (q) B.go('search', { q: q });
-      });
-      box.appendChild(rowEl);
-    });
-  }
-
-  async function loadTop() {
-    const box = $('top-played');
-    if (!box) return;
+  async function loadStats() {
     try {
-      const data = await B.api('/api/stats/top?limit=12');
-      renderRank(box, data.items || [], '还没有播放记录');
-    } catch (e) { /* 静默 */ }
-  }
-
-  async function loadDownloads() {
-    const box = $('top-downloaded');
-    if (!box) return;
-    try {
-      const data = await B.api('/api/stats/downloads?limit=12');
-      renderRank(box, data.items || [], '还没有下载记录');
+      const both = await Promise.all([
+        B.api('/api/stats/top?limit=500').catch(function () { return { items: [] }; }),
+        B.api('/api/stats/downloads?limit=500').catch(function () { return { items: [] }; })
+      ]);
+      lists.plays = (both[0] && both[0].items) || [];
+      lists.downloads = (both[1] && both[1].items) || [];
+      loaded.stats = true;
+      if (active === 'downloads' || active === 'plays') renderList();
     } catch (e) { /* 静默 */ }
   }
 
@@ -228,9 +319,9 @@
     if (!B && global.MPApp) B = global.MPApp;
     if (!B) { setTimeout(function () { D.render(); }, 400); return; }
     loadTrends();
-    loadTop();
-    loadDownloads();
-    if (!charts.length || Date.now() - lastLoadedAt > 10 * 60 * 1000) loadCharts();
+    loadStats();
+    loadCharts();
+    renderTabs();
     if (chartTimer) clearInterval(chartTimer);
     chartTimer = setInterval(function () {
       const view = document.getElementById('view-discover');
@@ -241,8 +332,7 @@
       }
       loadCharts();
       loadTrends();
-      loadTop();
-      loadDownloads();
+      loadStats();
     }, 10 * 60 * 1000);
   };
 

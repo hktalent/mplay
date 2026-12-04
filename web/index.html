@@ -8,7 +8,7 @@
 <title>mplay · 随身影音</title>
 <link rel="icon" href="/static/icon.png" type="image/png" sizes="64x64">
 <link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
-<link rel="stylesheet" href="/style.css?v=20261204r">
+<link rel="stylesheet" href="/style.css?v=20261204t">
 </head>
 <body>
 <header class="topbar">
@@ -42,25 +42,16 @@
     <div class="view-head">
       <div class="head-text"><h1>发现</h1></div>
     </div>
-    <div class="disc-grid">
+    <div class="disc-wrap">
+      <div class="trend-strip">
+        <span class="trend-label">大家在搜</span>
+        <div class="trend-chips" id="trend-chips"></div>
+      </div>
       <section class="disc-panel disc-charts">
         <div class="chart-tabs" id="chart-tabs" role="tablist"></div>
         <div class="chart-list" id="chart-list"></div>
+        <div class="pager" id="chart-pager"></div>
       </section>
-      <aside class="disc-side">
-        <section class="disc-panel">
-          <div class="disc-panel-head"><h2>大家在搜</h2></div>
-          <div class="trend-chips" id="trend-chips"></div>
-        </section>
-        <section class="disc-panel">
-          <div class="disc-panel-head"><h2>听歌榜</h2></div>
-          <div class="rank-list" id="top-played"></div>
-        </section>
-        <section class="disc-panel">
-          <div class="disc-panel-head"><h2>下载榜</h2></div>
-          <div class="rank-list" id="top-downloaded"></div>
-        </section>
-      </aside>
     </div>
   </section>
   <!-- 曲库 -->
@@ -128,11 +119,6 @@
     </div>
 
     <div class="toolbar">
-      <div class="chips" id="lib-filters" role="group" aria-label="更多筛选">
-        <button class="chip" data-filter="video" type="button">视频</button>
-        <button class="chip" data-filter="instrumental" type="button">纯音乐</button>
-        <button class="chip" data-filter="nolyric" type="button">全部缺词</button>
-      </div>
       <div class="toolbar-right">
         <div class="lib-search">
           <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg>
@@ -156,7 +142,6 @@
     <!-- 歌曲列表独立滚动容器：桌面端仍随页面滚动，手机端只在这里滚动，
          顶栏和底部播放条不动，列表不会被整页滚动+吸顶区挤成一小条。 -->
     <div class="lib-scroll" id="lib-scroll">
-      <div class="lib-miss-bar" id="lib-miss-bar" hidden></div>
       <div class="list" id="lib-list" aria-live="polite"></div>
       <div class="empty" id="lib-empty" hidden>
         <div class="empty-art">♪</div>
@@ -893,8 +878,8 @@
 <script src="/favdl.js?v=20261204p"></script>
 <script src="/audiofx.js?v=20261203f"></script>
 <script src="/palette.js?v=20261203b"></script>
-<script src="/app.js?v=20261204s"></script>
-<script src="/discover.js?v=20261204c"></script>
+<script src="/app.js?v=20261204t"></script>
+<script src="/discover.js?v=20261204d"></script>
 <script src="/account.js?v=20261204n"></script>
 <script src="/libops.js?v=20261204n"></script>
 <script src="/media-session.js?v=20261204n"></script>

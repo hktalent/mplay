@@ -308,7 +308,7 @@ func (s *insightStore) Top(limit int) []playEntry {
 	if s == nil {
 		return nil
 	}
-	if limit <= 0 || limit > 100 {
+	if limit <= 0 || limit > 500 {
 		limit = 20
 	}
 	s.mu.Lock()
@@ -429,7 +429,7 @@ func (s *insightStore) Downloads(limit int) []downloadEntry {
 	if s == nil {
 		return nil
 	}
-	if limit <= 0 || limit > 100 {
+	if limit <= 0 || limit > 500 {
 		limit = 20
 	}
 	s.mu.Lock()
