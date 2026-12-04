@@ -412,7 +412,9 @@ h1 { margin: 0; font-size: clamp(24px, 2.4vw, 30px); letter-spacing: -0.02em; fo
   overflow: hidden; background: var(--panel2);
   display: grid; place-items: center;
 }
-.thumb img { width: 100%; height: 100%; object-fit: cover; }
+/* 首字占位永远垫在底下，封面图盖在上面：图还在加载、或者干脆取不到时，
+   看到的都是首字图标，不会出现空白格或破图。 */
+.thumb img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 .thumb .ph {
   width: 100%; height: 100%;
   display: grid; place-items: center;
@@ -2284,4 +2286,92 @@ input:disabled, select:disabled, textarea:disabled {
   .head-actions .btn { font-size: 12px; padding: 8px 4px; }
   .song-card { grid-template-columns: 44px minmax(0, 1fr) auto auto; }
   .song-card .thumb { width: 44px; height: 44px; }
+}
+
+/* 无法播放的条目（文件被删/移走/无权限）：只隐藏不删除。
+   手动「显示」时给一条柔和的警示色，别和正常的歌混在一起看不出差别。 */
+.chip.is-warn {
+  color: var(--warn, #e0a341);
+  border-color: color-mix(in srgb, var(--warn, #e0a341) 40%, transparent);
+  background: color-mix(in srgb, var(--warn, #e0a341) 9%, transparent);
+}
+.badge.warn {
+  color: var(--warn, #e0a341);
+  border-color: color-mix(in srgb, var(--warn, #e0a341) 38%, transparent);
+  background: color-mix(in srgb, var(--warn, #e0a341) 9%, transparent);
+}
+.track-row.is-missing { opacity: 0.55; }
+.track-row.is-missing .play-btn { cursor: not-allowed; }
+.toast.act {
+  display: flex; align-items: center; gap: 12px;
+  padding: 10px 12px 10px 16px;
+}
+.toast.act .toast-msg { flex: 1 1 auto; }
+.toast.act .toast-btn {
+  flex: 0 0 auto;
+  border: 1px solid var(--line-strong);
+  background: var(--accent-soft);
+  color: var(--accent);
+  border-radius: 8px;
+  padding: 5px 11px;
+  font-size: 12.5px; font-weight: 600;
+  cursor: pointer;
+}
+.toast.act .toast-btn:hover { background: var(--accent); color: var(--on-accent); border-color: transparent; }
+
+/* ── v3.4.4：手机端曲库改成「列表独立滚动」 ─────────────
+   手机上统计卡、筛选、排序、路径行全收起来，只留歌曲列表：
+   列表放进自己的滚动容器，页面本身不滚，顶栏/底栏/迷你播放条固定，
+   滚动时不会出现「头部锁住一大块、列表只剩一条缝」的情况。 */
+.lib-miss-bar { display: none; }
+
+@media (max-width: 760px) {
+  #view-library {
+    position: fixed;
+    left: 0;
+    right: 0;
+    top: calc(var(--header-h) + 4px);
+    bottom: calc(var(--footer-h) + var(--mini-h) + 14px);
+    max-width: 1240px;
+    margin: 0 auto;
+    padding: 0 12px;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+  }
+  #view-library[hidden] { display: none !important; }
+  #lib-tiles,
+  #lib-pin,
+  #lib-pin > .toolbar,
+  #lib-pin > .view-head,
+  #lib-chips { display: none !important; }
+
+  #lib-scroll {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    overflow-x: hidden;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior-y: contain;
+    padding: 2px 2px 12px;
+  }
+
+  .lib-miss-bar[hidden] { display: none !important; }
+  .lib-miss-bar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    position: sticky;
+    top: 0;
+    z-index: 3;
+    margin: 0 0 6px;
+    padding: 6px 8px;
+    border: 1px solid color-mix(in srgb, var(--warn, #e0a341) 30%, transparent);
+    border-radius: 12px;
+    background: rgba(var(--float-rgb), 0.94);
+    backdrop-filter: saturate(140%) blur(12px);
+    -webkit-backdrop-filter: saturate(140%) blur(12px);
+  }
+  .lib-miss-bar .miss-txt { flex: 1 1 auto; min-width: 0; font-size: 12px; color: var(--warn, #e0a341); }
+  .lib-miss-bar .chip { flex: 0 0 auto; padding: 5px 9px; font-size: 12px; }
 }

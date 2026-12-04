@@ -130,6 +130,22 @@ func (s *Server) scrapeOne(ctx context.Context, e media.Entry, mode string, appl
 			res.Note += " · 仅写曲库（" + writeErr.Error() + "）"
 		}
 	}
+	// 封面：文件里没有图时去封面库（Cover Art Archive）取一张，存进封面缓存，
+	// 列表里就用它当图标。取封面要经过 archives.org，国内网络常常很慢甚至不通，
+	// 所以放后台做，不拖慢「用这条」的响应；拿到后广播一次让列表刷新。
+	if !e.HasCover && (c.ReleaseID != "" || c.ReleaseGroupID != "") {
+		go func(id, releaseID, groupID string) {
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			data, mime, err := s.scrape.FetchCover(ctx, releaseID, groupID)
+			if err != nil || len(data) == 0 {
+				return
+			}
+			if s.o.Lib.SetCover(id, data, mime) {
+				s.events.broadcast("library", map[string]any{"reason": "cover", "id": id})
+			}
+		}(e.ID, c.ReleaseID, c.ReleaseGroupID)
+	}
 	return res, nil
 }
 

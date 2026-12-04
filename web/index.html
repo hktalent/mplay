@@ -8,7 +8,7 @@
 <title>mplay · 随身影音</title>
 <link rel="icon" href="/static/icon.png" type="image/png" sizes="64x64">
 <link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
-<link rel="stylesheet" href="/style.css?v=20261204g">
+<link rel="stylesheet" href="/style.css?v=20261204j">
 </head>
 <body>
 <header class="topbar">
@@ -126,14 +126,19 @@
 
     <div class="stats-line" id="lib-chips"></div>
     </div>
-    <div class="list" id="lib-list" aria-live="polite"></div>
-    <div class="empty" id="lib-empty" hidden>
-      <div class="empty-art">♪</div>
-      <h2 id="lib-empty-title">曲库还是空的</h2>
-      <p id="lib-empty-desc">在设置里添加媒体目录，或者直接把文件拖进来。</p>
-      <div class="empty-actions">
-        <a class="btn" id="btn-empty-dir" href="#/settings">去添加目录</a>
-        <button class="btn ghost" id="btn-open-files-2" type="button">打开本地文件夹</button>
+    <!-- 歌曲列表独立滚动容器：桌面端仍随页面滚动，手机端只在这里滚动，
+         顶栏和底部播放条不动，列表不会被整页滚动+吸顶区挤成一小条。 -->
+    <div class="lib-scroll" id="lib-scroll">
+      <div class="lib-miss-bar" id="lib-miss-bar" hidden></div>
+      <div class="list" id="lib-list" aria-live="polite"></div>
+      <div class="empty" id="lib-empty" hidden>
+        <div class="empty-art">♪</div>
+        <h2 id="lib-empty-title">曲库还是空的</h2>
+        <p id="lib-empty-desc">在设置里添加媒体目录，或者直接把文件拖进来。</p>
+        <div class="empty-actions">
+          <a class="btn" id="btn-empty-dir" href="#/settings">去添加目录</a>
+          <button class="btn ghost" id="btn-open-files-2" type="button">打开本地文件夹</button>
+        </div>
       </div>
     </div>
     <input id="file-input" type="file" accept="audio/*,video/*,.mp3,.flac,.m4a,.aac,.ogg,.opus,.wav,.ape,.mkv,.mp4,.webm,.mov,.avi,.lrc,.srt,.vtt,.ass,.txt" multiple hidden>
@@ -851,18 +856,18 @@
 <script src="/i18n.js?v=20261203f"></script>
 <script src="/viz3d.js?v=20261203f"></script>
 <script src="/lyrics.js?v=20261203f"></script>
-<script src="/player.js?v=20261204g"></script>
+<script src="/player.js?v=20261204j"></script>
 <script src="/playlists.js"></script>
 <script src="/favdl.js"></script>
 <script src="/audiofx.js?v=20261203f"></script>
 <script src="/palette.js?v=20261203b"></script>
-<script src="/app.js?v=20261204g"></script>
-<script src="/account.js?v=20261204g"></script>
-<script src="/libops.js?v=20261204g"></script>
-<script src="/media-session.js?v=20261204g"></script>
-<script src="/gapless.js?v=20261204g"></script>
-<script src="/smart.js?v=20261204g"></script>
-<script src="/transcode.js?v=20261204g"></script>
-<script src="/desktop-lyric.js?v=20261204g"></script>
+<script src="/app.js?v=20261204j"></script>
+<script src="/account.js?v=20261204j"></script>
+<script src="/libops.js?v=20261204j"></script>
+<script src="/media-session.js?v=20261204j"></script>
+<script src="/gapless.js?v=20261204j"></script>
+<script src="/smart.js?v=20261204j"></script>
+<script src="/transcode.js?v=20261204j"></script>
+<script src="/desktop-lyric.js?v=20261204j"></script>
 </body>
 </html>

@@ -236,6 +236,8 @@ func New(o Options) *Server {
 	s.mux.HandleFunc("POST /api/config", s.handlePostConfig)
 	s.mux.HandleFunc("GET /api/library", s.handleLibrary)
 	s.mux.HandleFunc("POST /api/library/scan", s.handleScan)
+	s.mux.HandleFunc("POST /api/library/probe", s.handleLibraryProbe)
+	s.mux.HandleFunc("POST /api/library/missing/clear", s.handleLibraryClearMissing)
 	s.mux.HandleFunc("GET /api/events", s.handleEvents)
 	s.mux.HandleFunc("GET /api/chat", s.handleChatStatus)
 	s.mux.HandleFunc("POST /api/chat", s.handleChatSet)

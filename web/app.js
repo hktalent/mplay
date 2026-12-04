@@ -242,6 +242,25 @@
     toastTimer = setTimeout(function () { el.hidden = true; }, isErr ? 5200 : 2400);
   }
 
+  // 带一个按钮的提示：用于「检测到打不开的歌，要不要现在清掉」这种要当场决定的事。
+  function toastAction(msg, actionLabel, onAction, ms) {
+    const el = $('toast');
+    el.className = 'toast act';
+    el.innerHTML = '<span class="toast-msg"></span><button type="button" class="toast-btn"></button>';
+    el.querySelector('.toast-msg').textContent = msg;
+    const btn = el.querySelector('.toast-btn');
+    btn.type = 'button';
+    btn.textContent = actionLabel;
+    btn.addEventListener('click', function (e) {
+      e.stopPropagation();
+      el.hidden = true;
+      onAction();
+    });
+    el.hidden = false;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { el.hidden = true; }, ms || 9000);
+  }
+
   // 访问令牌是可选项：浏览/播放不再弹提示条。只有用户主动做写操作
   // 且服务端拒绝时，才用一条普通 toast 说明，不在启动时打扰。
   function toastErr(e) {
@@ -351,6 +370,9 @@
       if (!msg || !msg.payload) return;
       if (msg.type === 'library-scan') {
         if (msg.payload.type === 'scan-done') applyScanDone(msg.payload);
+      } else if (msg.type === 'library') {
+        // 封面在后台补好了、收藏/评分在别处改过：只在曲库页时悄悄刷一遍列表。
+        if (S.view === 'library') loadLibrary().catch(function () {});
       } else if (msg.type === 'hello') {
         if (msg.payload.chats) {
           S.lib.chats = msg.payload.chats;
@@ -604,6 +626,8 @@
     if (S.q) params.set('q', S.q);
     if (S.filter === 'audio' || S.filter === 'video') params.set('kind', S.filter);
     if (['lyric', 'nolyric', 'pending', 'instrumental'].indexOf(S.filter) >= 0) params.set('filter', S.filter);
+    // 默认让服务端把打不开的条目藏起来；用户在芯片上点了「显示」才带出来看。
+    if (S.showMissing) params.set('missing', '1');
     params.set('sort', S.sort);
     params.set('limit', String(S.lib.pageSize));
     if (more) params.set('offset', String(S.lib.items.length));
@@ -625,6 +649,9 @@
     S.lib.items = more ? S.lib.items.concat(page) : page;
     S.lib.total = data.total || 0;
     S.lib.stats = data.stats || {};
+    S.lib.unplayable = typeof data.unplayable === 'number'
+      ? data.unplayable
+      : (S.lib.stats.unplayable || 0);
     S.lib.roots = data.roots || [];
     S.lib.peers = data.peers || [];
     S.lib.swarm = data.swarm || S.lib.swarm || null;
@@ -633,6 +660,12 @@
     S.lib.loadingMore = false;
     renderLibrary();
     renderSettingsDirs();
+    // 每次整页刷新后主动探一次「文件还在不在」：发现打不开的就提示是否清除。
+    // 只在第一页做一次，翻页/切筛选不重复跑。
+    if (!more && !S.probedMissing) {
+      S.probedMissing = true;
+      setTimeout(function () { probeMissing(); }, 350);
+    }
     return data;
   }
 
@@ -647,6 +680,79 @@
       toastErr(e);
       renderLibrary();
     });
+  }
+
+  /* ── 无法播放的条目 ───────────────────────────────
+     文件被删/挪走/没权限时，条目先在索引里打 missing 标记：
+     只隐藏、不删除文件；点「清除」才把它从曲库索引里摘掉。
+     文件回来（重新挂载、修好权限）会自动去掉标记，不用手工处理。 */
+  async function probeMissing(opts) {
+    opts = opts || {};
+    let data;
+    try {
+      data = await api('/api/library/probe', { method: 'POST' });
+    } catch (e) {
+      return null;
+    }
+    const n = data.missing || 0;
+    // 同一数量只提示一次，避免每次加载都弹；数量变了再提醒。
+    if (n > 0 && S.missingAsked !== n) {
+      S.missingAsked = n;
+      // 启动时「已恢复上次播放」等 toast 会先出现，这里稍等一下再弹，
+      // 避免刚显示就被别的提示覆盖掉（提示条只有一个）。
+      setTimeout(function () {
+        if (S.missingAsked !== n || !document.getElementById('lib-miss-toggle')) return;
+        toastAction(T('有 ') + n + T(' 首文件已无法访问，已从列表隐藏'), T('清除这些条目'), function () {
+          clearMissing();
+        });
+      }, 1600);
+    } else if (!n) {
+      S.missingAsked = 0;
+    }
+    if (opts.reload !== false) loadLibrary().catch(function () {});
+    return data;
+  }
+
+  async function clearMissing() {
+    try {
+      const d = await api('/api/library/missing/clear', { method: 'POST' });
+      S.missingAsked = 0;
+      S.showMissing = false;
+      toast(T('已清除 ') + (d.removed || 0) + T(' 条无法播放的记录，文件未被删除'));
+      loadLibrary().catch(function () {});
+    } catch (e) {
+      toastErr(e);
+    }
+  }
+
+  // 手机端把「显示 N 首无法播放 / 清除」做成列表顶部一条窄提示：
+  // 手机上统计卡、筛选、路径行都收起来了，#lib-chips 里的芯片看不到，
+  // 但这条功能不能跟着消失。
+  function renderMissBar(n) {
+    const bar = $('lib-miss-bar');
+    if (!bar) return;
+    n = n || 0;
+    if (!n) {
+      bar.hidden = true;
+      bar.innerHTML = '';
+      return;
+    }
+    const label = S.showMissing
+      ? T('隐藏 ') + n + T(' 首无法播放')
+      : T('显示 ') + n + T(' 首无法播放');
+    bar.hidden = false;
+    bar.innerHTML =
+      '<span class="miss-txt">' + esc(T('有 ') + n + T(' 首文件打不开，已隐藏')) + '</span>' +
+      '<button class="chip is-warn" type="button" data-miss="toggle">' + esc(label) + '</button>' +
+      (S.showMissing
+        ? '<button class="chip is-warn" type="button" data-miss="clear">' + esc(T('清除这些条目')) + '</button>'
+        : '');
+    bar.querySelector('[data-miss="toggle"]').addEventListener('click', function () {
+      S.showMissing = !S.showMissing;
+      loadLibrary().catch(function (e) { toastErr(e); });
+    });
+    const clr = bar.querySelector('[data-miss="clear"]');
+    if (clr) clr.addEventListener('click', clearMissing);
   }
 
   function renderLibrary() {
@@ -679,9 +785,18 @@
       (localQ ? T('<span>当前列表内模糊筛选</span>') : '') +
       (S.q ? '<button class="chip is-on" id="lib-q-clear" type="button">' + T('全库搜索：') + esc(S.q) + ' ✕</button>' : '') +
       (S.lib.roots && S.lib.roots.length ? '<span>' + esc(S.lib.roots.join(' · ')) + '</span>' : ('<span>' + T('未配置媒体目录') + '</span>')) +
-      peerChips(S.lib.peers);
+      peerChips(S.lib.peers) +
+      missChips(S.lib.unplayable);
     const clearQ = $('lib-q-clear');
     if (clearQ) clearQ.addEventListener('click', function () { resetLibSearch(); });
+    const missToggle = $('lib-miss-toggle');
+    if (missToggle) missToggle.addEventListener('click', function () {
+      S.showMissing = !S.showMissing;
+      loadLibrary().catch(function (e) { toastErr(e); });
+    });
+    const missClear = $('lib-miss-clear');
+    if (missClear) missClear.addEventListener('click', clearMissing);
+    renderMissBar(S.lib.unplayable);
 
     const list = $('lib-list');
     list.innerHTML = '';
@@ -762,6 +877,20 @@
     }).join('\n');
   }
 
+  // 「N 首无法播放」芯片：默认隐藏这些条目，点开才显示（只标记，不删文件和条目）。
+  function missChips(n) {
+    n = n || 0;
+    if (!n) return '';
+    const label = S.showMissing
+      ? T('隐藏 ') + n + T(' 首无法播放')
+      : T('显示 ') + n + T(' 首无法播放');
+    return '<button class="chip is-warn" id="lib-miss-toggle" type="button" title="' +
+      esc(T('文件已被删除、移走或暂时访问不到：只从列表隐藏，不会删除文件')) + '">' +
+      esc(label) + '</button>' +
+      (S.showMissing ? '<button class="chip is-warn" id="lib-miss-clear" type="button">' +
+        esc(T('清除这些条目')) + '</button>' : '');
+  }
+
   function peerChips(list) {
     // v2.2.6：只显示手写配置的对端；本机自身与自动发现的节点不重复占一行。
     list = (list || []).filter(function (p) { return p.url && !p.self && !p.discovered; });
@@ -777,27 +906,36 @@
     }).join('');
   }
 
+  // 没有封面（或封面取不到）时的占位：用歌名首字/首字母，底色按标题散列出色相。
+  function thumbPlaceholder(e) {
+    const ph = document.createElement('div');
+    ph.className = 'ph';
+    const raw = (e.title || e.name || '').trim();
+    ph.style.setProperty('--hue', String(hue(raw || e.id || '?')));
+    ph.textContent = Array.from(raw)[0] ? Array.from(raw)[0].toUpperCase() : '♪';
+    return ph;
+  }
+
   function trackRow(e) {
     const row = document.createElement('div');
     row.className = 'track-row';
     row.dataset.id = e.id;
     if (S.current && S.current.mediaId === e.id) row.classList.add('is-playing');
     if (e.peer && e.peerOnline === false) row.classList.add('is-remote-offline');
+    if (e.missing) row.classList.add('is-missing');
 
     const thumb = document.createElement('div');
     thumb.className = 'thumb';
+    // 先把首字图标铺上，再把封面盖上去：图没加载完或加载失败都能看到首字。
+    thumb.appendChild(thumbPlaceholder(e));
     if (e.hasCover) {
       const img = document.createElement('img');
       img.loading = 'lazy';
       img.alt = '';
       img.src = withToken('/cover/' + encodeURIComponent(e.id));
+      // 封面地址失效（文件被删、缓存没了、对端离线）时把图撤掉，露出底下的首字图标。
+      img.addEventListener('error', function () { img.remove(); }, { once: true });
       thumb.appendChild(img);
-    } else {
-      const ph = document.createElement('div');
-      ph.className = 'ph';
-      ph.style.setProperty('--hue', String(hue(e.title || e.name)));
-      ph.textContent = (e.title || e.name || '?').trim().charAt(0).toUpperCase() || '♪';
-      thumb.appendChild(ph);
     }
     const kind = document.createElement('span');
     kind.className = 'kind';
@@ -811,7 +949,8 @@
     title.appendChild(document.createTextNode(e.title || e.name));
     const badgeWrap = document.createElement('span');
     badgeWrap.className = 'badge-wrap';
-    badgeWrap.innerHTML = peerBadge(e) + lyricBadge(e) + chatRowBadge('id:' + e.id);
+    badgeWrap.innerHTML = (e.missing ? '<span class="badge warn">' + esc(T('文件不可达')) + '</span>' : '') +
+      peerBadge(e) + lyricBadge(e) + chatRowBadge('id:' + e.id);
     title.appendChild(badgeWrap);
     const sub = document.createElement('div');
     sub.className = 'track-sub';
@@ -856,10 +995,12 @@
     btn.addEventListener('click', function (ev) {
       ev.stopPropagation();
       if (ev.detail > 1) return;
+      if (e.missing) { toast(T('文件已不可访问，这条已标记为无法播放'), true); return; }
       playFromLibrary(e.id, undefined, true);
     });
     btn.addEventListener('dblclick', function (ev) {
       ev.stopPropagation();
+      if (e.missing) { toast(T('文件已不可访问，这条已标记为无法播放'), true); return; }
       openPlayerForMediaId(e.id);
     });
     side.appendChild(btn);
@@ -897,10 +1038,12 @@
         if (!S.pickAnchor) S.pickAnchor = e.id;
         return;
       }
+      if (e.missing) { toast(T('文件已不可访问，这条已标记为无法播放'), true); return; }
       playFromLibrary(e.id, undefined, true);
     });
     row.addEventListener('dblclick', function (ev) {
       if (ev.target.closest('.track-side') || S.picked.size || ev.ctrlKey || ev.metaKey || ev.shiftKey) return;
+      if (e.missing) { toast(T('文件已不可访问，这条已标记为无法播放'), true); return; }
       openPlayerForMediaId(e.id);
     });
     row.addEventListener('contextmenu', function (ev) {
@@ -1514,6 +1657,10 @@
         renderPlayerPath();
       }
       window.scrollTo(0, 0);
+    } else if (S.view === 'player') {
+      // keepView（自动下一首 / 无缝交接 / 迷你条切歌）原本整段跳过，
+      // 结果播放页的面包屑还停在上一首的标题上 —— 只要还在播放页就重绘一次。
+      renderPlayerPath();
     }
     if (typeof seekTo === 'number' && seekTo > 0) {
       const el = player.el;
@@ -3397,6 +3544,8 @@
         msg += T('（用时 ') + ms + T(' 毫秒）');
         if (ev.skipped > 0) msg += T('（找到 ') + ev.found + T(' 个文件，') + ev.skipped + T(' 个未变化直接复用）');
         toast(msg);
+        // 扫描只会丢掉目录里找不到的；固定条目/无权限文件要另外探一次。
+        probeMissing({ reload: false });
         return;
       }
       // 没有 WebSocket（老浏览器/反代禁用 upgrade）时退回轮询。
@@ -3424,6 +3573,7 @@
               : T('扫描完成，没有发现新文件');
             if (skipped > 0) msg += T('（找到 ') + found + T(' 个文件，') + skipped + T(' 个未变化直接复用）');
             toast(msg);
+            probeMissing({ reload: false });
             return;
           }
         } catch (e) { /* 扫描期间接口抖动不算失败，继续等 */ }

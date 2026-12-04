@@ -36,6 +36,9 @@ type Candidate struct {
 	Source      string `json:"source"` // musicbrainz | acoustid
 	// MBID 便于人工核对/回查。
 	MBID string `json:"mbid,omitempty"`
+	// ReleaseID / ReleaseGroupID 用于按封面库（Cover Art Archive）取封面。
+	ReleaseID      string `json:"releaseId,omitempty"`
+	ReleaseGroupID string `json:"releaseGroupId,omitempty"`
 }
 
 // Result 是一次刮削的完整结果。
@@ -129,10 +132,12 @@ type mbArtistCredit struct {
 }
 
 type mbRelease struct {
+	ID    string `json:"id"`
 	Title string `json:"title"`
 	Date  string `json:"date"`
 	// ReleaseGroup 用来区分「专辑」和「单曲/精选」。
 	ReleaseGroup struct {
+		ID          string `json:"id"`
 		PrimaryType string `json:"primary-type"`
 	} `json:"release-group"`
 }
@@ -197,6 +202,8 @@ func (c *Client) SearchByTags(ctx context.Context, title, artist string, limit i
 				}
 			}
 			cand.Album = best.Title
+			cand.ReleaseID = best.ID
+			cand.ReleaseGroupID = best.ReleaseGroup.ID
 			if len(best.Date) >= 4 {
 				cand.Year = best.Date[:4]
 			}
@@ -278,6 +285,7 @@ type acoustidResp struct {
 				Name string `json:"name"`
 			} `json:"artists"`
 			ReleaseGroups []struct {
+				ID    string `json:"id"`
 				Title string `json:"title"`
 				Type  string `json:"type"`
 			} `json:"releasegroups"`
@@ -329,11 +337,13 @@ func (c *Client) SearchByFingerprint(ctx context.Context, path string) (Result, 
 			for _, rg := range rec.ReleaseGroups {
 				if strings.EqualFold(rg.Type, "album") {
 					cand.Album = rg.Title
+					cand.ReleaseGroupID = rg.ID
 					break
 				}
 			}
 			if cand.Album == "" && len(rec.ReleaseGroups) > 0 {
 				cand.Album = rec.ReleaseGroups[0].Title
+				cand.ReleaseGroupID = rec.ReleaseGroups[0].ID
 			}
 			if cand.Title != "" {
 				out.Candidates = append(out.Candidates, cand)
@@ -350,6 +360,65 @@ func (c *Client) SearchByFingerprint(ctx context.Context, path string) (Result, 
 		out.Note = "指纹没有匹配到任何录音（独立发行的作品常常查不到）"
 	}
 	return out, nil
+}
+
+// ---------- Cover Art Archive ----------
+
+// ErrNoCover 表示封面库没有这张图，不算错误。
+var ErrNoCover = errors.New("封面库没有这张封面")
+
+// FetchCover 从 Cover Art Archive 取 500px 封面。
+// 先用 release（专辑具体版本），没有再退回 release-group（专辑本身）。
+// CAA 与 MusicBrainz 是两个服务，不加 MB 的 1 秒节流，但同样带 UA。
+func (c *Client) FetchCover(ctx context.Context, releaseID, groupID string) ([]byte, string, error) {
+	ids := make([]string, 0, 2)
+	if id := strings.TrimSpace(releaseID); id != "" {
+		ids = append(ids, "release/"+id)
+	}
+	if id := strings.TrimSpace(groupID); id != "" {
+		ids = append(ids, "release-group/"+id)
+	}
+	if len(ids) == 0 {
+		return nil, "", ErrNoCover
+	}
+	lastErr := ErrNoCover
+	for _, ref := range ids {
+		data, mime, err := c.fetchCoverURL(ctx, "https://coverartarchive.org/"+ref+"/front-500")
+		if err == nil {
+			return data, mime, nil
+		}
+		lastErr = err
+	}
+	return nil, "", lastErr
+}
+
+func (c *Client) fetchCoverURL(ctx context.Context, rawURL string) ([]byte, string, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
+	if err != nil {
+		return nil, "", err
+	}
+	req.Header.Set("User-Agent", c.ua)
+	req.Header.Set("Accept", "image/*")
+	resp, err := c.hc.Do(req)
+	if err != nil {
+		return nil, "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusNotFound {
+		return nil, "", ErrNoCover
+	}
+	if resp.StatusCode != http.StatusOK {
+		return nil, "", fmt.Errorf("封面库返回 %d", resp.StatusCode)
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 12<<20))
+	if err != nil {
+		return nil, "", err
+	}
+	mime := http.DetectContentType(body)
+	if !strings.HasPrefix(mime, "image/") {
+		return nil, "", ErrNoCover
+	}
+	return body, mime, nil
 }
 
 // Available 报告两条路径各自是否可用，前端据此决定按钮状态。

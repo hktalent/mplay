@@ -342,6 +342,26 @@ func (s *Server) handleLibrary(w http.ResponseWriter, r *http.Request) {
 	if s.multiUser() {
 		items = s.filterVisible(r, items)
 	}
+	// 打不开的条目（文件被删/移走/无权限）默认不出现在列表与统计里，
+	// 但索引和文件都保留；?missing=1 时才带出来给「查看/清除」用。
+	unplayable := 0
+	if showMissing := r.URL.Query().Get("missing") == "1"; !showMissing {
+		kept := make([]media.Entry, 0, len(items))
+		for _, e := range items {
+			if e.Missing {
+				unplayable++
+				continue
+			}
+			kept = append(kept, e)
+		}
+		items = kept
+	} else {
+		for _, e := range items {
+			if e.Missing {
+				unplayable++
+			}
+		}
+	}
 	stats := s.o.Lib.Stats()
 	// 统计必须按「合并、去重后的列表」算：自动发现的对端不写进 Cfg.Peers，
 	// 旧条件 len(Cfg.Peers)>0 会让顶部统计只显示本机数量（例如曲库 623 首
@@ -423,15 +443,20 @@ func (s *Server) handleLibrary(w http.ResponseWriter, r *http.Request) {
 	if !local {
 		roots = baseNames(roots)
 	}
+	if stats == nil {
+		stats = map[string]any{}
+	}
+	stats["unplayable"] = unplayable
 	writeJSON(w, http.StatusOK, map[string]any{
-		"items": out,
-		"total": total,
-		"stats": stats,
-		"roots": roots,
-		"chats": s.chatCounts(),
-		"watch": s.watchInfo(),
-		"peers": s.peerInfos(local),
-		"swarm": s.swarmInfo(),
+		"items":      out,
+		"total":      total,
+		"stats":      stats,
+		"unplayable": unplayable,
+		"roots":      roots,
+		"chats":      s.chatCounts(),
+		"watch":      s.watchInfo(),
+		"peers":      s.peerInfos(local),
+		"swarm":      s.swarmInfo(),
 	})
 }
 
@@ -439,6 +464,32 @@ func (s *Server) handleScan(w http.ResponseWriter, r *http.Request) {
 	// 同样用 RequestScan：正在扫描时这次点击会被排队补扫，而不是直接忽略。
 	s.o.Lib.RequestScan()
 	writeJSON(w, http.StatusAccepted, map[string]any{"ok": true, "scanning": s.o.Lib.Scanning()})
+}
+
+// handleLibraryProbe 逐个确认曲库文件还能不能打开。
+// 只改索引里的 missing 标记：不删文件、不删条目，文件回来后标记会自动清掉。
+// POST /api/library/probe
+func (s *Server) handleLibraryProbe(w http.ResponseWriter, r *http.Request) {
+	missing, total := s.o.Lib.ProbeMissing()
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok": true, "missing": missing, "total": total,
+		"items": missingTitles(s.o.Lib.MissingEntries()),
+	})
+}
+
+// handleLibraryClearMissing 把已确认打不开的条目从曲库索引里摘掉（文件原地不动）。
+// POST /api/library/missing/clear
+func (s *Server) handleLibraryClearMissing(w http.ResponseWriter, r *http.Request) {
+	removed := s.o.Lib.ClearMissing()
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "removed": removed})
+}
+
+func missingTitles(list []media.Entry) []map[string]string {
+	out := make([]map[string]string, 0, len(list))
+	for _, e := range list {
+		out = append(out, map[string]string{"id": e.ID, "title": e.Title, "name": e.Name, "path": e.Path})
+	}
+	return out
 }
 
 func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
@@ -531,7 +582,10 @@ func (s *Server) handleMedia(w http.ResponseWriter, r *http.Request) {
 	}
 	f, err := os.Open(e.Path)
 	if err != nil {
-		errJSON(w, http.StatusNotFound, err, "文件已被移动或删除，请重新扫描曲库")
+		// 文件删了/挪走了：先在索引里记一笔，列表下次刷新就会把它隐藏起来，
+		// 免得同一首坏歌每次都点、每次都失败。文件本身不动。
+		s.o.Lib.MarkMissing(e.ID)
+		errJSON(w, http.StatusNotFound, err, "文件已被移动、删除或没有访问权限，已标记为无法播放并从列表隐藏；修好后重新扫描即可恢复")
 		return
 	}
 	defer f.Close()

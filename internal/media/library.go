@@ -63,6 +63,11 @@ type Entry struct {
 	// 现在能不能真的放（对端掉线时界面要变灰而不是点了没反应）。
 	Peer       string `json:"peer,omitempty"`
 	PeerOnline *bool  `json:"peerOnline,omitempty"`
+
+	// Missing 表示这条在磁盘上已经打不开了（文件被删/被移走/无权限）。
+	// 界面默认隐藏它、统计里也不计入播放数，但条目与文件都不删；
+	// 只有用户点「清除无法播放」时才从曲库索引里摘掉。
+	Missing bool `json:"missing,omitempty"`
 }
 
 // noLyricNote 是界面里“确认没有歌词”的固定说法。
@@ -691,6 +696,13 @@ func buildEntry(path string, prev *Entry, dirFiles []string, cacheDir string) *E
 	}
 
 	e.Sidecars = findSidecars(path, dirFiles)
+	// 文件里没有内嵌封面时，看看是不是之前刮削存过一张在缓存里。
+	if !e.HasCover {
+		if m, ok := cachedCover(cacheDir, e.ID); ok {
+			e.HasCover = true
+			e.CoverMIME = m
+		}
+	}
 	// 歌词优先级：同名 lrc > 同名字幕 > 容器内嵌 > 远端缓存
 	hasLRC := false
 	var firstSub *Sidecar
@@ -820,6 +832,120 @@ func (l *Library) List() []Entry {
 		return a < b
 	})
 	return out
+}
+
+// MissingEntries 返回当前被标记为「打不开」的条目，供界面提示与清理用。
+func (l *Library) MissingEntries() []Entry {
+	l.mu.RLock()
+	defer l.mu.RUnlock()
+	var out []Entry
+	for _, e := range l.entries {
+		if e.Missing {
+			out = append(out, *e)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Path < out[j].Path })
+	return out
+}
+
+// playableFile 判断文件现在能不能读：不存在、是目录、0 字节，
+// 或者没权限打开（chmod 000、挂载只读且无读权限）都算打不开。
+// 只看 os.Stat 不够——权限不足时 Stat 仍会成功，但播放必然失败。
+func playableFile(path string) bool {
+	st, err := os.Stat(path)
+	if err != nil || st.IsDir() || st.Size() == 0 {
+		return false
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	_ = f.Close()
+	return true
+}
+
+// ProbeMissing 逐个确认条目在磁盘上还能不能打开，只改索引里的 Missing 标记：
+// 不删文件、不删条目。文件回来了（重新挂载、权限修好）会把标记清掉。
+// 返回 (打不开的数量, 检查的总数)。
+func (l *Library) ProbeMissing() (int, int) {
+	l.mu.RLock()
+	type probe struct {
+		id   string
+		path string
+	}
+	list := make([]probe, 0, len(l.entries))
+	for id, e := range l.entries {
+		list = append(list, probe{id: id, path: e.Path})
+	}
+	l.mu.RUnlock()
+
+	bad := make(map[string]bool, 8)
+	for _, p := range list {
+		if p.path == "" || !playableFile(p.path) {
+			bad[p.id] = true
+		}
+	}
+
+	l.mu.Lock()
+	changed := false
+	for _, p := range list {
+		e, ok := l.entries[p.id]
+		if !ok {
+			continue
+		}
+		want := bad[p.id]
+		if e.Missing != want {
+			e.Missing = want
+			changed = true
+		}
+	}
+	missing := len(bad)
+	l.mu.Unlock()
+	if changed {
+		_ = l.SaveIndex()
+	}
+	return missing, len(list)
+}
+
+// MarkMissing 把单条标成打不开（拉流时 404 / 打开失败会走到这里），
+// 只改索引，不动文件。返回是否命中条目。
+func (l *Library) MarkMissing(id string) bool {
+	l.mu.Lock()
+	e, ok := l.entries[id]
+	changed := false
+	if ok && !e.Missing {
+		e.Missing = true
+		changed = true
+	}
+	l.mu.Unlock()
+	if changed {
+		_ = l.SaveIndex()
+	}
+	return ok
+}
+
+// ClearMissing 把已确认打不开的条目从曲库索引里摘掉（文件原地不动，
+// 路径也解除「固定」，下次扫描如果文件又出现会当成新文件重新入库）。
+// 返回摘掉的条数。
+func (l *Library) ClearMissing() int {
+	l.mu.Lock()
+	n := 0
+	for id, e := range l.entries {
+		if !e.Missing {
+			continue
+		}
+		delete(l.entries, id)
+		if e.Path != "" {
+			delete(l.byPath, e.Path)
+			delete(l.pinned, filepath.Clean(e.Path))
+		}
+		n++
+	}
+	l.mu.Unlock()
+	if n > 0 {
+		_ = l.SaveIndex()
+	}
+	return n
 }
 
 // Get 按 ID 取条目。
@@ -976,6 +1102,52 @@ func (l *Library) Cover(e Entry) (data []byte, mime string, err error) {
 		_ = os.WriteFile(cacheBase+extForMIME(mime), tags.Cover, 0o644)
 	}
 	return tags.Cover, mime, nil
+}
+
+// SetCover 保存在线刮削拿到的封面：只写缓存目录，不动媒体文件本身
+// （给 mp3/flac 写图片标签各格式差异太大，缓存已经足够且可随时重取）。
+func (l *Library) SetCover(id string, data []byte, mime string) bool {
+	if id == "" || len(data) == 0 {
+		return false
+	}
+	dir := filepath.Join(l.cacheDir, "covers")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return false
+	}
+	if err := os.WriteFile(filepath.Join(dir, id+extForMIME(mime)), data, 0o644); err != nil {
+		return false
+	}
+	l.mu.Lock()
+	e, ok := l.entries[id]
+	if ok {
+		e.HasCover = true
+		e.CoverMIME = mime
+	}
+	l.mu.Unlock()
+	if ok {
+		_ = l.SaveIndex()
+	}
+	return ok
+}
+
+// cachedCover 检查缓存目录里是否已经有这张封面（刮削下来的图不在文件标签里，
+// 重扫时不能因为标签没图就把 HasCover 丢掉）。
+func cachedCover(cacheDir, id string) (mime string, ok bool) {
+	if cacheDir == "" || id == "" {
+		return "", false
+	}
+	matches, _ := filepath.Glob(filepath.Join(cacheDir, "covers", id) + ".*")
+	for _, p := range matches {
+		switch strings.ToLower(filepath.Ext(p)) {
+		case ".jpg", ".jpeg":
+			return "image/jpeg", true
+		case ".png":
+			return "image/png", true
+		case ".webp":
+			return "image/webp", true
+		}
+	}
+	return "", false
 }
 
 // FindByPath 供 web 模式把外部路径映射成条目（仅本机使用时）。
