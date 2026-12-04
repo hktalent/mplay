@@ -402,6 +402,14 @@
     }).catch(function () { /* 进度是锦上添花，失败不打扰用户 */ });
   }
 
+  // 无缝播放会把「正在播的元素」换成另一个 <audio>（id 也随之搬过去），
+  // 换了之后原来的监听就全在旧元素上了，得重新挂一遍。
+  window.addEventListener('mplay:element', function () {
+    var v = document.getElementById('video');
+    if (!v || v.__mpBound) { return; }
+    bindVideo();
+  });
+
   function bindVideo() {
     var v = document.getElementById('video');
     if (!v) { setTimeout(bindVideo, 800); return; }

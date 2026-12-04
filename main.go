@@ -31,13 +31,14 @@ import (
 	"github.com/hktalent/mplay/internal/media"
 	"github.com/hktalent/mplay/internal/music"
 	"github.com/hktalent/mplay/internal/peer"
+	"github.com/hktalent/mplay/internal/scrape"
 	"github.com/hktalent/mplay/internal/server"
 	"github.com/hktalent/mplay/internal/update"
 	"github.com/hktalent/mplay/internal/users"
 )
 
 // version 可在构建时用 -ldflags "-X main.version=..." 覆盖。
-var version = "3.4.0"
+var version = "3.4.1"
 
 type stringList []string
 
@@ -136,6 +137,10 @@ func main() {
 	peers.SetPeers(cfg.Peers)
 	peers.SetIdentity(cfg.NodeID, cfg.Share)
 
+	// 在线刮削（v3.4.1）：MusicBrainz 免 key，AcoustID 用配置里的免费 key。
+	scraper := scrape.New(version, cfg.AcoustIDKey)
+	server.SetSubsonicVersion(version)
+
 	opts := server.Options{
 		Cfg:     cfg,
 		Lib:     lib,
@@ -147,6 +152,7 @@ func main() {
 		Desktop: *desktopMode || config.IsDesktop(),
 		Peers:   peers,
 		Users:   ustore,
+		Scrape:  scraper,
 	}
 	// 桌面版才开自更新：服务端/容器版没有「覆盖自身再重启」这个语义。
 	updRepo := update.DefaultRepo

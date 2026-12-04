@@ -26,6 +26,8 @@ import (
 	"github.com/hktalent/mplay/internal/peer"
 	"github.com/hktalent/mplay/internal/playlists"
 	"github.com/hktalent/mplay/internal/progress"
+	"github.com/hktalent/mplay/internal/scrape"
+	"github.com/hktalent/mplay/internal/smart"
 	"github.com/hktalent/mplay/internal/update"
 	"github.com/hktalent/mplay/internal/users"
 )
@@ -46,6 +48,8 @@ type Options struct {
 	Upd *update.Manager
 	// Users 是账号库（v3.4.0）；nil 表示不支持注册（测试/嵌入式场景）。
 	Users *users.Store
+	// Scrape 是在线刮削客户端（v3.4.1）；nil 表示不支持刮削。
+	Scrape *scrape.Client
 }
 
 // Server 是 HTTP 层：一个 mux 同时服务静态资源、API 与媒体流。
@@ -90,6 +94,10 @@ type Server struct {
 	users *users.Store
 	// 播放进度（v3.4.0）：progress.json，支持续播与最近播放
 	prog *progress.Store
+	// 智能列表（v3.4.1）：smartlists.json，规则现算
+	smart *smart.Store
+	// 在线刮削（v3.4.1）：MusicBrainz + 可选 AcoustID
+	scrape *scrape.Client
 
 	// peerHTTP 是访问对端用的客户端：没有整体超时（媒体流可能很长），
 	// 但限制了建连与响应头时间，避免「对端假死」把播放页拖住。
@@ -120,6 +128,7 @@ func New(o Options) *Server {
 		peerHTTP:  newPeerHTTPClient(),
 	}
 	s.users = o.Users
+	s.scrape = o.Scrape
 	// 播放列表挂在缓存目录里：跟曲库索引同一个地方，备份/迁移只要搬一个目录。
 	if o.Lib != nil {
 		if p, err := progress.New(o.Lib.CacheDir()); err != nil {
@@ -136,6 +145,11 @@ func New(o Options) *Server {
 			log.Printf("[mplay] 爬虫分片库加载失败（后台抓取不可用）: %v", err)
 		} else {
 			s.crawl = cw
+		}
+		if st, err := smart.New(o.Lib.CacheDir()); err != nil {
+			log.Printf("[mplay] 智能列表加载失败（本次不会保存）: %v", err)
+		} else {
+			s.smart = st
 		}
 		s.dl = newDownloadQueue(s)
 		s.onlineCache = newOnlineCache(filepath.Join(o.Lib.CacheDir(), "online-audio"))
@@ -166,6 +180,22 @@ func New(o Options) *Server {
 	s.mux.HandleFunc("POST /api/me/progress", s.handleProgressSave)
 	s.mux.HandleFunc("GET /api/me/progress/{id}", s.handleProgressGet)
 	s.mux.HandleFunc("DELETE /api/me/progress/{id}", s.handleProgressClear)
+	// OpenSubsonic / Subsonic 只读兼容层（v3.4.1）：/rest/{method}[.view]
+	s.mux.HandleFunc("GET /rest/{method}", s.handleSubsonic)
+	s.mux.HandleFunc("POST /rest/{method}", s.handleSubsonic)
+	// 转码（v3.4.1）：浏览器播不了的格式按需转一路
+	s.mux.HandleFunc("GET /api/transcode/status", s.handleTranscodeStatus)
+	s.mux.HandleFunc("GET /api/transcode/{id}", s.handleTranscode)
+	// 智能列表（v3.4.1）
+	s.mux.HandleFunc("GET /api/smartlists", s.handleSmartList)
+	s.mux.HandleFunc("POST /api/smartlists", s.handleSmartCreate)
+	s.mux.HandleFunc("GET /api/smartlists/{id}", s.handleSmartGet)
+	s.mux.HandleFunc("POST /api/smartlists/{id}", s.handleSmartUpdate)
+	s.mux.HandleFunc("DELETE /api/smartlists/{id}", s.handleSmartDelete)
+	// 在线刮削（v3.4.1）
+	s.mux.HandleFunc("GET /api/scrape/status", s.handleScrapeStatus)
+	s.mux.HandleFunc("POST /api/track/{id}/scrape", s.handleScrapeTrack)
+	s.mux.HandleFunc("POST /api/library/scrape", s.handleScrapeLibrary)
 	// 库管理（v3.4.0）：批量标签 / 批量重命名 / 重复检测
 	s.mux.HandleFunc("POST /api/library/tags", s.handleBatchTags)
 	s.mux.HandleFunc("POST /api/library/rename", s.handleBatchRename)

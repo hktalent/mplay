@@ -56,6 +56,7 @@
 - **在线搜索接入网易云 / 酷狗（v3.1.0）**：顶栏搜索现在同时打网易云、酷我、酷狗三路（外加 Apple 试听 / Internet Archive / 自定义源）。每路一个 goroutine，前台只等 2.5 秒，慢源转后台补齐并写回缓存；单源结果 5 分钟内复用、并发只打一次外网；落盘缓存超过 20 分钟会先返回旧结果再后台刷新。播放走 `/api/netease/stream/<id>`、`/api/kugou/stream/<hash>` 同源代理并透传 Range，在线歌也能出频谱。只走官方搜索与外链播放，会员/付费曲目会标「可能需会员」并提示换源。
 - **酷我「完整但播不了」修复（v3.2.1）**：酷我对收费曲目返回的是 11 秒「请使用酷我客户端」提示音（固定 181521 字节），换 UA 也没用。现在播前探测指纹直接判不可播，自动去网易云/酷狗找同名可播版本（响应头 `X-MPlay-Fallback` 标注来源）；完整播放过的在线音频写入 `<缓存目录>/online-audio/`，重复播放走本地 Range，不再回源。缓存不设上限、不自动清理，清理时直接删缓存目录下的 `online-audio`。
 - **手机端发布：Android + HarmonyOS NEXT（v3.3.0）**：Android 装 `mplay-<版本>-android.apk` 即用——服务打包在 APK 里，自动扫手机公共目录，锁屏切后台继续放；HarmonyOS 4.x 及更早直接装同一个 APK。纯血鸿蒙（NEXT）装 `mplay-<版本>-harmony.hap`：ArkTS + WebView 客户端连电脑上的 mplay，命令行 hvigor 编译、签名、验签全流程跑通，`make hap` 一条命令出包。
+- **锁屏媒体键 / OpenSubsonic / 转码 / 智能列表 / 无缝 / 在线刮削 / 桌面歌词（v3.4.1）**：接 `navigator.mediaSession`，系统媒体面板、耳机线和键盘媒体键都能播/停/上一首/下一首/拖动，带标题、歌手、专辑和 512×512 封面。第三方 Subsonic 客户端可以直接连 `GET|POST /rest/{method}`（默认 JSON，`f=xml` 出 XML，`openSubsonic:true`）——浏览、检索、封面、`stream`、`download`、`scrobble` 都有，写类方法一律回 code 50「只读」；`t`+`s` 令牌认证因为密码是 pbkdf2 单向哈希被明确拒绝（code 40），用明文 `p=` 或网页会话即可。浏览器解不了的音频，播放出错后会出现「转码播放」按钮，走本机 ffmpeg 实时转 MP3/AAC/Opus（并发 4，忙时 429）。智能列表存规则不存快照（14 字段、10 种操作、all/any、9 种排序），⚡ 面板里可新建/预演/编辑/播放。无缝播放提前缓冲下一首，`ended` 时直接换元素续上；交叉淡入 1–12 秒让两首叠着对拉，EQ 与空间音效会跟着接到新元素上不跳音色。在线补全标签查 MusicBrainz（可选 AcoustID 指纹），默认只查不写，点「用这条」才落盘。歌词页还能弹出独立桌面歌词小窗，边看边控制播放。
 - **简单注册 + 每人自己的收藏与曲库（v3.4.0）**：没人注册时仍是单人模式（打开即听），第一个注册的人自动是管理员，之后每人一份收藏、播放列表和播放进度，互不串号。登录用 HttpOnly Cookie（`mplay_session`，45 天），前端不碰 token；除共享扫描目录外，每个账号可以再挂自己的私人目录，那部分只有本人可见——列表、搜索、`/media/{id}`、`/cover/{id}` 都拦了一道。详见下面「账号、多人共用与库管理」。
 - **批量标签 / 批量重命名 / 重复检测（v3.4.0）**：曲库页右下角 🛠 打开库管理：按关键词筛出最多 500 首、勾选后一次改 `标题/歌手/专辑/专辑歌手/年份/风格/注释`（支持 `{artist}{title}…` 模板和「只补空字段」），MP3 只替换点名的那几帧、USLT 歌词与封面原样保留，FLAC 重建 Vorbis comment；批量重命名按模板改名并建子目录、同名冲突先报错、`.lrc` 跟着走；重复检测按大小+标题+时长归组并算出可省空间，清理一律移进 `<缓存>/trash/<时间戳>/`。所有写操作都能先 `dryRun` 预演。
 - **手机端适配（v3.2.2）**：宽度 ≤760px 时顶栏拆成「品牌+搜索」「标签」两行，四个统计瓦片两列且数字不折行，工具栏竖排、筛选条横滑，列表行与页脚收紧，长 URL 强制断行——390px 下曲库/搜索/设置/播放四页均无横向滚动。同时移除曲库标题下那行「共 N 个音视频…」统计文案，保留可点击的统计瓦片。
@@ -287,6 +288,14 @@ CI 里 `urlbox` 是现场 `cargo build` 的（Linux 会装 webkit2gtk 依赖）�
 | POST | `/api/library/rename` | 批量重命名 `{ids,pattern,dryRun}`，`dryRun` 缺省 `true` |
 | GET | `/api/library/duplicates` | 重复检测：分组、建议保留项、可回收体积（`reclaim`） |
 | POST | `/api/library/trash` | 把 `{ids}` 移入 `<缓存>/trash/<时间戳>/`（含同名 `.lrc`），不物理删除 |
+| GET/POST | `/rest/{method}[.view\|.api]?f=json` | OpenSubsonic 只读兼容层（`ping`/`getArtists`/`getAlbumList2`/`search3`/`stream`/`download`/`getCoverArt`/`scrobble` 等）；去掉 `f=json` 即 XML；写类方法回 code 50 |
+| GET | `/api/transcode/status` | ffmpeg 探测结果：`available/path/formats/maxLive` |
+| GET | `/api/transcode/{id}?format=mp3\|aac\|opus&br=&ss=` | 实时转码流（并发 4，忙时 429，`ss` 秒级快速定位） |
+| GET/POST | `/api/smartlists` | 智能列表：列出（带 `count/total`）/ 新建 `{name,match,sort,limit,reverse,rules[]}` |
+| GET/POST/DELETE | `/api/smartlists/{id}` | 详情（`?preview=0` 不跑规则）/ 改名或整体替换 / 删除 |
+| GET | `/api/scrape/status` | 刮削可用性：`musicbrainz/fpcalc/acoustid` |
+| POST | `/api/track/{id}/scrape` | 单曲刮削 `{mode:tags\|fingerprint\|auto,apply,pick}`；`apply` 默认 false，只查不写 |
+| POST | `/api/library/scrape` | 批量 `{ids?\|limit?,onlyMissing,apply}`，单次上限 10 首 |
 | GET | `/api/health`、`/api/version` | 健康检查、版本 |
 | GET/POST | `/api/config` | 配置读写（密钥只回布尔） |
 | GET | `/api/library?q=&kind=&filter=&sort=&limit=` | 曲库，`filter=lyric|nolyric|pending|instrumental`，`kind=audio|video`；条目里的 `noLyric` 表示「确认没有歌词（纯音乐）」 |

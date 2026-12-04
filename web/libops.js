@@ -88,6 +88,14 @@
         'A "/" in the template creates sub-folders; conflicts are reported, never overwritten.') + '</span></div>' +
       '<div class="mp-ops-res" id="ren-res"></div></div>' +
 
+      '<div class="mp-sec"><h3>' + t('在线补全标签', 'Online tags') + '</h3>' +
+      '<div class="mp-row"><button class="mp-btn" id="sc-one">' + t('给选中的那首查', 'Look up selected') + '</button>' +
+      '<button class="mp-btn ghost" id="sc-batch">' + t('批量补 5 首（缺歌手/来自文件名）', 'Batch 5 (missing/from filename)') + '</button>' +
+      '<span class="mp-note" id="sc-status"></span></div>' +
+      '<div class="mp-row"><label class="mp-note"><input type="checkbox" id="sc-fp"> ' +
+      t('先用音频指纹（要装 fpcalc，并在设置里填 AcoustID key）', 'Fingerprint first (needs fpcalc + AcoustID key)') + '</label></div>' +
+      '<div class="mp-ops-res" id="sc-res"></div></div>' +
+
       '<div class="mp-sec"><h3>' + t('重复曲目', 'Duplicates') + '</h3>' +
       '<div class="mp-row"><button class="mp-btn" id="dup-scan">' + t('检测重复', 'Find duplicates') + '</button>' +
       '<span class="mp-note" id="dup-note"></span></div>' +
@@ -105,6 +113,121 @@
     bd.querySelector('#ren-preview').onclick = function () { submitRename(true); };
     bd.querySelector('#ren-apply').onclick = function () { submitRename(false); };
     bd.querySelector('#dup-scan').onclick = scanDup;
+    bd.querySelector('#sc-one').onclick = scrapeOne;
+    bd.querySelector('#sc-batch').onclick = scrapeBatch;
+    scrapeStatus();
+  }
+
+
+  /* ── 在线刮削（v3.4.1）────────────────────────────
+     先「只查不写」把候选摆出来，用户点「用这条」才落盘 —— 自动写错标签
+     比不写更烦人，MusicBrainz 的同名录音太多了。 */
+  function scrapeStatus() {
+    var bd = document.querySelector('#mp-acct-ov .mp-bd');
+    if (!bd) { return; }
+    var note = bd.querySelector('#sc-status');
+    if (!note) { return; }
+    api('/api/scrape/status').then(function (d) {
+      if (!d || !d.enabled) { note.textContent = t('服务端未启用', 'disabled'); return; }
+      var bits = [];
+      bits.push(d.musicbrainz ? t('MusicBrainz 可用', 'MusicBrainz ok') : t('MusicBrainz 不通', 'MusicBrainz down'));
+      bits.push(d.fpcalc ? t('fpcalc 已装', 'fpcalc ok') : t('无 fpcalc', 'no fpcalc'));
+      bits.push(d.acoustid ? t('AcoustID 已配', 'AcoustID set') : t('无 AcoustID key', 'no AcoustID key'));
+      note.textContent = bits.join(' · ');
+      var fp = bd.querySelector('#sc-fp');
+      if (fp) { fp.disabled = !(d.fpcalc && d.acoustid); }
+    }).catch(function () { note.textContent = ''; });
+  }
+
+  function currentIDs() {
+    var ids = Object.keys(picked).filter(function (k) { return picked[k]; });
+    return ids;
+  }
+
+  function scrapedBox() {
+    var bd = document.querySelector('#mp-acct-ov .mp-bd');
+    return bd ? bd.querySelector('#sc-res') : null;
+  }
+
+  function fillTagHelp(btn) {
+    var fp = document.querySelector('#mp-acct-ov #sc-fp');
+    var mode = (fp && fp.checked && !fp.disabled) ? 'fingerprint' : 'tags';
+    return { btn: btn, mode: mode };
+  }
+
+  function scrapeOne() {
+    var ids = currentIDs();
+    var res = scrapedBox();
+    if (!ids.length) { toast(t('先在上面的列表里勾一首', 'Pick a track first'), true); return; }
+    if (ids.length > 1) { toast(t('一次只查一首，已用第一首', 'One at a time; using the first'), false); }
+    var id = ids[0];
+    var cfg = fillTagHelp();
+    if (res) { res.innerHTML = '<p class="mp-note">' + t('查询中…（MusicBrainz 限速，约 1–3 秒）', 'Looking up…') + '</p>'; }
+    api('/api/track/' + encodeURIComponent(id) + '/scrape', { method: 'POST', body: { mode: cfg.mode } })
+      .then(function (d) { paintCandidates(id, d, cfg.mode); })
+      .catch(function (e) {
+        if (res) { res.innerHTML = '<p class="bad">' + esc(e.message) + '</p>'; }
+      });
+  }
+
+  function paintCandidates(id, d, mode) {
+    var res = scrapedBox();
+    if (!res) { return; }
+    var items = (d && d.items) || [];
+    if (!items.length) {
+      res.innerHTML = '<p class="mp-note">' + esc((d && d.note) || t('没找到匹配', 'No match')) + '</p>';
+      return;
+    }
+    res.innerHTML =
+      '<p class="mp-note">' + (d.via === 'fingerprint' ? t('按指纹找到 ', 'By fingerprint: ') : t('按标签找到 ', 'By tags: ')) +
+      items.length + t(' 条候选', ' candidates') + '</p>' +
+      items.map(function (c, i) {
+        return '<div class="mp-ops-it">' +
+          '<span class="grow">' + esc(c.title || '') + (c.album ? ' <span class="sub">' + esc(c.album) + '</span>' : '') + '</span>' +
+          '<span class="sub">' + esc(c.artist || '') + (c.year ? ' · ' + esc(c.year) : '') +
+          (c.score ? ' · ' + c.score + '%' : '') + '</span>' +
+          '<button class="mp-btn ghost" data-pick="' + i + '">' + t('用这条', 'Use') + '</button>' +
+          '</div>';
+      }).join('');
+    Array.prototype.forEach.call(res.querySelectorAll('[data-pick]'), function (b) {
+      b.onclick = function () {
+        var pick = parseInt(b.getAttribute('data-pick'), 10) || 0;
+        b.disabled = true;
+        b.textContent = t('写入中…', 'Writing…');
+        api('/api/track/' + encodeURIComponent(id) + '/scrape', {
+          method: 'POST', body: { mode: mode, apply: true, pick: pick }
+        }).then(function (r) {
+          b.textContent = t('已写入', 'Done');
+          toast((r && r.note) || t('已写入标签', 'Tags written'));
+          if (window.MPApp) { window.MPApp.loadLibrary(); }
+        }).catch(function (e) {
+          b.disabled = false;
+          b.textContent = t('用这条', 'Use');
+          toast(e.message, true);
+        });
+      };
+    });
+  }
+
+  function scrapeBatch() {
+    var ids = currentIDs();
+    var res = scrapedBox();
+    if (res) { res.innerHTML = '<p class="mp-note">' + t('批量查询中…每首约 1 秒，最多 10 首', 'Working…') + '</p>'; }
+    var body = { limit: 5, onlyMissing: true, apply: true };
+    if (ids.length) { body.ids = ids.slice(0, 10); body.onlyMissing = false; body.limit = Math.min(10, ids.length); }
+    api('/api/library/scrape', { method: 'POST', body: body }).then(function (d) {
+      var rows = (d && d.items) || [];
+      if (!res) { return; }
+      if (!rows.length) { res.innerHTML = '<p class="mp-note">' + esc((d && d.note) || t('没有需要补的', 'Nothing to do')) + '</p>'; return; }
+      res.innerHTML = rows.map(function (r) {
+        return '<div class="mp-ops-it"><span class="grow">' + esc(r.title || r.id) + '</span>' +
+          '<span class="sub ' + (r.error ? 'bad' : (r.applied ? 'ok' : '')) + '">' +
+          esc(r.error || r.applied || (r.count + t(' 条命中未写入', ' candidates'))) + '</span></div>';
+      }).join('');
+      if (window.MPApp) { window.MPApp.loadLibrary(); }
+    }).catch(function (e) {
+      if (res) { res.innerHTML = '<p class="bad">' + esc(e.message) + '</p>'; }
+    });
   }
 
   function load() {

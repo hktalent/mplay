@@ -1,4 +1,19 @@
-## v3.4.0 · 多用户 + 每人自己的收藏/曲库 + 批量标签·重命名·去重
+## v3.4.1 · 系统级播放控制 + OpenSubsonic 兼容 + 转码 / 智能列表 / 刮削 / 无缝 / 桌面歌词
+
+这一版补的是上一轮横向对比里点名的七项「不足」：锁屏和耳机键按不动、第三方客户端接不进来、老格式浏览器不认、歌多了没法自动成单、换歌有「咔」、曲名歌手全是文件名、歌词只能摆在播放页里。
+
+- **锁屏 / 媒体键（`web/media-session.js`）**：接 `navigator.mediaSession`，`MediaMetadata` 带标题、歌手、专辑和 512×512 封面，`playbackState` 跟着播放状态走，`setPositionState` 5 秒一次节流更新进度条。play / pause / stop / 上一首 / 下一首 / 快退 10s / 快进 10s / 拖到某处 全部有 handler，耳机线与键盘媒体键、系统媒体面板、锁屏都能用。
+- **OpenSubsonic 只读兼容层**（`internal/server/subsonic.go`）：`GET|POST /rest/{method}[.view|.api]`，默认 JSON（`{"subsonic-response":{…}}`），带 `f=xml` 输出带 `xmlns="http://subsonic.org/restapi"` 的 XML，`openSubsonic:true`、`serverVersion` 即本版号。已实现 `ping`、`getLicense`、`getMusicFolders`、`getIndexes`、`getArtists`、`getArtist`、`getAlbum`、`getAlbumList2`/`getAlbumList`（newest / recent / frequent / random / byYear / starred / alphabeticalByName）、`getSong`、`search3`/`search2`/`search`、`getPlaylists`、`getPlaylist`、`getStarred2`、`stream`、`download`、`getCoverArt`、`scrobble`（落进播放进度）、`getPlayQueue`。写类方法（`star`/`setRating`/`createPlaylist`/`savePlayQueue` 等）统一返回 code 50「只读」，未知方法 code 70。ID 规则稳定可逆：专辑 `al-`、歌手 `ar-` 加 fnv64 前缀。
+- **Subsonic 认证的实话**：网页 Cookie（`mplay_session`）、明文 `p=`（含 `enc:` hex）、单人模式下任意账号都能过；`t`+`s` 令牌认证做不了——库里的密码是 pbkdf2 单向哈希，算不出 `md5(password+salt)`，这一路明确返回 code 40 并提示改用明文密码。想要令牌登录得引入可逆存储或给每个账号配一把 Subsonic 专用密码，暂不做。
+- **服务端转码**（`internal/server/transcode.go`）：`GET /api/transcode/{id}?format=mp3|aac|opus&br=96..320&ss=秒`，走本机 ffmpeg 流式输出（`-ss` 放在 `-i` 前做快速定位），并发上限 4、排队超 3 秒返回 429，断开即取消进程。`GET /api/transcode/status` 报 `available/path/formats/maxLive`。ffmpeg 靠 `LookPath` + Homebrew / MacPorts / snap 常见路径兜底。前端在解码失败（`MediaError`）900ms 后，在舞台提示里补一个「转码播放（MP3 192k）」按钮，点一下把 `src` 换成转码流；设置页新增「转码」卡片（格式 mp3/aac/opus、码率 96–320），选择存 `localStorage`。
+- **智能播放列表**（`internal/smart` + `internal/server/smart.go` + `web/smart.js`）：列表存的是「条件」不是快照，曲库变了它自己变。字段 14 个（标题/歌手/专辑/年份/时长/大小/加入时间/最近播放/播放次数/格式/有歌词/收藏/来源/路径），操作 10 个（是/不是/包含/不包含/>/≥/</≤/区间/属于），`match:all|any`、排序 9 种（含随机）、条数上限 5000、可反向。⚡ 按钮开面板：新建 / 编辑 / 预演（先看命中几首再保存）/ 播放 / 删除，列表行上直接显示「命中/总数 · N 条规则」。规则落 `smartlists.json`，按账号作用域隔离。
+- **无缝播放 + 交叉淡入淡出**（`web/gapless.js`）：下一首提前装进隐藏元素预缓冲，`ended` 一到直接把预载元素提升为主元素并续上队列，省掉「清 src → 重新握手 → 等首包」那段空白；开着交叉淡入时，在还剩 N 秒处两首叠着对拉音量（本首 1→0、下一首 0→1），交接后旧元素摘掉避免堆积。默认开的 EQ / 空间音效不再让它让路——预载元素被接进同一条 WebAudio 链（`Player.attachFX`），交接时把链路入口指到新元素的源节点，音色不跳。淡入用 50ms 定时器推进而不是 `rAF`：标签页不可见时 `rAF` 会完全停摆，那样「下一首会以 0 音量偷偷播完」。设置页新增「无缝播放」卡片，0 秒为真无缝，1–12 秒为叠化。
+- **在线刮削**（`internal/scrape` + `internal/server/scrape.go`）：MusicBrainz 按 `recording + artist` 查，优先取 `primary-type=Album` 的发行组当专辑名，年份取 `date` 前四位；可选 AcoustID 指纹（`fpcalc` + 免费 key，设置页填 `acoustidKey`，热更新不用重启）。UA 带仓库地址、全局 1.05 秒节流，遵守它们的限速；限速/超时会原样告诉用户。**默认只查不写**：库里 🛠 → 在线补全标签 → 先看候选（标题/专辑/歌手/年份/匹配度），点「用这条」才落盘；「批量补 5 首」只挑缺歌手或元数据来自文件名的那些，上限 10 首。写库会带上年份，来源标记为 `scrape`。
+- **桌面歌词小窗**（`web/desktop-lyric.js` + `web/lyric-window.html`）：歌词页「大字模式」旁边多一个「桌面歌词」，开一个独立小窗（`/lyric-window.html`），大号当前行 + 译文 + 播放/上一首/下一首 + 可点的进度条 + 字号 A-/A+ + 透明背景切换。主页面和小窗用 `BroadcastChannel('mplay-lyric')` 同步（250ms 节流推状态，小窗发 `sync/play/pause/prev/next/fwd/back/seek` 回来），双向可控；关了再开、换个窗口打开都不会失联。小窗脚本走独立文件，符合 `script-src 'self'`。
+- **两处踩坑修掉**：`getAlbumList2` 等接口的 `created` 曾输出成 `56923060992-01-18…`（曲库里的 ModTime 是纳秒），改成 `time.Unix(0, ns)` 后正常；无缝播放换掉 `<video>` 元素后，账号模块的进度上报会找不到 `#video`，现在换元素时搬 `id`、发 `mplay:element` 事件让账号模块重绑。
+- 版本号提到 `v3.4.1`。
+
+
 
 这一版补的是上一轮横向对比里被点名的短板：没有账号、多人共用一份数据、库管理只能一首一首手改。
 

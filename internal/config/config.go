@@ -60,7 +60,10 @@ type Config struct {
 	EnableKugouSearch  bool `json:"enableKugouSearch"`
 	EnableNeteaseLyric bool `json:"enableNeteaseLyricSearch"`
 
-	LRCLIBBase      string `json:"lrclibBase"`
+	LRCLIBBase string `json:"lrclibBase"`
+	// AcoustIDKey 是刮削「按音频指纹识别」用的免费 client key（v3.4.1）。
+	// 留空时只用 MusicBrainz 按标签搜，不影响其他功能。
+	AcoustIDKey     string `json:"acoustidKey,omitempty"`
 	JamendoClientID string `json:"jamendoClientId"`
 
 	OSAPIKey   string `json:"opensubtitlesApiKey"`

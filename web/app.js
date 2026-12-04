@@ -1473,8 +1473,16 @@
     renderArtCover(item);
     $('art-glow').style.backgroundImage = item.cover ? 'url("' + item.cover.replace(/"/g, '%22') + '")' : '';
 
-    player.load(item, true);
-    setTimeout(loadSeekWave, 300);
+    // opts.handoff：无缝播放模块已经把下一首提升成主元素并在播了，
+    // 这里只同步状态，不要再 load 一次（否则会从 0 秒重头放，衔接处听得出断裂）。
+    if (!(opts && opts.handoff)) {
+      player.load(item, true);
+      setTimeout(loadSeekWave, 300);
+    } else {
+      player.item = item;
+      player.isVideo = item.kind === 'video';
+      setTimeout(loadSeekWave, 300);
+    }
     player.setVolume(player._volume);
     player.setRate(player._rate);
     applyAudioSettings();
@@ -4633,6 +4641,24 @@
       try { restoreSession(); } catch (e) { /* 旧数据损坏就当没有 */ }
     }
     connectEvents();
+
+    // v3.4.1 起几个独立模块（锁屏控制 / 无缝衔接 / 桌面歌词 / 智能列表 / 转码）
+    // 需要少量内部能力；这里只暴露最小的几样，不把整个 S 交出去。
+    window.MPApp = {
+      player: function () { return player; },
+      state: function () { return S; },
+      playItem: playItem,
+      next: next,
+      go: go,
+      api: api,
+      T: T,
+      esc: esc,
+      toast: toast,
+      toastErr: toastErr,
+      fmtTime: fmtTime,
+      itemFromEntry: itemFromEntry,
+      loadLibrary: function () { return loadLibrary(); }
+    };
   }
 
   if (document.readyState === 'loading') {

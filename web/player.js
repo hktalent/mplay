@@ -2164,6 +2164,11 @@
       if (up) opts.sampleRate = 48000; // 不支持时浏览器会忽略，不影响播放
       const ctx = new AC(opts);
       const src = ctx.createMediaElementSource(this.el);
+      // 记住「元素 → 源节点」：无缝播放换掉播放元素后要把它接回同一条链
+      this.el.__mpSrc = src;
+      const elGain = ctx.createGain();
+      elGain.gain.value = 1;
+      this.el.__mpGain = elGain;
 
       // 1) EQ（沿用 v1.9.0 的三段）
       const low = ctx.createBiquadFilter();
@@ -2250,7 +2255,7 @@
       kShelf.type = 'highshelf'; kShelf.frequency.value = 4000; kShelf.gain.value = 4;
 
       // 连线
-      src.connect(low); low.connect(mid); mid.connect(high);
+      src.connect(elGain); elGain.connect(low); low.connect(mid); mid.connect(high);
       high.connect(lp); high.connect(hp1); high.connect(hp2);
       bus2.connect(gate); gate.connect(wsplit);
       wmerge.connect(dry); dry.connect(mix);
@@ -2285,6 +2290,24 @@
       this.fx = null;
       return false;
     }
+  };
+
+  // 把一个 media 元素接进已建好的音效链（无缝播放交接 / 换回 <video> 时用）。
+  // 同一个元素只能建一次 MediaElementSource，所以节点缓存在元素上。
+  Player.prototype.attachFX = function (el) {
+    const fx = this.fx;
+    if (!fx || !fx.ctx || !el) return null;
+    try {
+      let src = el.__mpSrc;
+      if (!src) { src = fx.ctx.createMediaElementSource(el); el.__mpSrc = src; }
+      let g = el.__mpGain;
+      if (!g) { g = fx.ctx.createGain(); g.gain.value = 1; el.__mpGain = g; }
+      try { src.disconnect(); } catch (e) {}
+      src.connect(g);
+      try { g.disconnect(); } catch (e) {}
+      g.connect(fx.low);
+      return { src: src, gain: g };
+    } catch (e) { return null; }
   };
 
   // 响度 / 噪声门每 120ms 算一次：慢速跟随，不做逐帧压缩，避免 Pumping。

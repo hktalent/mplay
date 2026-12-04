@@ -87,6 +87,7 @@ func (s *Server) publicConfig(local bool) map[string]any {
 		"aiModel":             cfg.AIModel,
 		"aiUploadAudio":       cfg.AIUploadAudio,
 		"aiConfigured":        strings.TrimSpace(cfg.AIAPIKey) != "",
+		"acoustidConfigured":  strings.TrimSpace(cfg.AcoustIDKey) != "",
 		"sources":             sources,
 		"authRequired":        cfg.AuthToken != "",
 		"nodeName":            s.nodeName(),
@@ -133,6 +134,7 @@ type configPatch struct {
 	AIAPIKey            *string          `json:"aiApiKey"`
 	AIModel             *string          `json:"aiModel"`
 	AIUploadAudio       *bool            `json:"aiUploadAudio"`
+	AcoustIDKey         *string          `json:"acoustidKey"`
 	Sources             *[]config.Source `json:"sources"`
 	AuthToken           *string          `json:"authToken"`
 	NodeName            *string          `json:"nodeName"`
@@ -269,6 +271,12 @@ func (s *Server) handlePostConfig(w http.ResponseWriter, r *http.Request) {
 	}
 	if p.AIUploadAudio != nil {
 		cfg.AIUploadAudio = *p.AIUploadAudio
+	}
+	if p.AcoustIDKey != nil {
+		cfg.AcoustIDKey = strings.TrimSpace(*p.AcoustIDKey)
+		if s.scrape != nil {
+			s.scrape.SetAcoustIDKey(cfg.AcoustIDKey)
+		}
 	}
 	if p.NodeName != nil {
 		cfg.NodeName = strings.TrimSpace(*p.NodeName)

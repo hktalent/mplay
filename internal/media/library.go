@@ -842,9 +842,18 @@ func (l *Library) UpdateMeta(id, title, artist, album string) bool {
 
 // UpdateMetaFrom 同 UpdateMeta，但记下这次元信息是谁给的（ai / lrclib / manual）。
 func (l *Library) UpdateMetaFrom(id, title, artist, album, source string) bool {
+	return l.UpdateMetaYear(id, title, artist, album, "", source)
+}
+
+// UpdateMetaYear 在 UpdateMetaFrom 的基础上再写年份（在线刮削会带回来）。
+func (l *Library) UpdateMetaYear(id, title, artist, album, year, source string) bool {
 	title = strings.TrimSpace(title)
 	artist = strings.TrimSpace(artist)
 	album = strings.TrimSpace(album)
+	year = strings.TrimSpace(year)
+	if len(year) > 4 {
+		year = year[:4]
+	}
 	if title == "" && artist == "" {
 		return false
 	}
@@ -859,6 +868,9 @@ func (l *Library) UpdateMetaFrom(id, title, artist, album, source string) bool {
 		}
 		if album != "" {
 			e.Album = album
+		}
+		if year != "" {
+			e.Year = year
 		}
 		e.MetaSource = source
 	}

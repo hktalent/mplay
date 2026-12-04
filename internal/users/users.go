@@ -370,6 +370,42 @@ func (s *Store) Login(name, pass, ua string) (Session, User, error) {
 	return sess, *u, nil
 }
 
+// Verify 只校验用户名/密码，不建立会话（v3.4.1）。
+// OpenSubsonic 兼容层用它做基本认证：客户端每次请求都带账号密码，
+// 走一遍会话轮换既浪费又会把 sessions.json 撑大。
+func (s *Store) Verify(name, pass string) (User, bool) {
+	name = strings.TrimSpace(name)
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	for i := range s.users {
+		if !strings.EqualFold(s.users[i].Name, name) {
+			continue
+		}
+		u := s.users[i]
+		if u.Disabled {
+			return User{}, false
+		}
+		if !verifyPassword(u.Hash, pass) {
+			return User{}, false
+		}
+		return u, true
+	}
+	return User{}, false
+}
+
+// ByName 按登录名（不区分大小写）取账号，供兼容层把 u= 映射到 uid。
+func (s *Store) ByName(name string) (User, bool) {
+	name = strings.TrimSpace(name)
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	for i := range s.users {
+		if strings.EqualFold(s.users[i].Name, name) {
+			return s.users[i], !s.users[i].Disabled
+		}
+	}
+	return User{}, false
+}
+
 // SessionUser 用 token 换账号，并刷新 LastSeen。
 func (s *Store) SessionUser(token string) (User, bool) {
 	token = strings.TrimSpace(token)

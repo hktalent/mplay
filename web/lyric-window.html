@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>mplay · 桌面歌词</title>
+<style>
+  :root { --fg:#fff; --dim:rgba(255,255,255,.55); --accent:#4cc2ff; --bg:#08090c; --fs:34px; }
+  * { box-sizing:border-box; -webkit-user-select:none; user-select:none; }
+  html, body { height:100%; margin:0; }
+  body {
+    background:var(--bg); color:var(--fg); overflow:hidden;
+    font: 14px/1.5 -apple-system, "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+    display:flex; flex-direction:column; justify-content:center;
+    padding:14px 18px 12px; gap:8px;
+    transition: background .25s ease;
+  }
+  body.clear { background: transparent; }
+  body.clear .bar, body.clear .head { opacity:0; }
+  body.clear:hover .bar, body.clear:hover .head { opacity:1; }
+  .head { display:flex; align-items:center; gap:8px; font-size:12px; color:var(--dim); min-height:16px; }
+  .head .dot { width:6px; height:6px; border-radius:50%; background:var(--accent); box-shadow:0 0 8px var(--accent); flex:none; }
+  .head .t { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+  .head .a { opacity:.75; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+  .lines { flex:1; display:flex; flex-direction:column; justify-content:center; gap:6px; }
+  #cur {
+    font-size:var(--fs); font-weight:700; line-height:1.28; letter-spacing:.5px;
+    text-shadow:0 2px 18px rgba(0,0,0,.55); word-break:break-word;
+  }
+  #tr { font-size:calc(var(--fs) * .5); color:var(--dim); line-height:1.35; }
+  #next { font-size:calc(var(--fs) * .4); color:rgba(255,255,255,.3); overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+  .bar { display:flex; align-items:center; gap:10px; font-size:12px; color:var(--dim); }
+  .prog { flex:1; height:3px; border-radius:2px; background:rgba(255,255,255,.12); overflow:hidden; cursor:pointer; }
+  .prog i { display:block; height:100%; width:0; background:var(--accent); }
+  button {
+    background:rgba(255,255,255,.07); color:var(--fg); border:1px solid rgba(255,255,255,.1);
+    border-radius:8px; padding:4px 8px; font-size:12px; cursor:pointer; line-height:1;
+  }
+  button:hover { background:rgba(255,255,255,.14); }
+  .empty { color:var(--dim); font-size:16px; text-align:center; }
+</style>
+</head>
+<body>
+  <div class="head">
+    <span class="dot"></span>
+    <span class="t" id="title">mplay 桌面歌词</span>
+    <span class="a" id="artist"></span>
+  </div>
+  <div class="lines">
+    <div id="cur" class="empty">等主窗口开始播放…</div>
+    <div id="tr"></div>
+    <div id="next"></div>
+  </div>
+  <div class="bar">
+    <button id="b-prev" title="上一首">⏮</button>
+    <button id="b-play" title="播放 / 暂停">⏯</button>
+    <button id="b-next" title="下一首">⏭</button>
+    <span id="t-cur">0:00</span>
+    <div class="prog" id="prog"><i id="prog-i"></i></div>
+    <span id="t-dur">0:00</span>
+    <button id="b-mini" title="字号 -">A-</button>
+    <button id="b-plus" title="字号 +">A+</button>
+    <button id="b-clear" title="背景透明（鼠标移上来再显示控件）">透明</button>
+  </div>
+
+<script src="/lyric-window.js?v=20261204b"></script>
+</body>
+</html>
