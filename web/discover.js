@@ -18,7 +18,6 @@
   ];
   const lists = { hot: [], new: [], rise: [], downloads: [], plays: [] };
   const loaded = { charts: false, stats: false };
-  let chartTimer = 0;
   let loading = false;
 
   const T = function (s) { return B ? B.T(s) : s; };
@@ -106,8 +105,16 @@
     rank.textContent = String(rankNo);
     const art = document.createElement('div');
     art.className = 'chart-art';
-    if (t.cover) art.style.backgroundImage = 'url("' + String(t.cover).replace(/"/g, '%22') + '")';
-    else art.textContent = String(t.title || '·').slice(0, 1);
+    // 首字永远垫在底下：封面加载中、404 或干脆没有封面时都不会出现空白格。
+    art.textContent = String(t.title || '·').slice(0, 1);
+    if (t.cover) {
+      const img = document.createElement('img');
+      img.alt = '';
+      img.loading = 'lazy';
+      img.src = String(t.cover);
+      img.addEventListener('error', function () { img.remove(); });
+      art.appendChild(img);
+    }
     const meta = document.createElement('div');
     meta.className = 'chart-meta-text';
     const ti = document.createElement('div');
@@ -326,18 +333,13 @@
     loadStats();
     loadCharts();
     renderTabs();
-    if (chartTimer) clearInterval(chartTimer);
-    chartTimer = setInterval(function () {
-      const view = document.getElementById('view-discover');
-      if (!view || view.hidden) {
-        clearInterval(chartTimer);
-        chartTimer = 0;
-        return;
-      }
-      loadCharts();
-      loadTrends();
-      loadStats();
-    }, 10 * 60 * 1000);
+  };
+
+  // 由 app.js 的统一「自动刷新」定时器调用，页面自己不再另起一套计时。
+  D.refresh = function () {
+    loadCharts();
+    loadTrends();
+    loadStats();
   };
 
   function init() {

@@ -72,6 +72,7 @@
     nowText: '',
     nowTrans: '',
     searchMode: 'song',
+    autoRefresh: Number(LS.get('autoRefresh', 5)) || 0,
     lastQuery: '',
     searchPage: 1,
     seeking: false,
@@ -682,6 +683,7 @@
       // 没令牌时不要一直停在「正在加载曲库…」：给一个明确的空状态 + 去填写的入口。
       if (e && e.auth) {
         S.lib.authErr = true;
+        S.lib.loaded = true;
         S.lib.items = [];
         S.lib.total = 0;
         renderLibrary();
@@ -692,6 +694,7 @@
     const page = data.items || [];
     S.lib.items = more ? S.lib.items.concat(page) : page;
     S.lib.total = data.total || 0;
+    S.lib.loaded = true;
     S.lib.stats = data.stats || {};
     S.lib.unplayable = typeof data.unplayable === 'number'
       ? data.unplayable
@@ -703,6 +706,7 @@
     if (data.watch) { S.lib.watch = data.watch; paintWatchChip(data.watch); }
     S.lib.loadingMore = false;
     renderLibrary();
+    updateNavCounts();
     renderSettingsDirs();
     // 每次整页刷新后主动探一次「文件还在不在」：发现打不开的就提示是否清除。
     // 只在第一页做一次，翻页/切筛选不重复跑。
@@ -2098,12 +2102,12 @@
 
   /* ── 在线搜索 ─────────────────────────────────────── */
   function syncSegmented() {
-    $$('#search-mode button').forEach(function (b) {
-      b.classList.toggle('is-on', b.dataset.mode === S.searchMode);
-    });
-    $('search-hint').textContent = S.searchMode === 'lyric'
-      ? T('输入记得的一句歌词，从本地曲库、网易云和歌词库里反查歌曲；命中后可直接跳转到那句的时间点。')
-      : T('按歌名/歌手搜索在线歌曲，结果均可直接播放。');
+    const btn = $('search-mode-btn');
+    if (!btn) return;
+    const lyric = S.searchMode === 'lyric';
+    btn.textContent = lyric ? T('歌词片段') : T('歌曲');
+    btn.classList.toggle('is-lyric', lyric);
+    btn.title = lyric ? T('当前按歌词片段搜索，点击切回歌曲') : T('当前按歌曲搜索，点击切到歌词片段');
   }
 
   function hideSearchPager() {
@@ -2120,7 +2124,6 @@
     if (!q) {
       box.innerHTML = T('<div class="empty"><div class="empty-art">⌕</div><h2>想听点什么？</h2>') +
         T('<p>在上面的搜索框输入歌名、歌手，或者输入一句歌词。</p></div>');
-      $('search-sub').textContent = T('在线找歌，或输入一句歌词反查歌曲');
       hideSearchPager();
       return;
     }
@@ -2307,21 +2310,6 @@
     const items = (lib && lib.items) || [];
     const wrap = document.createElement('div');
     wrap.className = 'result-section lib-hits';
-    const head = document.createElement('div');
-    head.className = 'lib-hits-head';
-    head.innerHTML = '<h3>' + T('曲库命中 ') + ((lib && lib.total) || items.length) + T(' 条') + '</h3>';
-    const more = document.createElement('button');
-    more.type = 'button';
-    more.className = 'chip';
-    more.textContent = T('在曲库中查看全部');
-    more.addEventListener('click', function () {
-      S.q = q;
-      S.filter = 'all';
-      go('library');
-      loadLibrary().catch(function (e) { toastErr(e); });
-    });
-    head.appendChild(more);
-    wrap.appendChild(head);
 
     items.slice(0, 12).forEach(function (e) {
       const row = document.createElement('div');
@@ -2374,9 +2362,10 @@
     const count = batchBarEl.querySelector('.batch-count');
     const go = batchBarEl.querySelector('.batch-go');
     const clr = batchBarEl.querySelector('.batch-clear');
+    batchBarEl.classList.toggle('is-empty', !n && !batchBusy);
     if (count) count.textContent = batchBusy
       ? T('后台下载中…')
-      : (n ? T('已选 ') + n + T(' 首') : T('勾选卡片左下角，可多选'));
+      : (n ? T('已选 ') + n + T(' 首') : '');
     if (go) {
       go.disabled = batchBusy || !n;
       go.textContent = batchBusy ? T('下载中…') : T('下载选中') + (n ? ' (' + n + ')' : '');
@@ -2580,9 +2569,6 @@
     const libItems = page === 1 ? ((lib && lib.items) || []) : [];
     if (libItems.length) box.appendChild(renderLibraryHits(lib, data.query || S.lastQuery));
     window.__lastSongResults = results;
-    $('search-sub').textContent = '「' + esc(data.query || '') + '」' +
-      (libItems.length ? T(' 曲库 ') + libItems.length + T(' 条 ·') : '') +
-      ' ' + total + T(' 条在线结果');
 
     if (!results.length) {
       hideSearchPager();
@@ -2663,14 +2649,6 @@
   function renderLyricSearch(data) {
     const box = $('search-results');
     box.innerHTML = '';
-    $('search-sub').textContent = '「' + esc(data.query || '') + T('」本地 ') + (data.local || []).length +
-      T(' 条 · 网易云 ') + (data.remote || []).length + T(' 条 · 歌词库 ') + (data.library || []).length + T(' 条') +
-      (data.indexLines ? T('（本地索引 ') + data.indexLines + T(' 行）') : '');
-
-    const chips = document.createElement('div');
-    chips.className = 'stats-line';
-    chips.innerHTML = T('<span>本地命中优先，点击直接跳到那句</span><span>远端结果只给元信息，不取音频地址</span>');
-    box.appendChild(chips);
 
     // 1) 本地曲库命中
     const local = data.local || [];
@@ -3186,9 +3164,6 @@
   function renderSettings() {
     const c = S.config || {};
     startCrawlPoll();
-    $('settings-sub').textContent = c.version
-      ? 'v' + c.version + ' · ' + (c.platform || '') + (c.desktop ? T(' · 桌面模式') : T(' · Web 模式'))
-      : T('媒体目录、歌词源与桌面能力');
 
     const set = function (id, val) {
       const el = $(id);
@@ -3682,33 +3657,18 @@
   /* v2.2.5：设置页按「最短栏目」重新分栏，卡片按自身高度紧密堆叠，
      不再出现 CSS 多列因卡片不可拆而一边高一边低、整行留白的问题。 */
   let settingsMasonryTimer = 0;
-  function layoutSettingsMasonry(force) {
+  function layoutSettingsMasonry() {
     const view = $('view-settings');
     const box = view && view.querySelector('.cards');
-    if (!box || view.hidden) return;
-    if (!box.__order) box.__order = Array.prototype.slice.call(box.querySelectorAll('.card'));
-    const order = box.__order;
-    const w = box.clientWidth;
-    const n = w >= 1100 ? 3 : (w >= 760 ? 2 : 1);
-    if (!force && box.classList.contains('is-masonry') && box.__cols === n) return;
-    box.textContent = '';
-    box.classList.add('is-masonry');
-    const cols = [];
-    for (let i = 0; i < n; i++) {
-      const col = document.createElement('div');
-      col.className = 'masonry-col';
-      box.appendChild(col);
-      cols.push(col);
+    if (!box) return;
+    // 旧的 JS 分栏（masonry-col）在内部滚动容器里会量到 0 宽度，直接把卡片
+    // 还原成普通子节点，分栏交给 CSS grid。
+    if (box.querySelector('.masonry-col')) {
+      const cards = Array.prototype.slice.call(box.querySelectorAll('.card'));
+      box.textContent = '';
+      cards.forEach(function (c) { box.appendChild(c); });
     }
-    order.forEach(function (card) {
-      let shortest = cols[0];
-      for (let i = 1; i < cols.length; i++) {
-        if (cols[i].offsetHeight < shortest.offsetHeight) shortest = cols[i];
-      }
-      shortest.appendChild(card);
-    });
-    box.__cols = n;
-    box.__w = w;
+    box.classList.remove('is-masonry');
   }
   function scheduleSettingsMasonry() {
     if (settingsMasonryTimer) clearTimeout(settingsMasonryTimer);
@@ -3895,17 +3855,15 @@
       this.value = '';
     });
 
-    $$('#search-mode button').forEach(function (b) {
-      b.addEventListener('click', function () {
-        S.searchMode = b.dataset.mode;
-        syncSegmented();
-        const q = $('q').value.trim() || S.lastQuery;
-        if (q) {
-          $('q').value = q;
-          go('search', { q: q, mode: S.searchMode });
-          runSearch(q);
-        }
-      });
+    if ($('search-mode-btn')) $('search-mode-btn').addEventListener('click', function () {
+      S.searchMode = S.searchMode === 'lyric' ? 'song' : 'lyric';
+      syncSegmented();
+      const q = $('q').value.trim() || S.lastQuery;
+      if (q) {
+        $('q').value = q;
+        go('search', { q: q, mode: S.searchMode });
+        runSearch(q);
+      }
     });
 
     // 播放器
@@ -4136,7 +4094,6 @@
         refreshCrawl();
       } catch (e) { toastErr(e); }
     });
-    if ($('btn-crawl-refresh')) $('btn-crawl-refresh').addEventListener('click', function () { refreshCrawl(); });
     if ($('btn-eq-reset')) {
       $('btn-eq-reset').addEventListener('click', function () {
         saveEQ({ low: 0, mid: 0, high: 0 });
@@ -4235,8 +4192,6 @@
         const ref = refFromItem(S.current);
         if (ref) window.MPFav.openLists(ref);
       });
-      const fr = $('btn-fav-refresh');
-      if (fr) fr.addEventListener('click', function () { window.MPFav.render(); });
     }
 
     $('modal-close').addEventListener('click', closeModal);
@@ -4701,6 +4656,40 @@
     }, 900);
   }
 
+  /* ── 导航计数 / 定时自动刷新（v3.5.1）─────────────── */
+  function setNavCount(id, n) {
+    const el = $(id);
+    if (!el) return;
+    if (n === null || n === undefined || isNaN(Number(n))) { el.textContent = ''; return; }
+    el.textContent = '(' + Number(n) + ')';
+  }
+
+  function updateNavCounts() {
+    // 还没拿到曲库响应时不要先写 (0)，否则设置/搜索页会短暂显示错误的总数。
+    if (S.lib.loaded) setNavCount('nav-count-library', S.lib.total || 0);
+    if (window.MPList && window.MPList.count) setNavCount('nav-count-playlists', window.MPList.count());
+    if (window.MPFav && window.MPFav.count) setNavCount('nav-count-favorites', window.MPFav.count());
+  }
+
+  let autoRefreshTimer = 0;
+
+  function autoRefreshTick() {
+    if (document.hidden) return;
+    if (S.view === 'library') loadLibrary().catch(function () {});
+    else if (S.view === 'favorites' && window.MPFav) window.MPFav.render();
+    else if (S.view === 'playlists' && window.MPList) window.MPList.render();
+    else if (S.view === 'discover' && window.MPDiscover && window.MPDiscover.refresh) window.MPDiscover.refresh();
+    updateNavCounts();
+  }
+
+  function applyAutoRefresh() {
+    if (autoRefreshTimer) { clearInterval(autoRefreshTimer); autoRefreshTimer = 0; }
+    const min = Math.max(0, Number(S.autoRefresh) || 0);
+    if (min > 0) autoRefreshTimer = setInterval(autoRefreshTick, min * 60 * 1000);
+    const sel = $('sel-auto-refresh');
+    if (sel) sel.value = String(min);
+  }
+
   async function init() {
     // 静态文案（index.html）先翻译一遍，动态文案由 T() 在各渲染处处理
     I18N.localizeDOM(document.body);
@@ -4708,6 +4697,16 @@
     if (langSel) langSel.value = S.lang;
     measureBars();
     bind();
+    const autoSel = $('sel-auto-refresh');
+    if (autoSel) {
+      autoSel.value = String(S.autoRefresh);
+      autoSel.addEventListener('change', function () {
+        S.autoRefresh = Math.max(0, Number(this.value) || 0);
+        LS.set('autoRefresh', S.autoRefresh);
+        applyAutoRefresh();
+      });
+    }
+    applyAutoRefresh();
     bindPointerGlow();
     bindLibraryPin();
     bindViewHeads();
@@ -4747,9 +4746,10 @@
         closeModal: closeModal,
         fuzzyFilter: fuzzyFilter,
         state: function () { return S; },
-        dragIds: function () { return S.dragIds || []; }
+        dragIds: function () { return S.dragIds || []; },
+        updateNavCounts: updateNavCounts
       });
-      window.MPList.load().catch(function () {});
+      window.MPList.load().then(function () { updateNavCounts(); }).catch(function () {});
     }
     if (window.MPFX) {
       window.MPFX.boot({
@@ -4787,9 +4787,10 @@
         itemFromRef: itemFromRef,
         currentTrack: function () { return refFromItem(S.current); },
         state: function () { return S; },
-        reloadLibrary: function () { return loadLibrary(); }
+        reloadLibrary: function () { return loadLibrary(); },
+        updateNavCounts: updateNavCounts
       });
-      window.MPFav.load().then(function () { window.MPFav.paint(); }).catch(function () {});
+      window.MPFav.load().then(function () { window.MPFav.paint(); updateNavCounts(); }).catch(function () {});
     }
     paintEQ();
     applyAudioSettings();

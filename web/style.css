@@ -2542,3 +2542,191 @@ input:disabled, select:disabled, textarea:disabled {
 body.view-discover #mp-smart-fab,
 body.view-discover #mp-ops-fab,
 body.view-discover #mp-acct-fab { display: none !important; }
+
+/* ── v3.5.1 全站单屏布局：页面本身不滚，只有内容容器内部滚 ──
+   顶栏/底栏/迷你条固定，main 吃掉剩余高度；每个 view 是纵向 flex，
+   头部与分页 flex:none 始终可见，中间列表 flex:1 + overflow:auto。 */
+html, body { height: 100%; overflow: hidden; }
+body { min-height: 0; }
+main {
+  height: 100dvh;
+  padding: calc(var(--header-h) + 10px) 18px calc(var(--footer-h) + var(--mini-h) + 10px);
+  display: flex; flex-direction: column; overflow: hidden;
+}
+.view {
+  flex: 1 1 auto; min-height: 0;
+  display: flex; flex-direction: column; overflow: hidden;
+}
+.view[hidden] { display: none !important; }
+.view > .view-head { flex: none; margin-bottom: 10px; }
+
+/* 导航计数 */
+.tab-num { margin-left: 4px; font-size: 11px; color: var(--dim); font-variant-numeric: tabular-nums; }
+.tabs a.is-on .tab-num { color: var(--accent); }
+
+/* 顶栏里的搜索模式切换，替掉页面里那块分段控件 */
+.search-mode-btn {
+  flex: none; height: 28px; padding: 0 10px; border-radius: 999px;
+  border: 1px solid var(--line); background: transparent;
+  color: var(--muted); font-size: 12px; white-space: nowrap;
+}
+.search-mode-btn:hover { color: var(--text); border-color: var(--line-strong); }
+.search-mode-btn.is-lyric { color: var(--accent); border-color: rgba(var(--accent-rgb), .5); background: var(--accent-soft); }
+
+/* 搜索：结果区自己滚，分页条固定在底部 */
+#view-search #search-results {
+  flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain;
+  padding: 2px 2px 8px;
+}
+#view-search .search-pager { flex: none; margin-top: 0; }
+#view-search .results { min-height: 0; }
+
+/* 曲库：操作区/筛选不滚，列表自己滚 */
+#view-library .lib-pin { flex: none; }
+#lib-scroll {
+  flex: 1 1 auto; min-height: 0; overflow-y: auto; overflow-x: hidden;
+  overscroll-behavior: contain; padding: 2px 2px 12px;
+}
+#lib-scroll .empty { margin-top: 12px; }
+
+/* 收藏 / 单张列表：列表自己滚 */
+#view-favorites .list,
+#view-playlist .list {
+  flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain;
+  padding: 2px 2px 12px;
+}
+#view-favorites .empty, #view-playlists .empty { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
+
+/* 列表页：操作栏不滚，卡片区自己滚 */
+#view-playlists .pl-grid {
+  flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain;
+  margin: 0; padding: 2px 2px 12px; align-content: start;
+}
+
+/* 设置页：卡片区自己滚 */
+#view-settings .cards {
+  flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain;
+  padding: 0 2px 20px;
+}
+#view-settings .view-head { display: none; }
+
+/* 播放页：占满剩余高度，内部按原布局压缩，不产生页面滚动 */
+#view-player { overflow: hidden; }
+#view-player > .player { min-height: 0; }
+
+/* 发现页：趋势/榜单 tab/分页固定，只滚榜单卡片 */
+#view-discover .disc-wrap {
+  flex: 1 1 auto; min-height: 0;
+  display: flex; flex-direction: column; gap: 10px; padding: 0;
+}
+#view-discover .trend-strip { flex: none; }
+#view-discover .disc-charts {
+  flex: 1 1 auto; min-height: 0; height: auto; max-height: none;
+}
+
+/* ── 统一成「搜索那样的方块卡片」 ── */
+#lib-list.cards-grid,
+#fav-list.cards-grid {
+  display: grid; align-content: start;
+  grid-template-columns: repeat(auto-fill, minmax(292px, 1fr));
+  gap: 10px;
+}
+.cards-grid .track-row {
+  grid-template-columns: 48px minmax(0, 1fr) auto;
+  gap: 9px; padding: 9px 10px;
+  border: 1px solid var(--line);
+  background: linear-gradient(180deg, rgba(var(--ink-rgb), 0.035), rgba(var(--ink-rgb), 0.015));
+}
+.cards-grid .track-row:hover { border-color: var(--line-strong); background: rgba(var(--ink-rgb), 0.06); }
+.cards-grid .track-row .thumb { width: 48px; height: 48px; border-radius: 10px; }
+.cards-grid .track-row .thumb .ph { font-size: 19px; }
+.cards-grid .track-row .track-title { font-size: 13.5px; }
+.cards-grid .track-row .track-sub { font-size: 11.5px; }
+.cards-grid .track-row .track-side { gap: 3px; }
+.cards-grid .track-row .track-dur { display: none; }
+.cards-grid .track-row .track-acts { opacity: .85; }
+.cards-grid .track-row .track-acts .ico { width: 30px; height: 30px; }
+.cards-grid .track-row .play-btn { width: 32px; height: 32px; }
+.cards-grid .track-row .play-btn svg { width: 15px; height: 15px; }
+
+/* 发现榜单卡片 */
+.chart-list.cards-grid {
+  grid-template-columns: repeat(auto-fill, minmax(268px, 1fr));
+  gap: 10px; padding: 8px 2px 6px; align-content: start;
+}
+.chart-list.cards-grid .chart-row {
+  position: relative;
+  grid-template-columns: 44px minmax(0, 1fr) auto;
+  gap: 9px; padding: 9px 10px;
+  border: 1px solid var(--line); border-radius: 14px;
+  background: linear-gradient(180deg, rgba(var(--ink-rgb), 0.035), rgba(var(--ink-rgb), 0.015));
+}
+.chart-list.cards-grid .chart-row:hover { border-color: var(--line-strong); background: rgba(var(--ink-rgb), 0.06); }
+.chart-list.cards-grid .chart-row .rank {
+  position: absolute; left: 7px; top: 6px; z-index: 2;
+  min-width: 15px; padding: 1px 4px; border-radius: 5px;
+  background: rgba(var(--float-rgb), 0.82); border: 1px solid var(--line);
+  font-size: 9.5px; line-height: 1.3; color: var(--muted);
+}
+.chart-list.cards-grid .chart-row .rank.is-top { color: var(--accent2); }
+.chart-list.cards-grid .chart-art { width: 44px; height: 44px; border-radius: 10px; font-size: 17px; position: relative; }
+.chart-art img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.chart-list.cards-grid .chart-meta-text .title { font-size: 13.5px; font-weight: 600; }
+.chart-list.cards-grid .chart-meta-text .artist { font-size: 11.5px; }
+.chart-list.cards-grid .chart-acts { opacity: .9; gap: 2px; }
+.chart-list.cards-grid .chart-acts .ico { width: 30px; height: 30px; }
+.chart-list.cards-grid .chart-row.is-stat { grid-template-columns: 44px minmax(0, 1fr) auto; }
+.chart-list.cards-grid .stat-count { font-size: 11px; }
+
+@media (max-width: 760px) {
+  main { padding-left: 12px; padding-right: 12px; padding-top: calc(var(--header-h) + 8px); }
+  #lib-list.cards-grid, #fav-list.cards-grid { grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); }
+  .chart-list.cards-grid { grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); }
+  #view-discover .disc-charts { min-height: 0; }
+  .cards-grid .track-row { grid-template-columns: 44px minmax(0, 1fr) auto; gap: 8px; padding: 8px; }
+  .cards-grid .track-row .thumb { width: 44px; height: 44px; }
+}
+
+/* 内部滚动后 view-head 不再吸顶：固定在滚动容器外，position:sticky 会
+   在 flex 滚动容器里按 top 偏移二次下移，导致标题/按钮压住卡片。 */
+.view > .view-head {
+  position: static; top: auto;
+  margin: 0 0 10px; padding: 0;
+  border: 0; border-radius: 0; background: none; box-shadow: none;
+  align-items: center;
+}
+#view-playlists .head-actions,
+#view-playlist .head-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+
+/* 设置页改用普通网格，避免旧 masonry 在内部滚动容器里量到 0 宽 */
+#view-settings .cards {
+  display: flex; flex-wrap: wrap; align-items: flex-start;
+  gap: 14px; align-content: flex-start; columns: auto;
+}
+#view-settings .cards > .card {
+  flex: 1 1 300px; min-width: 0;
+  max-width: calc(50% - 7px); margin: 0;
+}
+@media (max-width: 760px) {
+  #view-settings .cards > .card { max-width: 100%; }
+}
+
+/* 曲库顶部条：去掉统计卡与筛选片，只保留一行工具条，避免占位与遮挡 */
+#lib-pin {
+  position: static !important; top: auto !important;
+  margin: 0 0 10px; padding: 0; background: none;
+  border: 0; box-shadow: none;
+}
+#lib-pin .stat-tiles, #lib-pin .lib-chips { display: none !important; }
+#lib-pin .toolbar { margin: 0; }
+
+/* 搜索页「本地曲库」命中同样用方块卡片，避免整行占空间 */
+#search-results .lib-hits {
+  display: grid !important;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 10px; margin: 0 0 12px;
+}
+#search-results .lib-hits .lib-hit-row { width: auto; min-width: 0; }
+
+/* 未勾选时隐藏批量条，不占空间 */
+#search-results .batch-tools.is-empty { display: none !important; }

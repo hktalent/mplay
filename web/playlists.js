@@ -29,6 +29,8 @@
     return lists;
   };
 
+  MPList.count = function () { return lists.length; };
+
   MPList.playlistNames = function () { return lists.map(function (p) { return { id: p.id, name: p.name, count: p.count }; }); };
 
   MPList.render = async function () {
@@ -42,19 +44,13 @@
       B.toastErr(e);
       return;
     }
-    const sub = q('#pl-sub');
-    if (sub) {
-      const total = lists.reduce(function (n, p) { return n + (p.count || 0); }, 0);
-      sub.textContent = lists.length
-        ? T('共 ') + lists.length + T(' 张列表 · ') + total + T(' 首')
-        : T('还没有列表：新建一张，或从「音乐」导入');
-    }
     q('#pl-empty').hidden = lists.length > 0;
     grid.innerHTML = '';
     if (!lists.length) return;
     const frag = document.createDocumentFragment();
     lists.forEach(function (p) { frag.appendChild(card(p)); });
     grid.appendChild(frag);
+    if (B.updateNavCounts) B.updateNavCounts();
   };
 
   function card(p) {
@@ -155,13 +151,6 @@
     current = data;
     const name = q('#pld-name');
     if (name) name.textContent = data.name;
-    const playable = (data.tracks || []).filter(function (t) { return t.playable; }).length;
-    const sub = q('#pld-sub');
-    if (sub) {
-      const missing = (data.count || 0) - playable;
-      sub.textContent = (data.count || 0) + T(' 首') + (missing ? T(' · ') + missing + T(' 首不在曲库（灰色）') : '') +
-        T(' · 进入后点任意一首，从这首开始放整张列表');
-    }
     box.innerHTML = '';
     if (!data.tracks || !data.tracks.length) {
       box.innerHTML = T('<p class="pl-empty-line">这张列表还是空的：从曲库拖歌过来，或点右上角「添加曲目」。</p>');

@@ -74,6 +74,7 @@
       }
     } catch (e) { B.toastErr(e); return; }
     MPFav.paint();
+    if (B.updateNavCounts) B.updateNavCounts();
     if (B.state().view === 'favorites') MPFav.render();
   };
 
@@ -97,10 +98,6 @@
       B.toastErr(e);
       return;
     }
-    const sub = q('#fav-sub');
-    if (sub) sub.textContent = items.length
-      ? T('共 ') + items.length + T(' 首 · 收藏跟着账号/实例走，任何一台设备都能看到')
-      : T('点 ❤️ 收藏的歌都在这里，跨设备共享同一份收藏');
     q('#fav-empty').hidden = items.length > 0;
     box.innerHTML = '';
     if (!items.length) return;
@@ -109,6 +106,7 @@
     items.forEach(function (it) { frag.appendChild(favRow(it)); });
     box.appendChild(frag);
     MPFav.paint();
+    if (B.updateNavCounts) B.updateNavCounts();
   };
 
   function favRow(it) {

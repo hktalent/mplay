@@ -8,7 +8,7 @@
 <title>mplay · 随身影音</title>
 <link rel="icon" href="/static/icon.png" type="image/png" sizes="64x64">
 <link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
-<link rel="stylesheet" href="/style.css?v=20261204y">
+<link rel="stylesheet" href="/style.css?v=20261204z5">
 </head>
 <body>
 <header class="topbar">
@@ -21,15 +21,16 @@
     <form class="searchbox" id="search-form" role="search" autocomplete="off">
       <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg>
       <input id="q" name="q" type="search" placeholder="歌名 / 歌手 / 一句歌词" enterkeyhint="search" aria-label="搜索">
+      <button type="button" class="search-mode-btn" id="search-mode-btn" title="切换歌曲 / 歌词片段搜索">歌曲</button>
       <button type="submit" class="search-go">搜索</button>
     </form>
     <span class="chip swarm-chip" id="swarm-chip" hidden title="同一枚访问令牌下的 mplay 实例"></span>
     <span class="chip update-chip" id="update-chip" hidden></span>
     <nav class="tabs" id="tabs" aria-label="主导航">
       <a href="#/discover" data-tab="discover">发现</a>
-      <a href="#/library" data-tab="library">曲库</a>
-      <a href="#/playlists" data-tab="playlists">列表</a>
-      <a href="#/favorites" data-tab="favorites">收藏</a>
+      <a href="#/library" data-tab="library">曲库<span class="tab-num" id="nav-count-library"></span></a>
+      <a href="#/playlists" data-tab="playlists">列表<span class="tab-num" id="nav-count-playlists"></span></a>
+      <a href="#/favorites" data-tab="favorites">收藏<span class="tab-num" id="nav-count-favorites"></span></a>
       <a href="#/search" data-tab="search">搜索</a>
       <a href="#/settings" data-tab="settings">设置</a>
     </nav>
@@ -46,7 +47,7 @@
       </div>
       <section class="disc-panel disc-charts">
         <div class="chart-tabs" id="chart-tabs" role="tablist"></div>
-        <div class="chart-list" id="chart-list"></div>
+        <div class="chart-list cards-grid" id="chart-list"></div>
         <div class="pager" id="chart-pager"></div>
       </section>
     </div>
@@ -118,7 +119,7 @@
     <!-- 歌曲列表独立滚动容器：桌面端仍随页面滚动，手机端只在这里滚动，
          顶栏和底部播放条不动，列表不会被整页滚动+吸顶区挤成一小条。 -->
     <div class="lib-scroll" id="lib-scroll">
-      <div class="list" id="lib-list" aria-live="polite"></div>
+      <div class="list cards-grid" id="lib-list" aria-live="polite"></div>
       <div class="empty" id="lib-empty" hidden>
         <div class="empty-art">♪</div>
         <h2 id="lib-empty-title">曲库还是空的</h2>
@@ -137,9 +138,6 @@
   <!-- 播放列表（v1.9.0） -->
   <section class="view" id="view-playlists" hidden>
     <div class="view-head">
-      <div class="head-text">
-        <p class="sub" id="pl-sub">新建列表，或从「音乐」App 导入</p>
-      </div>
       <div class="head-actions">
         <button class="btn ghost" id="btn-pl-new" type="button" title="新建一张空列表">
           <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
@@ -172,7 +170,7 @@
   <section class="view" id="view-playlist" hidden>
     <div class="view-head">
       <div class="head-text">
-        <p class="sub"><strong id="pld-name">列表</strong> <span id="pld-sub"></span></p>
+        <p class="sub"><strong id="pld-name">列表</strong></p>
       </div>
       <div class="head-actions">
         <button class="btn" id="btn-pld-play" type="button" title="从第一首开始，按这张列表的顺序播放">
@@ -190,15 +188,7 @@
 
   <!-- 收藏 -->
   <section class="view" id="view-favorites" hidden>
-    <div class="view-head">
-      <div class="head-text">
-        <p class="sub" id="fav-sub">点 ❤️ 收藏的歌都在这里，跨设备共享同一份收藏</p>
-      </div>
-      <div class="head-actions">
-        <button class="btn ghost" id="btn-fav-refresh" type="button">刷新</button>
-      </div>
-    </div>
-    <div class="list" id="fav-list" aria-live="polite"></div>
+    <div class="list cards-grid" id="fav-list" aria-live="polite"></div>
     <div class="empty" id="fav-empty" hidden>
       <div class="empty-art">♥</div>
       <h2>还没有收藏</h2>
@@ -208,19 +198,6 @@
 
   <!-- 搜索 -->
   <section class="view" id="view-search" hidden>
-    <!-- v2.2.7：搜索标题、搜索类型与说明一起吸顶，结果滚动时仍能看当前模式 -->
-    <div class="search-pin" id="search-pin">
-      <div class="view-head">
-        <div class="head-text">
-          <p class="sub" id="search-sub">在线找歌，或输入一句歌词反查歌曲</p>
-        </div>
-      </div>
-      <div class="segmented" id="search-mode" role="tablist" aria-label="搜索类型">
-        <button type="button" data-mode="song" class="is-on" role="tab">歌曲</button>
-        <button type="button" data-mode="lyric" role="tab">歌词片段</button>
-      </div>
-      <div class="search-hint" id="search-hint"></div>
-    </div>
     <div id="search-results" class="results" aria-live="polite"></div>
     <div class="pager search-pager" id="search-pager" hidden></div>
   </section>
@@ -371,11 +348,6 @@
 
   <!-- 设置 -->
   <section class="view" id="view-settings" hidden>
-    <div class="view-head">
-      <div class="head-text">
-        <p class="sub" id="settings-sub">媒体目录、歌词源与桌面能力</p>
-      </div>
-    </div>
 
     <div class="cards">
       <section class="card" id="card-theme">
@@ -400,6 +372,24 @@
           <button type="button" class="btn ghost" id="theme-reset">恢复湖泊夜色</button>
         </div>
         <p class="tiny" id="theme-contrast"></p>
+      </section>
+
+      <section class="card" id="card-auto-refresh">
+        <header class="card-head">
+          <h2>自动刷新</h2>
+          <span class="tag">定时</span>
+        </header>
+        <p class="card-desc">当前页面会按这个间隔自动重新读取数据，不需要手动点刷新。</p>
+        <div class="row">
+          <select id="sel-auto-refresh" class="select" aria-label="自动刷新间隔">
+            <option value="0">关闭</option>
+            <option value="1">每 1 分钟</option>
+            <option value="3">每 3 分钟</option>
+            <option value="5">每 5 分钟</option>
+            <option value="10">每 10 分钟</option>
+            <option value="30">每 30 分钟</option>
+          </select>
+        </div>
       </section>
 
       <section class="card">
@@ -445,7 +435,7 @@
           <input id="in-node-name" type="text" spellcheck="false" placeholder="公网">
         </div>
         <div class="row end">
-          <button class="btn" id="btn-save-peers" type="button">保存并立即刷新</button>
+          <button class="btn" id="btn-save-peers" type="button">保存</button>
           <button class="btn ghost" id="btn-probe-peers" type="button">检查对端能不能放歌</button>
         </div>
         <p class="tiny" id="peers-hint"></p>
@@ -606,7 +596,6 @@
           <input id="in-crawl-max" type="number" min="0" max="500000" step="1000" value="20000">
         </div>
         <div class="row end">
-          <button class="btn ghost" id="btn-crawl-refresh" type="button">刷新状态</button>
           <button class="btn ghost" id="btn-crawl-stop" type="button">停止</button>
           <button class="btn" id="btn-crawl-start" type="button">开始后台抓取</button>
         </div>
@@ -867,12 +856,12 @@
 <script src="/viz3d.js?v=20261203f"></script>
 <script src="/lyrics.js?v=20261203f"></script>
 <script src="/player.js?v=20261204n"></script>
-<script src="/playlists.js"></script>
-<script src="/favdl.js?v=20261204p"></script>
+<script src="/playlists.js?v=20261204z5"></script>
+<script src="/favdl.js?v=20261204z5"></script>
 <script src="/audiofx.js?v=20261203f"></script>
 <script src="/palette.js?v=20261203b"></script>
-<script src="/app.js?v=20261204y"></script>
-<script src="/discover.js?v=20261204e"></script>
+<script src="/app.js?v=20261204z5"></script>
+<script src="/discover.js?v=20261204z5"></script>
 <script src="/account.js?v=20261204n"></script>
 <script src="/libops.js?v=20261204n"></script>
 <script src="/media-session.js?v=20261204n"></script>
