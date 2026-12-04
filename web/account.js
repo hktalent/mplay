@@ -21,15 +21,45 @@
   var lastPost = 0;
   var resumed = {};
 
-  /* ── 通用请求 ─────────────────────────────────────── */
+  /* ── 通用请求（带短缓存，避免反复点账号/我的页重复打接口）──── */
+  var acctCache = new Map();
+  var acctInflight = new Map();
+  var ACCT_TTL = 30000;
+
+  function acctClone(data) {
+    if (data == null || typeof data !== 'object') return data;
+    try { return typeof structuredClone === 'function' ? structuredClone(data) : JSON.parse(JSON.stringify(data)); }
+    catch (e) { return data; }
+  }
+
+  function acctClear(prefix) {
+    var p = prefix || '';
+    Array.from(acctCache.keys()).forEach(function (k) {
+      if (!p || k.indexOf(p) >= 0) acctCache.delete(k);
+    });
+  }
+
   function api(path, opts) {
     opts = opts || {};
-    var init = { method: opts.method || 'GET', credentials: 'same-origin', headers: {} };
+    var method = String(opts.method || 'GET').toUpperCase();
+    var cacheable = method === 'GET' && opts.cache !== false && path.indexOf('/api/') === 0 &&
+      !/^\/api\/(auth\/logout|auth\/status)/.test(path);
+    var key = method + ' ' + path;
+
+    if (cacheable) {
+      var hit = acctCache.get(key);
+      if (hit && Date.now() - hit.at < hit.ttl) return Promise.resolve(acctClone(hit.data));
+      if (hit) acctCache.delete(key);
+      if (acctInflight.has(key)) return acctInflight.get(key).then(acctClone);
+    }
+
+    var init = { method: method, credentials: 'same-origin', headers: {} };
     if (opts.body !== undefined) {
       init.headers['Content-Type'] = 'application/json';
       init.body = JSON.stringify(opts.body);
     }
-    return fetch(path, init).then(function (res) {
+
+    var run = fetch(path, init).then(function (res) {
       return res.text().then(function (txt) {
         var data = null;
         try { data = txt ? JSON.parse(txt) : null; } catch (e) { data = null; }
@@ -42,6 +72,31 @@
         return data;
       });
     });
+
+    if (!cacheable) {
+      return run.then(function (data) {
+        if (method !== 'GET') acctClear();
+        return data;
+      });
+    }
+
+    var guarded = run.then(function (data) {
+      acctCache.set(key, { at: Date.now(), ttl: ACCT_TTL, data: acctClone(data) });
+      return data;
+    }).finally(function () { acctInflight.delete(key); });
+    acctInflight.set(key, guarded);
+    return guarded;
+  }
+
+  // 登录状态变化后通知页面其它模块重新拉取「按用户隔离」的数据：
+  // 收藏、播放列表、私有曲库、续播。否则这些模块会一直停在匿名时的空状态，
+  // 用户必须手动刷新整页才恢复。
+  function announce(action) {
+    try {
+      window.dispatchEvent(new CustomEvent('mplay:account', {
+        detail: { action: action, user: me || null }
+      }));
+    } catch (e) { /* 老浏览器没有 CustomEvent 也不影响登录本身 */ }
   }
 
   function toast(msg, bad) {
@@ -181,6 +236,7 @@
             closePanel();
             toast(d.note || t('已登录', 'Signed in'));
             renderFab();
+            announce('login');
             refreshMe();
           })
           .catch(function (err) { btn.disabled = false; toast(err.message || String(err), true); });
@@ -315,7 +371,7 @@
           .then(function (d) {
             closePanel();
             toast(d.note || t('密码已更新', 'Password updated'));
-            if (d.relogin) { status.user = null; me = null; renderFab(); gate('login'); }
+            if (d.relogin) { status.user = null; me = null; renderFab(); announce('logout'); gate('login'); }
           })
           .catch(function (e) { toast(e.message, true); });
       };
@@ -337,6 +393,7 @@
       bd.querySelector('#mp-logout').onclick = function () {
         api('/api/auth/logout', { method: 'POST' }).then(function () {
           status.user = null; me = null; closePanel(); renderFab();
+          announce('logout');
           toast(t('已退出', 'Signed out'));
         });
       };

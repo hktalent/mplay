@@ -23,8 +23,12 @@
   const qa = function (sel, root) { return Array.prototype.slice.call((root || document).querySelectorAll(sel)); };
 
   /* ── 数据 ─────────────────────────────────────────── */
+  let loadSeq = 0;
   MPList.load = async function () {
+    const seq = ++loadSeq;
     const data = await B.api('/api/playlists');
+    // 旧请求晚回来不覆盖新请求，避免登录切换或改列表后闪回旧数据。
+    if (seq !== loadSeq) return lists;
     lists = data.playlists || [];
     return lists;
   };

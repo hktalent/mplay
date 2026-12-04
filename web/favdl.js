@@ -22,9 +22,13 @@
   MPFav.boot = function (bridge) { B = bridge; };
 
   /* ── 状态 ─────────────────────────────────────────── */
+  let loadSeq = 0;
   MPFav.load = async function () {
+    const seq = ++loadSeq;
     try {
       const data = await B.api('/api/favorites');
+      // 旧请求慢回来时不能覆盖新请求（登录、收藏后刷新）的结果。
+      if (seq !== loadSeq) return items;
       items = data.items || [];
       ids = new Set(items.map(function (it) { return it.id; }));
       return items;
@@ -58,24 +62,32 @@
   /* ── ❤️ 开关 ──────────────────────────────────────── */
   MPFav.toggle = async function (ref) {
     if (!ref || !ref.id) return;
-    const on = ids.has(ref.id);
+    // 连点同一首歌只发一次请求；不同歌曲互不阻塞，避免收藏 A 时点不了 B。
+    if (!MPFav._pending) MPFav._pending = new Set();
+    if (MPFav._pending.has(ref.id)) return;
+    MPFav._pending.add(ref.id);
     try {
-      if (on) {
-        await B.api('/api/favorites/' + encodeURIComponent(ref.id), { method: 'DELETE' });
-        ids.delete(ref.id);
-        items = items.filter(function (it) { return it.id !== ref.id; });
-        B.toast(T('已取消收藏'));
-      } else {
-        await B.api('/api/favorites', { method: 'POST', body: favBody(ref) });
-        ids.add(ref.id);
-        B.toast(T('已收藏'));
-        // 列表页要立刻能看到这一条，不等下次刷新
-        MPFav.load().catch(function () {});
-      }
-    } catch (e) { B.toastErr(e); return; }
-    MPFav.paint();
-    if (B.updateNavCounts) B.updateNavCounts();
-    if (B.state().view === 'favorites') MPFav.render();
+      const on = ids.has(ref.id);
+      try {
+        if (on) {
+          await B.api('/api/favorites/' + encodeURIComponent(ref.id), { method: 'DELETE' });
+          ids.delete(ref.id);
+          items = items.filter(function (it) { return it.id !== ref.id; });
+          B.toast(T('已取消收藏'));
+        } else {
+          await B.api('/api/favorites', { method: 'POST', body: favBody(ref) });
+          ids.add(ref.id);
+          B.toast(T('已收藏'));
+          // 列表页要立刻能看到这一条，不等下次刷新
+          MPFav.load().catch(function () {});
+        }
+      } catch (e) { B.toastErr(e); return; }
+      MPFav.paint();
+      if (B.updateNavCounts) B.updateNavCounts();
+      if (B.state().view === 'favorites') MPFav.render();
+    } finally {
+      MPFav._pending.delete(ref.id);
+    }
   };
 
   function favBody(ref) {

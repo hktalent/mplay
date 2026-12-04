@@ -280,8 +280,105 @@
     }, 120);
   }
 
+  // GET 级别的浏览器内存缓存 + 并发去重。
+  // 切收藏/列表/曲库、重复点同一个搜索、反复打开账号面板时，短时间内直接复用
+  // 上一次结果；写操作成功后整体失效，避免把旧数据写回页面。
+  const API_CACHE_TTL = 60000;
+  const apiCache = new Map();       // key -> { at, ttl, data }
+  const apiInflight = new Map();    // key -> Promise<data>
+  let cacheEpoch = 0;               // 失效次数，防止失效前发出的慢请求把旧数据写回缓存
+
+  function apiTTL(path) {
+    if (path.indexOf('/api/config') === 0) return 300000;
+    if (path.indexOf('/api/search') === 0) return 60000;
+    if (path.indexOf('/api/kuwo/link/') === 0) return 60000;
+    if (path.indexOf('/api/playlists/by-track/') === 0) return 60000;
+    if (path.indexOf('/api/me') === 0) return 30000;
+    return API_CACHE_TTL;
+  }
+
+  function apiCacheable(path, method, opts) {
+    if (method !== 'GET' || opts.cache === false) return false;
+    if (path.indexOf('/api/') !== 0) return false;
+    const base = path.split('?')[0];
+    // 只缓存「读多写少」的业务数据；状态轮询、进度、聊天、健康检查必须实时。
+    if (base === '/api/me' || base === '/api/me/recent' || base === '/api/me/roots') return true;
+    const prefixes = [
+      '/api/favorites', '/api/playlists', '/api/library', '/api/config',
+      '/api/search', '/api/charts', '/api/trends', '/api/stats',
+      '/api/smartlists', '/api/kuwo/link/', '/api/lyric/', '/api/track/'
+    ];
+    return prefixes.some(function (p) {
+      return base === p || base.indexOf(p) === 0;
+    });
+  }
+
+  function cloneAPIData(data) {
+    if (data == null || typeof data !== 'object') return data;
+    try { return typeof structuredClone === 'function' ? structuredClone(data) : JSON.parse(JSON.stringify(data)); }
+    catch (e) { return data; }
+  }
+
+  function invalidateApiCache(prefix) {
+    const p = prefix || '';
+    cacheEpoch++;
+    Array.from(apiCache.keys()).forEach(function (k) {
+      if (!p || k.indexOf(p) >= 0) apiCache.delete(k);
+    });
+    // 失效时连正在飞的 GET 一起去掉；否则写完后新的读取会复用旧请求的结果。
+    Array.from(apiInflight.keys()).forEach(function (k) {
+      if (!p || k.indexOf(p) >= 0) apiInflight.delete(k);
+    });
+  }
+  window.MPApiCache = { clear: invalidateApiCache, size: function () { return apiCache.size; } };
+
+  // 不是所有写操作都该清空整个读缓存：播放一首歌会 POST /api/listen，
+  // 每 10 秒还会上报进度；若每次都全清，收藏/列表缓存刚建好就失效。
+  // 这里按接口只失效真正相关的数据，账号切换仍走全清。
+  function writeDedupable(path) {
+    const base = path.split('?')[0];
+    if (/^\/api\/(me\/progress|listen|stats\/play|chat)/.test(base)) return false;
+    return true;
+  }
+
+  function invalidateForWrite(path) {
+    const base = path.split('?')[0];
+    if (base.indexOf('/api/') !== 0) return;
+    if (base.indexOf('/api/favorites') === 0) { invalidateApiCache('/api/favorites'); return; }
+    if (base.indexOf('/api/playlists') === 0) { invalidateApiCache('/api/playlists'); invalidateApiCache('/api/smartlists'); return; }
+    if (base.indexOf('/api/library') === 0) {
+      invalidateApiCache('/api/library'); invalidateApiCache('/api/stats');
+      invalidateApiCache('/api/charts'); invalidateApiCache('/api/trends'); return;
+    }
+    if (base.indexOf('/api/smartlists') === 0) { invalidateApiCache('/api/smartlists'); invalidateApiCache('/api/playlists'); return; }
+    if (base.indexOf('/api/me') === 0) { invalidateApiCache('/api/me'); return; }
+    if (base.indexOf('/api/kuwo') === 0 || base.indexOf('/api/download') === 0) { invalidateApiCache('/api/library'); return; }
+    if (base.indexOf('/api/config') === 0 || base.indexOf('/api/settings') === 0) { invalidateApiCache('/api/config'); return; }
+    if (base.indexOf('/api/listen') === 0 || base.indexOf('/api/stats') === 0) {
+      invalidateApiCache('/api/me'); invalidateApiCache('/api/stats');
+      invalidateApiCache('/api/charts'); invalidateApiCache('/api/trends'); return;
+    }
+    if (base.indexOf('/api/chat') === 0) return;
+    // 不认识的写接口按保守策略处理，避免留下脏数据。
+    invalidateApiCache();
+  }
+
   async function api(path, opts) {
     opts = opts || {};
+    const method = String(opts.method || 'GET').toUpperCase();
+    const cacheable = apiCacheable(path, method, opts);
+    const key = method + ' ' + path + ' ' + (S.token || '');
+    const epoch = cacheEpoch;
+    const now = Date.now();
+
+    if (cacheable) {
+      const hit = apiCache.get(key);
+      if (hit && now - hit.at < hit.ttl) return cloneAPIData(hit.data);
+      if (hit) apiCache.delete(key);
+      const running = apiInflight.get(key);
+      if (running) return cloneAPIData(await running);
+    }
+
     const headers = Object.assign({}, opts.headers || {});
     if (S.token) headers['X-Mplay-Token'] = S.token;
     let body = opts.body;
@@ -289,30 +386,71 @@
       headers['Content-Type'] = 'application/json';
       body = JSON.stringify(body);
     }
-    const res = await fetch(path, { method: opts.method || 'GET', headers: headers, body: body });
-    if (res.status === 401 || res.status === 403) {
-      let info = null;
-      try { info = await res.json(); } catch (e) { info = null; }
-      const err = new Error((info && info.error) || T('需要访问令牌：到「设置 → 访问与运行」填写并保存'));
-      err.auth = true;
-      err.authRequired = !!(info && info.authRequired);
-      err.hint = (info && info.hint) || '';
-      throw err;
+
+    // 同一个写请求正在路上时，连点只复用这一次，避免重复建列表/重复收藏。
+    // 播放、进度、聊天这类高频上报不做复用，防止上一次慢请求压住新状态。
+    let writeKey = '';
+    if (method !== 'GET' && writeDedupable(path)) {
+      writeKey = 'W ' + method + ' ' + path + ' ' + (S.token || '') + ' ' + String(body == null ? '' : body);
+      const writing = apiInflight.get(writeKey);
+      if (writing) return cloneAPIData(await writing);
     }
-    const ct = res.headers.get('content-type') || '';
-    let data = null;
-    if (ct.indexOf('application/json') >= 0) data = await res.json();
-    else data = await res.text();
-    if (!res.ok) {
-      const raw = (data && data.error) ? data.error : (typeof data === 'string' ? data.slice(0, 140) : T('请求失败 ') + res.status);
-      throw new Error(T(raw));
+
+    const run = (async function () {
+      const res = await fetch(path, { method: method, headers: headers, body: body });
+      if (res.status === 401 || res.status === 403) {
+        let info = null;
+        try { info = await res.json(); } catch (e) { info = null; }
+        const err = new Error((info && info.error) || T('需要访问令牌：到「设置 → 访问与运行」填写并保存'));
+        err.auth = true;
+        err.authRequired = !!(info && info.authRequired);
+        err.hint = (info && info.hint) || '';
+        throw err;
+      }
+      const ct = res.headers.get('content-type') || '';
+      let data = null;
+      if (ct.indexOf('application/json') >= 0) data = await res.json();
+      else data = await res.text();
+      if (!res.ok) {
+        const raw = (data && data.error) ? data.error : (typeof data === 'string' ? data.slice(0, 140) : T('请求失败 ') + res.status);
+        throw new Error(T(raw));
+      }
+      if (data && data.ok === false && data.error) {
+        const err = new Error(T(data.error));
+        err.payload = data;
+        throw err;
+      }
+      return data;
+    })();
+
+    if (!cacheable) {
+      if (writeKey) apiInflight.set(writeKey, run);
+      try {
+        const data = await run;
+        // 写操作只失效相关 GET 缓存；播放/进度上报不碰收藏与列表缓存。
+        if (method !== 'GET') invalidateForWrite(path);
+        return data;
+      } finally {
+        if (writeKey && apiInflight.get(writeKey) === run) apiInflight.delete(writeKey);
+      }
     }
-    if (data && data.ok === false && data.error) {
-      const err = new Error(T(data.error));
-      err.payload = data;
-      throw err;
+
+    apiInflight.set(key, run);
+    try {
+      const data = await run;
+      // 若请求期间发生过失效（写操作/切账号），这份结果可能已经旧了，只返回不写缓存。
+      if (epoch === cacheEpoch) {
+        apiCache.set(key, { at: Date.now(), ttl: apiTTL(path), data: cloneAPIData(data) });
+        if (apiCache.size > 80) {
+          const cut = Date.now();
+          apiCache.forEach(function (v, k) { if (cut - v.at >= v.ttl) apiCache.delete(k); });
+          while (apiCache.size > 80) apiCache.delete(apiCache.keys().next().value);
+        }
+      }
+      return data;
+    } finally {
+      if (apiInflight.get(key) === run) apiInflight.delete(key);
     }
-    return data;
   }
 
   /* ── 曲库实时事件（v2.2.2）───────────────────────
@@ -346,6 +484,8 @@
     S.scanWaiters = keep;
     if (ev.error) toast(T('扫描出错：') + ev.error, true);
     if (!changed) return;
+    // 扫描结果变了，曲库缓存必须失效，否则下一次切回曲库会读到旧列表。
+    invalidateApiCache('/api/library');
     if (!matched && S.view === 'library') loadLibrary().catch(function () {});
     if (!matched && S.view === 'playlists' && window.MPList) {
       try { window.MPList.render(); } catch (e) {}
@@ -375,6 +515,7 @@
         if (msg.payload.type === 'scan-done') applyScanDone(msg.payload);
       } else if (msg.type === 'library') {
         // 封面在后台补好了、收藏/评分在别处改过：只在曲库页时悄悄刷一遍列表。
+        invalidateApiCache('/api/library');
         if (S.view === 'library') loadLibrary().catch(function () {});
       } else if (msg.type === 'hello') {
         if (msg.payload.chats) {
@@ -4995,6 +5136,25 @@
     }
   }
 
+  // 鼠标/手指移到导航上时提前把目标页数据拉进缓存，点击时直接渲染。
+  function bindTabPrefetch() {
+    const warm = function (view) {
+      try {
+        if (view === 'discover' && window.MPDiscover) window.MPDiscover.render();
+        else if (view === 'favorites' && window.MPFav) window.MPFav.load().catch(function () {});
+        else if (view === 'playlists' && window.MPList) window.MPList.load().catch(function () {});
+      } catch (e) { }
+    };
+    $$('#tabs a').forEach(function (a) {
+      const view = a.dataset.tab;
+      if (!view) return;
+      const once = function () { warm(view); };
+      a.addEventListener('pointerenter', once, { once: true });
+      a.addEventListener('touchstart', once, { once: true, passive: true });
+      a.addEventListener('focus', once, { once: true });
+    });
+  }
+
   /* ── 启动 ─────────────────────────────────────────── */
   function footerFallback() {
     const box = $('foot-links');
@@ -5020,6 +5180,34 @@
     if (S.lib.loaded) setNavCount('nav-count-library', S.lib.total || 0);
     if (window.MPList && window.MPList.count) setNavCount('nav-count-playlists', window.MPList.count());
     if (window.MPFav && window.MPFav.count) setNavCount('nav-count-favorites', window.MPFav.count());
+  }
+
+  // 登录/退出后，收藏、播放列表、私有曲库都要立刻换成当前账号的数据。
+  // 以前只有账号浮标会变，列表要手动刷新整页才更新。
+  function refreshAccountScoped() {
+    // 账号切换后，旧账号的收藏/列表/曲库缓存必须立即作废。
+    invalidateApiCache();
+    if (window.MPFav) {
+      if (S.view === 'favorites') {
+        window.MPFav.render();
+      } else {
+        window.MPFav.load().then(function () {
+          window.MPFav.paint();
+          updateNavCounts();
+        }).catch(function () {});
+      }
+    }
+    if (window.MPList) {
+      if (S.view === 'playlists') {
+        window.MPList.render();
+      } else if (S.view === 'playlist') {
+        const id = window.MPList.currentId && window.MPList.currentId();
+        if (id) window.MPList.renderDetail(id);
+      } else {
+        window.MPList.load().then(function () { updateNavCounts(); }).catch(function () {});
+      }
+    }
+    loadLibrary().catch(function () {});
   }
 
   let autoRefreshTimer = 0;
@@ -5050,6 +5238,7 @@
   async function init() {
     // 静态文案（index.html）先翻译一遍，动态文案由 T() 在各渲染处处理
     I18N.localizeDOM(document.body);
+    window.addEventListener('mplay:account', refreshAccountScoped);
     const langSel = $('lang-select');
     if (langSel) langSel.value = S.lang;
     measureBars();
@@ -5167,6 +5356,7 @@
     bindLibActions();
     defaultDirPlaceholder();
     footerFallback();
+    bindTabPrefetch();
     setPlayIcon(false);
     renderMini();
 
