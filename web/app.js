@@ -1895,6 +1895,24 @@
     if ($('fx-viz-color')) $('fx-viz-color').value = S.vizColor;
   }
 
+  // 设置页有些卡片是模块在配置回来后直接插入 HTML 的；用观察器把后插入的文案
+  // 也交给 i18n，否则切到英文后这些卡片仍是中文。
+  function watchSettingsI18n() {
+    const view = $('view-settings');
+    if (!view || view.__i18nWatched || typeof MutationObserver !== 'function') return;
+    view.__i18nWatched = true;
+    let timer = 0;
+    const flush = function () { timer = 0; I18N.localizeDOM(view); };
+    new MutationObserver(function (muts) {
+      for (let i = 0; i < muts.length; i++) {
+        if (muts[i].addedNodes && muts[i].addedNodes.length) {
+          if (!timer) timer = setTimeout(flush, 30);
+          return;
+        }
+      }
+    }).observe(view, { childList: true, subtree: true });
+  }
+
   function renderFxSettings() {
     const o = S.fx || {};
     const set = function (id, v) { const el = $(id); if (el) el.checked = !!v; };
@@ -3281,6 +3299,11 @@
     $('btn-open-player').hidden = !S.desktop;
     $('btn-clear-files').hidden = !S.files.length;
     layoutSettingsMasonry(true);
+    // 设置页里有模块直接注入的 HTML，渲染后再本地化一次；模块稍后插入的再补一次。
+    if (I18N && I18N.localizeDOM && $('view-settings')) {
+      I18N.localizeDOM($('view-settings'));
+      setTimeout(function () { if ($('view-settings')) I18N.localizeDOM($('view-settings')); }, 350);
+    }
   }
 
   function renderSettingsDirs() {
@@ -4449,7 +4472,7 @@
       // 不重载页面：保住当前播放、队列与进度，只把当前视图的动态文案重画一遍
       renderMini();
       if (S.view === 'library') renderLibrary();
-      if (S.view === 'settings') { renderSettings(); renderFxSettings(); }
+      if (S.view === 'settings') { renderSettings(); renderFxSettings(); I18N.localizeDOM($('view-settings')); }
       if (S.view === 'playlist' && window.MPList) window.MPList.render();
       if (S.view === 'playlists' && window.MPList) window.MPList.render();
       if (S.view === 'favorites' && window.MPFav) window.MPFav.render();
@@ -4705,6 +4728,7 @@
     if (langSel) langSel.value = S.lang;
     measureBars();
     bind();
+    watchSettingsI18n();
     const autoSel = $('sel-auto-refresh');
     if (autoSel) {
       autoSel.value = String(S.autoRefresh);

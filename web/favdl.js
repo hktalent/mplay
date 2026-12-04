@@ -196,7 +196,7 @@
   }
 
   function sourceLabel(it) {
-    if (it.sourceName) return it.sourceName;
+    if (it.sourceName) return T(it.sourceName);
     if (!it.source) return '';
     if (it.source === 'library') return it.peer ? T('对端 ') + it.peer : T('本地');
     return it.source;

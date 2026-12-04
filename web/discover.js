@@ -30,9 +30,9 @@
   };
   const tabName = function (id) {
     const c = (D.charts || []).find(function (x) { return x.id === id; });
-    if (c && c.name) return c.name;
+    if (c && c.name) return T(c.name);
     const d = TAB_DEFS.find(function (x) { return x.id === id; });
-    return d ? d.name : id;
+    return T(d ? d.name : id);
   };
 
   D.boot = function (bridge) { B = bridge; };
@@ -238,7 +238,7 @@
       const b = document.createElement('button');
       b.type = 'button';
       b.className = 'pg' + (on ? ' is-on' : '');
-      b.textContent = label;
+      b.textContent = T(label);
       b.disabled = !!disabled;
       if (!disabled && go) b.addEventListener('click', function () { gotoPage(go); });
       box.appendChild(b);
@@ -259,7 +259,7 @@
     btn('尾页', page >= total, total);
     const hint = document.createElement('span');
     hint.className = 'pg-info';
-    hint.textContent = page + ' / ' + total + ' 页 · ' + info.total + ' 首';
+    hint.textContent = T('第 ') + page + ' / ' + total + T(' 页 · ') + info.total + T(' 首');
     box.appendChild(hint);
   }
 

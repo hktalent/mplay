@@ -2773,3 +2773,14 @@ main {
 
 /* ── 自动布局：同一行卡片等高，消除参差 ───────────────── */
 html.layout-auto #view-settings .cards { align-items: stretch; }
+
+/* 窄屏顶栏：隐藏品牌文字，给导航留出完整宽度 */
+@media (max-width: 480px) {
+  .brand-name { display: none; }
+}
+
+@media (max-width: 480px) {
+  .tabs { gap: 0; }
+  .tabs a { padding: 7px 7px; }
+  .tab-num { display: none; }
+}
