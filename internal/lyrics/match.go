@@ -295,17 +295,13 @@ func (c *Client) BestMatch(ctx context.Context, variants []Variant, album string
 		// 最后一招：歌名单独搜。翻唱/多人合唱的艺人写法经常对不上（"韩可可" 唱《错位时空》），
 		// 但只要歌名几乎一模一样、时长也对得上，就认为歌词是同一首歌的。
 		// 反过来，艺人给得明明白白却对不上、又拿不到时长核对时，不许借同名歌词，避免串歌。
-		// LRCLIB 没有时按顺序补：酷狗（华语最全）→ 网易云（有时限流）→ 同名借词
-		if m := c.bestKugou(ctx, variants, album, duration); m != nil {
-			if m.Instrumental {
-				// 酷狗说这是纯音乐：先记下结论，再给别的源一次机会
-				sawInstrumental = true
-			} else {
-				return m, nil
-			}
-		}
-		if m := c.bestNetease(ctx, variants, album, duration); m != nil {
+		// LRCLIB 没有时，酷狗 / 网易云 / 歌曲宝并发去抢：谁先给出合格歌词就用谁，
+		// 并立刻取消其它请求——串行等三个源会把「补歌词」拖到十几秒。
+		if m, inst := c.bestRemoteConcurrent(ctx, variants, album, duration); m != nil {
 			return m, nil
+		} else if inst {
+			// 某个源说这是纯音乐：先记下结论，再给同名借词一次机会
+			sawInstrumental = true
 		}
 		allowTitleOnly := duration > 0
 		for _, v := range variants {

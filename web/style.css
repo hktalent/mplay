@@ -2373,3 +2373,135 @@ input:disabled, select:disabled, textarea:disabled {
   .lib-miss-bar .miss-txt { flex: 1 1 auto; min-width: 0; font-size: 12px; color: var(--warn, #e0a341); }
   .lib-miss-bar .chip { flex: 0 0 auto; padding: 5px 9px; font-size: 12px; }
 }
+
+/* ── v3.5.0 发现页：热门榜单 / 大家在搜 / 听歌榜 / 下载 ───────────── */
+.disc-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.55fr) minmax(300px, 1fr);
+  gap: 16px;
+  align-items: start;
+  padding: 0 0 24px;
+}
+.disc-side { display: grid; gap: 16px; }
+.disc-panel {
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: linear-gradient(180deg, rgba(var(--ink-rgb), 0.045), rgba(var(--ink-rgb), 0.012));
+  padding: 14px 14px 12px;
+  min-width: 0;
+}
+.disc-panel-head {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 10px; margin-bottom: 10px;
+}
+.disc-panel-head h2 { margin: 0; font-size: 15px; letter-spacing: 0.02em; }
+.disc-note { font-size: 11px; color: var(--dim); }
+.disc-empty { margin: 4px 0 2px; font-size: 12px; color: var(--dim); }
+
+.chart-tabs {
+  display: flex; gap: 6px; overflow-x: auto; padding-bottom: 8px;
+  scrollbar-width: none;
+}
+.chart-tabs::-webkit-scrollbar { display: none; }
+.chart-tab {
+  flex: none; height: 30px; padding: 0 12px; border-radius: 999px;
+  border: 1px solid var(--line); background: rgba(var(--ink-rgb), 0.03);
+  color: var(--muted); font-size: 12px; cursor: pointer;
+  transition: all 0.15s; white-space: nowrap;
+}
+.chart-tab:hover { color: var(--text); border-color: var(--line-strong); }
+.chart-tab.is-on {
+  background: var(--accent-soft); border-color: rgba(var(--accent-rgb), 0.55);
+  color: var(--text);
+}
+.chart-list { display: grid; gap: 2px; max-height: min(66vh, 760px); overflow: auto; }
+.chart-row {
+  display: grid; grid-template-columns: 26px 42px minmax(0, 1fr) auto;
+  gap: 10px; align-items: center;
+  padding: 7px 6px; border-radius: 10px; cursor: pointer;
+  border: 1px solid transparent;
+}
+.chart-row:hover { background: rgba(var(--ink-rgb), 0.05); border-color: var(--line); }
+.chart-row .rank {
+  text-align: center; font-size: 12px; color: var(--dim);
+  font-variant-numeric: tabular-nums;
+}
+.chart-row .rank.is-top { color: var(--accent2); font-weight: 700; }
+.chart-art {
+  width: 42px; height: 42px; border-radius: 9px;
+  background: linear-gradient(135deg, rgba(var(--accent-rgb), 0.22), rgba(var(--accent2-rgb), 0.18)) center/cover no-repeat;
+  display: grid; place-items: center; font-size: 15px; color: var(--muted);
+  overflow: hidden;
+}
+.chart-meta-text { min-width: 0; }
+.chart-meta-text .title {
+  font-size: 13px; color: var(--text);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.chart-meta-text .artist {
+  font-size: 11px; color: var(--muted); margin-top: 2px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.chart-acts { display: flex; align-items: center; gap: 4px; }
+.chart-acts .badge { font-size: 10px; }
+.chart-acts .ico {
+  width: 28px; height: 28px; border-radius: 8px; border: 1px solid var(--line);
+  background: rgba(var(--ink-rgb), 0.04); color: var(--muted); cursor: pointer;
+  display: grid; place-items: center; padding: 0;
+}
+.chart-acts .ico:hover { color: var(--text); border-color: var(--line-strong); }
+.chart-acts .ico svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.8; }
+.chart-acts .ico:first-of-type svg { fill: currentColor; stroke: none; }
+
+.trend-chips { display: flex; flex-wrap: wrap; gap: 7px; }
+.trend-chip {
+  border: 1px solid var(--line); background: rgba(var(--ink-rgb), 0.035);
+  color: var(--text); border-radius: 999px; height: 30px; padding: 0 12px;
+  font-size: 12px; cursor: pointer; display: inline-flex; align-items: center; gap: 6px;
+  transition: all 0.15s;
+}
+.trend-chip:hover { border-color: rgba(var(--accent-rgb), 0.5); background: var(--accent-soft); }
+.trend-chip em {
+  font-style: normal; font-size: 10px; color: var(--dim);
+  font-variant-numeric: tabular-nums;
+}
+
+.top-row {
+  width: 100%; border: 0; background: none; color: inherit;
+  display: grid; grid-template-columns: 22px minmax(0, 1fr) auto;
+  gap: 8px; align-items: center; padding: 6px 4px;
+  border-radius: 8px; cursor: pointer; text-align: left;
+}
+.top-row:hover { background: rgba(var(--ink-rgb), 0.05); }
+.top-row .rank { font-size: 11px; color: var(--dim); text-align: center; font-variant-numeric: tabular-nums; }
+.top-text { min-width: 0; display: grid; }
+.top-text b {
+  font-weight: 500; font-size: 12.5px; overflow: hidden;
+  text-overflow: ellipsis; white-space: nowrap;
+}
+.top-text i {
+  font-style: normal; font-size: 11px; color: var(--muted); margin-top: 1px;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.top-count { font-size: 11px; color: var(--accent); font-variant-numeric: tabular-nums; }
+
+.dl-row { padding: 6px 2px 8px; }
+.dl-line { display: flex; align-items: baseline; gap: 7px; font-size: 11.5px; }
+.dl-mode { flex: none; color: var(--muted); }
+.dl-q {
+  flex: 1; min-width: 0; color: var(--text); overflow: hidden;
+  text-overflow: ellipsis; white-space: nowrap;
+}
+.dl-num { flex: none; color: var(--dim); font-variant-numeric: tabular-nums; }
+.dl-bar { height: 4px; border-radius: 4px; background: rgba(var(--ink-rgb), 0.08); margin-top: 5px; overflow: hidden; }
+.dl-bar i { display: block; height: 100%; background: var(--accent); border-radius: 4px; transition: width 0.3s; }
+
+@media (max-width: 900px) {
+  .disc-grid { grid-template-columns: minmax(0, 1fr); }
+  .chart-list { max-height: none; }
+}
+@media (max-width: 520px) {
+  .chart-row { grid-template-columns: 22px 38px minmax(0, 1fr) auto; gap: 8px; padding: 6px 2px; }
+  .chart-art { width: 38px; height: 38px; }
+  .chart-acts .badge { display: none; }
+}

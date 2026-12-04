@@ -29,6 +29,9 @@ import (
 )
 
 const (
+	// autoCacheLimit 是一次搜索最多自动缓存多少首：够覆盖整页有效结果，
+	// 又不至于把一次搜索变成几十个并发下载。
+	autoCacheLimit = 16
 	maxBatchItems  = 80
 	batchWorkers   = 2
 	batchItemDelay = 300 * time.Millisecond
@@ -37,6 +40,7 @@ const (
 type batchItemView struct {
 	Title   string `json:"title"`
 	Artist  string `json:"artist"`
+	Rid     string `json:"-"`      // 只在进程内用于去重，不下发给前端
 	Status  string `json:"status"` // queued | running | ok | existing | error | skipped
 	Error   string `json:"error,omitempty"`
 	MediaID string `json:"mediaId,omitempty"`
@@ -154,7 +158,10 @@ func (q *downloadQueue) startBatch(items []downloadReq, mode, query string, prio
 				continue
 			}
 		} else if it.Kind == "url" {
-			if !strings.HasPrefix(it.URL, "http://") && !strings.HasPrefix(it.URL, "https://") {
+			// 公网直链，或本机代理流（/api/kuwo|kugou|netease/stream/<id>）——
+			// 后者是搜索结果里的原始地址，服务端下载时再解析成签名直链。
+			if !strings.HasPrefix(it.URL, "http://") && !strings.HasPrefix(it.URL, "https://") &&
+				!strings.HasPrefix(it.URL, "/api/") {
 				continue
 			}
 		} else {
@@ -176,7 +183,7 @@ func (q *downloadQueue) startBatch(items []downloadReq, mode, query string, prio
 	job.Items = make([]batchItemView, 0, len(clean))
 	tasks := make([]dlTask, 0, len(clean))
 	for i, it := range clean {
-		job.Items = append(job.Items, batchItemView{Title: it.Title, Artist: it.Artist, Status: "queued"})
+		job.Items = append(job.Items, batchItemView{Title: it.Title, Artist: it.Artist, Rid: it.RID, Status: "queued"})
 		tasks = append(tasks, dlTask{jobID: id, idx: i, req: it, key: taskKey(it)})
 	}
 
@@ -256,7 +263,29 @@ func (q *downloadQueue) runTask(t dlTask) {
 
 	ctx, cancel := context.WithTimeout(q.ctx, 10*time.Minute)
 	defer cancel()
-	out, err := q.s.downloadOne(ctx, t.req)
+	// 用户点下载时取不到的曲子会以 retry 模式落到这里，多试几次再判失败：
+	// 签名过期、源站限流、对端刚上线都是几秒内自己会好的问题。
+	attempts := 1
+	if q.jobMode(t.jobID) == "retry" {
+		attempts = 3
+	}
+	var (
+		out downloadOutcome
+		err error
+	)
+	for i := 0; i < attempts; i++ {
+		out, err = q.s.downloadOneNoQueue(ctx, t.req)
+		if err == nil {
+			break
+		}
+		if i < attempts-1 {
+			select {
+			case <-time.After(time.Duration(2+8*i) * time.Second):
+			case <-q.ctx.Done():
+				return
+			}
+		}
+	}
 	if err != nil {
 		q.setItem(t, "error", err.Error(), "")
 		q.bumpDone(t, "error")
@@ -265,6 +294,10 @@ func (q *downloadQueue) runTask(t dlTask) {
 	status := "ok"
 	if out.Existing {
 		status = "existing"
+	}
+	if out.Queued {
+		// 队列内部不会再入队，这里只是兜底：保持状态语义一致。
+		status = "queued"
 	}
 	q.setItem(t, status, "", out.Entry.ID)
 	q.bumpDone(t, status)
@@ -311,6 +344,43 @@ func (q *downloadQueue) markError(t dlTask, msg string) {
 	q.bumpDone(t, "error")
 }
 
+// jobMode 取任务模式（batch / auto / retry），用于决定要不要多试几次。
+func (q *downloadQueue) jobMode(id string) string {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if j := q.jobs[id]; j != nil {
+		return j.Mode
+	}
+	return ""
+}
+
+// hasPending 找一首歌是否已经在队列里（排队或下载中），避免用户重复点、重复入队。
+// 匹配口径与 downloadOne 的复用一致：标题+歌手，或酷我 rid。
+func (q *downloadQueue) hasPending(title, artist, rid string) (string, bool) {
+	nt := normName(title)
+	na := normName(artist)
+	rid = strings.TrimSpace(rid)
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	for _, j := range q.jobs {
+		if !j.Running {
+			continue
+		}
+		for _, it := range j.Items {
+			if it.Status != "queued" && it.Status != "running" {
+				continue
+			}
+			if rid != "" && strings.EqualFold(it.Rid, rid) {
+				return j.ID, true
+			}
+			if nt != "" && normName(it.Title) == nt && (na == "" || normName(it.Artist) == na) {
+				return j.ID, true
+			}
+		}
+	}
+	return "", false
+}
+
 func (q *downloadQueue) snapshot(id string) (batchJob, bool) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
@@ -337,38 +407,55 @@ func (q *downloadQueue) list() []batchJob {
 	return out
 }
 
-// autoSaveSearch 是搜索后的后台落盘：只处理酷我结果（其它源没有会过期的签名），
-// 每次查询只入队一次，避免刷新搜索页就重复堆任务。
-func (s *Server) autoSaveSearch(q string, results []music.Result) {
-	if s.dl == nil || s.o.Lib == nil || !s.o.Cfg.EnableKuwo || !s.o.Cfg.AutoSaveKuwo {
-		return
+// autoSaveSearch 是搜索后的后台落盘（v3.5.0 起覆盖所有站内音源）：
+// 酷我/网易云/酷狗/歌曲宝给的都是会过期的签名直链或站内代理流，搜到之后
+// 尽快在后台落成本地文件，链接失效、平台限流、对端离线都不再影响收听。
+// 每次查询只入队一次（4 小时窗口），最多取前 autoCacheLimit 首，避免一次
+// 搜索把整页 60 条都塞进队列。
+func (s *Server) autoSaveSearch(q string, results []music.Result) int {
+	if s.dl == nil || s.o.Lib == nil || !s.o.Cfg.AutoSaveKuwo {
+		return 0
 	}
-	items := make([]downloadReq, 0, len(results))
+	items := make([]downloadReq, 0, autoCacheLimit)
 	for _, r := range results {
-		if r.Source != "kuwo" {
+		if len(items) >= autoCacheLimit {
+			break
+		}
+		if r.Preview || strings.TrimSpace(r.Title) == "" {
 			continue
 		}
-		rid, ok := music.KuwoRID(r.Key)
-		if !ok {
-			rid, ok = music.KuwoRID(strings.TrimPrefix(r.Stream, "/api/kuwo/stream/"))
+		switch r.Source {
+		case "kuwo":
+			rid, ok := music.KuwoRID(r.Key)
+			if !ok {
+				rid, ok = music.KuwoRID(strings.TrimPrefix(r.Stream, "/api/kuwo/stream/"))
+			}
+			if !ok {
+				continue
+			}
+			items = append(items, downloadReq{
+				Kind: "kuwo", RID: rid, Title: r.Title, Artist: r.Artist, Album: r.Album,
+				Cover: r.Cover, Source: "kuwo", Duration: r.Duration,
+			})
+		case "netease", "kugou", "gequbao":
+			if !strings.HasPrefix(r.Stream, "/api/") {
+				continue
+			}
+			items = append(items, downloadReq{
+				Kind: "url", URL: r.Stream, Title: r.Title, Artist: r.Artist, Album: r.Album,
+				Cover: r.Cover, Source: r.Source, Duration: r.Duration,
+			})
 		}
-		if !ok {
-			continue
-		}
-		items = append(items, downloadReq{
-			Kind: "kuwo", RID: rid, Title: r.Title, Artist: r.Artist, Album: r.Album,
-			Cover: r.Cover, Source: "kuwo", Duration: r.Duration,
-		})
 	}
 	if len(items) == 0 {
-		return
+		return 0
 	}
 	key := strings.ToLower(strings.Join(strings.Fields(q), " "))
 	now := time.Now()
 	s.dl.mu.Lock()
 	if t, ok := s.dl.autoOnce[key]; ok && now.Sub(t) < 4*time.Hour {
 		s.dl.mu.Unlock()
-		return
+		return 0
 	}
 	s.dl.autoOnce[key] = now
 	if len(s.dl.autoOnce) > 500 {
@@ -379,8 +466,11 @@ func (s *Server) autoSaveSearch(q string, results []music.Result) {
 		}
 	}
 	s.dl.mu.Unlock()
-	if _, err := s.dl.startBatch(items, "auto", q, false); err != nil {
+	job, err := s.dl.startBatch(items, "auto", q, false)
+	if err != nil {
 		// 后台任务失败不能影响搜索；只记日志。
 		fmt.Printf("[mplay] 自动保存搜索结果失败: %v\n", err)
+		return 0
 	}
+	return job.Total
 }

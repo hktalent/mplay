@@ -102,6 +102,33 @@ func (s *Server) handleKuwoStream(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// handleGequbaoStream 走歌曲宝详情页 + /member/common-play-url 现解析签名直链。
+// 站点有 Cloudflare 限流：解析失败时交给 FallbackStream 换源，不要硬等。
+func (s *Server) handleGequbaoStream(w http.ResponseWriter, r *http.Request) {
+	if !s.o.Cfg.EnableGequbao {
+		writeJSON(w, http.StatusForbidden, map[string]any{"error": "歌曲宝音源已在设置里关闭"})
+		return
+	}
+	id := strings.TrimSpace(r.PathValue("id"))
+	if id == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "无效的歌曲宝歌曲 ID"})
+		return
+	}
+	s.serveOnlineAudio(w, r, onlinePlay{
+		// 歌曲宝给的是酷我 CDN 直链，而该 CDN 只认酷我域名的 Referer：
+		// 带 gequbao 的 Referer 会被 403（实测），所以这里按最终 CDN 来设。
+		referer:  "https://www.kuwo.cn/",
+		cacheKey: "gequbao-" + id,
+		resolve: func(ctx context.Context) (string, error) {
+			return s.o.Search.ResolveGequbao(ctx, id)
+		},
+		fallback: func(ctx context.Context) (music.Fallback, error) {
+			return s.o.Search.FallbackStream(ctx, "gequbao:"+id)
+		},
+		hint: "歌曲宝暂时没给出可播放地址（限流或风控），已尝试换源；也可以稍后重试",
+	})
+}
+
 // onlinePlay 描述一次在线播放：解析直链 + 可选的换源兜底。
 type onlinePlay struct {
 	referer  string

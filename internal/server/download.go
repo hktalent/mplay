@@ -25,6 +25,7 @@ import (
 	"github.com/hktalent/mplay/internal/media"
 	"github.com/hktalent/mplay/internal/music"
 	"github.com/hktalent/mplay/internal/netguard"
+	"github.com/hktalent/mplay/internal/peer"
 )
 
 const (
@@ -76,6 +77,17 @@ func (s *Server) handleDownload(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadGateway, map[string]any{"error": err.Error()})
 		return
 	}
+	// 直连和 P2P 都没取到：任务已经在服务器后台排队，202 让前端把话说明白，
+	// 而不是假装成功、也不是抛一个用户无法处理的失败。
+	if out.Queued {
+		writeJSON(w, http.StatusAccepted, map[string]any{
+			"ok":     true,
+			"queued": true,
+			"jobId":  out.JobID,
+			"note":   out.Note,
+		})
+		return
+	}
 	note := "已入库，所有同令牌实例刷新曲库即可看到"
 	if out.Note != "" {
 		note = out.Note + "；已入库"
@@ -96,6 +108,7 @@ var proxyStreamPrefix = []struct{ prefix, source string }{
 	{"/api/kuwo/stream/", "kuwo"},
 	{"/api/kugou/stream/", "kugou"},
 	{"/api/netease/stream/", "netease"},
+	{"/api/gequbao/stream/", "gequbao"},
 }
 
 // proxyStreamInfo 是代理流解析结果：真实直链对应的音源与需要告知用户的说明。
@@ -148,6 +161,8 @@ func sourceLabel(source string) string {
 		return "酷狗"
 	case "netease":
 		return "网易云"
+	case "gequbao":
+		return "歌曲宝"
 	}
 	return source
 }
@@ -170,6 +185,8 @@ func (s *Server) resolveSourceWithFallback(ctx context.Context, source, id strin
 		link, err = s.o.Search.ResolveKugou(ctx, id)
 	case "netease":
 		link, err = s.o.Search.ResolveNetease(ctx, id)
+	case "gequbao":
+		link, err = s.o.Search.ResolveGequbao(ctx, id)
 	default:
 		return "", "", fmt.Errorf("不支持的音源: %s", source)
 	}
@@ -192,12 +209,28 @@ type downloadOutcome struct {
 	Path     string
 	Size     int64
 	Existing bool
-	Note     string // 换源等需要告知用户的说明
+	Queued   bool   // 直连和 P2P 都取不到，已交给后台队列重试
+	JobID    string // Queued 时对应的后台任务
+	Note     string // 换源/P2P/排队等需要告知用户的说明
 }
 
 // downloadOne 是「解析 → 下载 → 补标签 → 入库」的单一实现。
 // 同步 /api/download 和后台批量队列都走这里，保证文件名、复用和校验一致。
 func (s *Server) downloadOne(ctx context.Context, req downloadReq) (downloadOutcome, error) {
+	return s.downloadOneOpts(ctx, req, true)
+}
+
+// downloadOneNoQueue 给后台队列用：失败就如实失败，绝不再入队，否则任务会自己复制自己。
+func (s *Server) downloadOneNoQueue(ctx context.Context, req downloadReq) (downloadOutcome, error) {
+	return s.downloadOneOpts(ctx, req, false)
+}
+
+// downloadOneOpts 的取源顺序，对应「当前模式取不到就别硬失败」这件事：
+//  1. 曲库里已有同曲 → 直接复用，不重复落盘；
+//  2. 解析直链（含换源）能取到 → 正常下载；
+//  3. 直连取不到（付费、只给提示音、源站抽风）→ 到 P2P 对端的共享曲库里找同曲，直接从对端取文件；
+//  4. 仍然没有 → 交给后台队列排队重试，前端立刻看到「已排队」而不是一句生硬的失败。
+func (s *Server) downloadOneOpts(ctx context.Context, req downloadReq, allowQueue bool) (downloadOutcome, error) {
 	if s.o.Lib == nil {
 		return downloadOutcome{}, errors.New("当前实例没有曲库，无法下载入库")
 	}
@@ -206,6 +239,7 @@ func (s *Server) downloadOne(ctx context.Context, req downloadReq) (downloadOutc
 		kind = "url"
 	}
 	var srcURL, fallbackNote string
+	var resolveErr error
 	switch kind {
 	case "kuwo":
 		if !s.o.Cfg.EnableKuwo {
@@ -219,10 +253,11 @@ func (s *Server) downloadOne(ctx context.Context, req downloadReq) (downloadOutc
 		defer cancel()
 		u, note, err := s.resolveSourceWithFallback(rctx, "kuwo", rid)
 		if err != nil {
-			return downloadOutcome{}, errors.New("解析酷我直链失败: " + err.Error())
+			resolveErr = errors.New("解析酷我直链失败: " + err.Error())
+		} else {
+			srcURL = u
+			fallbackNote = note
 		}
-		srcURL = u
-		fallbackNote = note
 		if req.Source == "" {
 			req.Source = "kuwo"
 		}
@@ -235,7 +270,8 @@ func (s *Server) downloadOne(ctx context.Context, req downloadReq) (downloadOutc
 		// 不是能直接拉的公网 URL——播放走代理没问题，下载必须先在服务端换成签名直链，
 		// 否则前端只能拿到一个相对路径，下载永远失败。
 		if direct, src, ok, err := s.resolveProxyStream(ctx, srcURL); err != nil {
-			return downloadOutcome{}, err
+			resolveErr = err
+			srcURL = ""
 		} else if ok {
 			srcURL = direct
 			fallbackNote = src.note
@@ -247,9 +283,6 @@ func (s *Server) downloadOne(ctx context.Context, req downloadReq) (downloadOutc
 		return downloadOutcome{}, fmt.Errorf("不支持的下载类型: %s", kind)
 	}
 
-	if err := netguard.CheckURL(ctx, srcURL); err != nil {
-		return downloadOutcome{}, errors.New("下载地址不可用: " + err.Error())
-	}
 	// 已经下过同一首（同标题+同歌手且文件还在）就直接复用：
 	// 在线搜索是「永久共享」的，没必要每次搜索都多存一份。
 	if req.Title != "" {
@@ -266,6 +299,58 @@ func (s *Server) downloadOne(ctx context.Context, req downloadReq) (downloadOutc
 		return downloadOutcome{}, fmt.Errorf("创建下载目录失败: %w", err)
 	}
 
+	// 第一层：直连。
+	var directErr error
+	if resolveErr != nil {
+		directErr = resolveErr
+	} else {
+		if err := netguard.CheckURL(ctx, srcURL); err != nil {
+			directErr = errors.New("下载地址不可用: " + err.Error())
+		} else {
+			path, size, ext, err := s.fetchToFile(ctx, srcURL, dir, req.Title, req.Artist)
+			if err == nil {
+				return s.finishDownload(ctx, path, size, ext, req, kind, srcURL, fallbackNote)
+			}
+			directErr = fmt.Errorf("直连下载失败: %w", err)
+		}
+	}
+
+	// 第二层：P2P。别的客户端共享出来的同一首，本地文件是完整的，直接取字节即可，
+	// 也不用再走一遍音源签名/换源。只认在线且正在共享的对端。
+	if hit, ok := s.findPeerCopy(req.Title, req.Artist, req.Duration); ok {
+		path, size, ext, perr := s.fetchPeerToFile(ctx, hit, dir, req.Title, req.Artist)
+		if perr == nil {
+			note := "直连取不到（" + briefErr(directErr) + "），已从对端「" + hit.peerName + "」的共享曲库取得"
+			return s.finishDownload(ctx, path, size, ext, req, kind, "", note)
+		}
+		directErr = fmt.Errorf("%s；从对端「%s」取也失败: %w", directErr.Error(), hit.peerName, perr)
+	}
+
+	// 第三层：后台排队。签名地址和网络都会恢复，用户不该为一次失败反复点。
+	if allowQueue && s.dl != nil {
+		// 同一首已经在排队/下载中就别再建一个任务，直接告诉用户在跑了。
+		if jobID, ok := s.dl.hasPending(req.Title, req.Artist, req.RID); ok {
+			return downloadOutcome{
+				Queued: true,
+				JobID:  jobID,
+				Note:   "这首已经在服务器后台下载队列里，完成后会自动出现在曲库",
+			}, nil
+		}
+		if job, err := s.dl.startBatch([]downloadReq{req}, "retry", strings.TrimSpace(req.Title), true); err == nil {
+			return downloadOutcome{
+				Queued: true,
+				JobID:  job.ID,
+				Note: "现在取不到音频（" + briefErr(directErr) + "），已交给服务器后台任务继续尝试，" +
+					"稍后会自动出现在曲库",
+			}, nil
+		}
+	}
+	return downloadOutcome{}, directErr
+}
+
+// finishDownload 是「文件已经在磁盘上」之后的统一收尾：试听片段校验、补标签、编进曲库。
+// 直连、P2P、后台任务三条路都走这里，避免某一条路忘了校验或忘了入库。
+func (s *Server) finishDownload(ctx context.Context, path string, size int64, ext string, req downloadReq, kind, srcURL, note string) (downloadOutcome, error) {
 	metaIn := media.ID3Meta{
 		Title:  strings.TrimSpace(req.Title),
 		Artist: strings.TrimSpace(req.Artist),
@@ -274,12 +359,9 @@ func (s *Server) downloadOne(ctx context.Context, req downloadReq) (downloadOutc
 	}
 	if kind == "kuwo" {
 		metaIn.Extra["KUWO_RID"] = req.RID
-		metaIn.Extra["KUWO_URL"] = srcURL
-	}
-
-	path, size, ext, err := s.fetchToFile(ctx, srcURL, dir, metaIn.Title, metaIn.Artist)
-	if err != nil {
-		return downloadOutcome{}, fmt.Errorf("下载失败: %w", err)
+		if srcURL != "" {
+			metaIn.Extra["KUWO_URL"] = srcURL
+		}
 	}
 
 	// 酷我对 VIP/付费曲目经常只给 11~30 秒的试听片段，却仍然返回 200 和
@@ -287,10 +369,10 @@ func (s *Server) downloadOne(ctx context.Context, req downloadReq) (downloadOutc
 	// 之后播放才发现不对。用搜索结果里的时长做一次粗校验：源时长明显超过
 	// 一分钟，而文件不足 60 秒，就判定为试听片段并删除，让队列把这条标成
 	// 可解释的失败（而不是静默存一份坏文件）。
-	if kind == "kuwo" && ext == ".mp3" && req.Duration > 120 {
+	if ext == ".mp3" && req.Duration > 120 {
 		if tags := media.ReadTags(path, ext); tags.Duration > 0 && tags.Duration < 60 {
 			_ = os.Remove(path)
-			return downloadOutcome{}, fmt.Errorf("酷我只返回了 %.0f 秒试听片段（完整时长约 %.0f 秒），已丢弃，未入库", tags.Duration, req.Duration)
+			return downloadOutcome{}, fmt.Errorf("只返回了 %.0f 秒试听片段（完整时长约 %.0f 秒），已丢弃，未入库", tags.Duration, req.Duration)
 		}
 	}
 
@@ -327,7 +409,103 @@ func (s *Server) downloadOne(ctx context.Context, req downloadReq) (downloadOutc
 	if err != nil {
 		return downloadOutcome{Path: path, Size: size}, fmt.Errorf("已下载但入库失败: %w", err)
 	}
-	return downloadOutcome{Entry: entry, Path: path, Size: size, Note: fallbackNote}, nil
+	return downloadOutcome{Entry: entry, Path: path, Size: size, Note: note}, nil
+}
+
+// briefErr 把一段可能很长的错误压成适合放进提示语的一句话。
+func briefErr(err error) string {
+	if err == nil {
+		return "原因未知"
+	}
+	msg := strings.TrimSpace(err.Error())
+	msg = strings.TrimPrefix(msg, "直连下载失败: ")
+	msg = strings.TrimPrefix(msg, "解析酷我直链失败: ")
+	for _, cut := range []string{"（", "；", "：", ": "} {
+		if i := strings.Index(msg, cut); i > 0 && i < 60 {
+			return strings.TrimSpace(msg[:i])
+		}
+	}
+	if len([]rune(msg)) > 60 {
+		return string([]rune(msg)[:60]) + "…"
+	}
+	return msg
+}
+
+// peerHit 是一次 P2P 命中：对端节点、它在对端自己的曲目 ID、以及快照里那条记录。
+type peerHit struct {
+	node     *peer.Node
+	id       string
+	peerName string
+	entry    media.Entry
+}
+
+// findPeerCopy 在在线对端的共享曲库里找同一首（标题+歌手，时长相差不超过 15%）。
+// 时长这层校验是必要的：同名同歌手的现场版、翻唱版、伴奏版满天飞，只按标题抓
+// 很容易把别人的 1 分钟片段当成整首歌。
+func (s *Server) findPeerCopy(title, artist string, want float64) (peerHit, bool) {
+	if s.o.Peers == nil {
+		return peerHit{}, false
+	}
+	nt := normName(title)
+	if nt == "" {
+		return peerHit{}, false
+	}
+	na := normName(artist)
+	for _, e := range s.o.Peers.Entries() {
+		if e.PeerOnline != nil && !*e.PeerOnline {
+			continue
+		}
+		if normName(e.Title) != nt {
+			continue
+		}
+		if na != "" && normName(e.Artist) != na {
+			continue
+		}
+		if want > 0 && e.Duration > 0 {
+			diff := want - e.Duration
+			if diff < 0 {
+				diff = -diff
+			}
+			if diff/want > 0.15 {
+				continue
+			}
+		}
+		node, orig, ok := s.o.Peers.Lookup(e.ID)
+		if !ok || !node.Online {
+			continue
+		}
+		name := node.Config.Name
+		if node.Name != "" {
+			name = node.Name
+		}
+		return peerHit{node: node, id: orig, peerName: name, entry: e}, true
+	}
+	return peerHit{}, false
+}
+
+// fetchPeerToFile 直接从对端取文件。这条链路不能过 netguard：对端常常是局域网
+// 里的另一台机器（192.168.x.x / 127.0.0.1），而 netguard 的职责是拦「用户给的
+// 公网 URL 指向内网」，对端地址来自本机配置，属于可信来源。令牌用请求头带，
+// 不写进 URL，避免落进对端 access log。
+func (s *Server) fetchPeerToFile(ctx context.Context, hit peerHit, dir, title, artist string) (string, int64, string, error) {
+	target := s.o.Peers.URL(hit.node.Config.URL, "", "/media/"+url.PathEscape(hit.id))
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
+	if err != nil {
+		return "", 0, "", err
+	}
+	if token := strings.TrimSpace(s.o.Cfg.AuthToken); token != "" {
+		req.Header.Set(peer.TokenHeader, token)
+	}
+	req.Header.Set("User-Agent", "Mozilla/5.0 (compatible; mplay/2.0; +https://m.51pwn.com)")
+	resp, err := s.peerHTTP.Do(req)
+	if err != nil {
+		return "", 0, "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return "", 0, "", fmt.Errorf("对端返回 HTTP %d", resp.StatusCode)
+	}
+	return writeAudioBody(resp, dir, title, artist, target)
 }
 
 // findExistingDownload 在曲库里找同标题+同歌手的条目，且文件必须还在。
@@ -398,6 +576,15 @@ func (s *Server) fetchToFile(ctx context.Context, srcURL, dir, title, artist str
 		return "", 0, "", fmt.Errorf("文件太大（%s），已超过 %dMB 上限", resp.Header.Get("Content-Length"), maxDownloadBytes>>20)
 	}
 
+	return writeAudioBody(resp, dir, title, artist, srcURL)
+}
+
+// writeAudioBody 把一次成功的 HTTP 响应写成临时文件、嗅探像不像音频、再改名成可读文件名。
+// 公网直链和对端 P2P 共用它，两边的上限、格式判定、权限处理才不会各写一套。
+func writeAudioBody(resp *http.Response, dir, title, artist, srcURL string) (string, int64, string, error) {
+	if resp.ContentLength > maxDownloadBytes {
+		return "", 0, "", fmt.Errorf("文件太大（%d 字节），已超过 %dMB 上限", resp.ContentLength, maxDownloadBytes>>20)
+	}
 	ext := pickAudioExt(resp.Header.Get("Content-Type"), srcURL)
 	tmp, err := os.CreateTemp(dir, ".mplay-dl-*"+ext)
 	if err != nil {

@@ -68,6 +68,21 @@ func (s *Searcher) FallbackStream(ctx context.Context, key string) (Fallback, er
 			}
 		}()
 	}
+	// 歌曲宝是「同一个世界」的中文曲库兜底：酷我限权的歌它经常有完整 128k，
+	// 而且下载只需一次详情页解析，比在网易云/酷狗里碰会员墙稳。
+	if s.cfg.EnableGequbao {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if rs, err := s.searchGequbao(ctx, query, 12); err == nil {
+				mu.Lock()
+				for _, r := range rs {
+					cands = append(cands, cand{r})
+				}
+				mu.Unlock()
+			}
+		}()
+	}
 	wg.Wait()
 
 	wantTitle := normTitle(orig.Title)
@@ -85,9 +100,29 @@ func (s *Searcher) FallbackStream(ctx context.Context, key string) (Fallback, er
 			return 2
 		}
 	}
-	// 稳定排序：同歌手的最前，其次同名不同歌手；跳过滤不掉同名的。
+	// 排序：先按「同歌名/同歌手」分档，同档内优先歌曲宝——
+	// 它给完整 128k，且不需要会员；网易云/酷狗常在这类歌上返回试听片段。
+	// 只按档位排会让「前 4 个候选全是网易云试听」把歌曲宝挤掉。
+	srcBias := func(src string) int {
+		switch src {
+		case "gequbao":
+			return 0
+		case "netease":
+			return 1
+		case "kugou":
+			return 2
+		}
+		return 3
+	}
+	score := func(r Result) int {
+		rk := rank(r)
+		if rk < 0 {
+			return 1 << 20
+		}
+		return rk*10 + srcBias(r.Source)
+	}
 	for i := 1; i < len(cands); i++ {
-		for j := i; j > 0 && rank(cands[j].r) < rank(cands[j-1].r); j-- {
+		for j := i; j > 0 && score(cands[j].r) < score(cands[j-1].r); j-- {
 			cands[j], cands[j-1] = cands[j-1], cands[j]
 		}
 	}
@@ -97,7 +132,7 @@ func (s *Searcher) FallbackStream(ctx context.Context, key string) (Fallback, er
 		if rank(c.r) < 0 {
 			continue
 		}
-		if tried >= 4 {
+		if tried >= 8 {
 			break
 		}
 		tried++
@@ -134,6 +169,18 @@ func (s *Searcher) resolveForFallback(ctx context.Context, r Result) (link, cach
 			return "", "", fmt.Errorf("酷狗只返回试听片段")
 		}
 		return u, "kugou-" + hash, nil
+	case "gequbao":
+		id := strings.TrimPrefix(r.Key, "gequbao:")
+		u, err := s.ResolveGequbao(ctx, id)
+		if err != nil {
+			return "", "", err
+		}
+		// 歌曲宝给的是酷我 CDN，Referer 必须是酷我域名（实测 gequbao 的会 403）。
+		meta, perr := probeAudio(ctx, s.http, u, "https://www.kuwo.cn/")
+		if perr == nil && looksTruncated(meta) {
+			return "", "", fmt.Errorf("歌曲宝只返回试听片段")
+		}
+		return u, "gequbao-" + id, nil
 	default:
 		return "", "", fmt.Errorf("不支持的音源 %s", r.Source)
 	}

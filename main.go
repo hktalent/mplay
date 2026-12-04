@@ -38,7 +38,7 @@ import (
 )
 
 // version 可在构建时用 -ldflags "-X main.version=..." 覆盖。
-var version = "3.4.3"
+var version = "3.4.4"
 
 type stringList []string
 
@@ -117,6 +117,7 @@ func main() {
 	lib := media.NewLibrary(cacheDir, mediaDirsFn)
 	lyr := lyrics.NewClient(cfg.LRCLIBBase, cacheDir, cfg.EnableLRCLIB)
 	lyr.Kugou = cfg.EnableKugou
+	lyr.Gequbao = cfg.EnableGequbao
 	lyr.Netease = cfg.EnableNeteaseSource
 	subs := lyrics.NewSubtitleClient(cfg.OSAPIKey, cfg.OSUsername, cfg.OSPassword, cacheDir)
 	searcher := music.New(cfg)

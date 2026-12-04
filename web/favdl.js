@@ -240,7 +240,7 @@
       base.rid = m[1];
       return base;
     }
-    const proxy = /^\/api\/(kuwo|kugou|netease)\/stream\//;
+    const proxy = /^\/api\/(kuwo|kugou|netease|gequbao)\/stream\//;
     if (proxy.test(stream) || proxy.test(id)) {
       base.kind = 'url';
       base.url = proxy.test(stream) ? stream : id;
@@ -266,9 +266,16 @@
       if (!body) throw new Error(T('这条结果没有可下载的地址（只提供试听或外链）'));
       const res = await B.api('/api/download', { method: 'POST', body: body });
       const entry = res.entry || {};
-      // 源只给客户端提示音时，服务端会换源；这种情况要如实告诉用户拿到的是哪个版本。
       const note = String(res.note || '');
-      if (!res.existing && note.indexOf('已改用') >= 0) {
+      // 直连取不到、P2P 也没找到时，服务端会把任务排进后台队列并回 202：
+      // 这不是失败，但也还不是「已入库」，提示语必须如实说明。
+      if (res.queued) {
+        B.toast(note || T('已交给服务器后台下载，稍后会自动出现在曲库'));
+        busy = false;
+        return;
+      }
+      // 源只给客户端提示音时，服务端会换源、或从对端共享曲库取；如实告诉用户拿到的是哪个版本。
+      if (!res.existing && (note.indexOf('已改用') >= 0 || note.indexOf('已从对端') >= 0)) {
         B.toast(note);
       } else {
         B.toast(res.existing

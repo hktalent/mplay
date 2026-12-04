@@ -74,6 +74,10 @@ type Searcher struct {
 	kugouMu     sync.Mutex
 	kugouURLs   map[string]kugouURL
 
+	// gequbao 的直链同样是临时签名，只放进程内（20 分钟）。
+	gequbaoMu   sync.Mutex
+	gequbaoURLs map[string]gequbaoURL
+
 	// srcMu 保护「单源结果缓存 + 并发单飞」：同一个查询在短时间内被反复搜索时，
 	// 每个音源只真正请求一次；慢源/失败源也不会把整次搜索拖住。
 	srcMu    sync.Mutex
@@ -83,6 +87,12 @@ type Searcher struct {
 	// refreshMu 保护「后台刷新」的并发去重，避免同词被连点触发多次全量搜索。
 	refreshMu  sync.Mutex
 	refreshing map[string]bool
+
+	// chartMu 保护热门榜单缓存（v3.5.0）：榜单按天/小时更新，15 分钟内不重复抓。
+	chartMu    sync.Mutex
+	chartCache []Chart
+	chartAt    time.Time
+	chartLimit int
 }
 
 // New 创建搜索器。
@@ -168,6 +178,7 @@ func CacheStamp(cfg *config.Config) string {
 	flag("kuwo", cfg.EnableKuwo)
 	flag("netease", cfg.EnableNeteaseSong)
 	flag("kugou", cfg.EnableKugouSearch)
+	flag("gequbao", cfg.EnableGequbao)
 	b.WriteString("|jam=" + cfg.JamendoClientID)
 	for _, src := range cfg.Sources {
 		b.WriteString("|src=" + src.ID + ":" + src.Search + ":" + src.Items)
@@ -744,6 +755,7 @@ func (s *Searcher) Sources() []map[string]any {
 		{"id": "netease", "name": "网易云音乐", "enabled": s.cfg.EnableNeteaseSong, "kind": "builtin", "note": "站内搜索 + 官方外链播放（免费曲目）"},
 		{"id": "kuwo", "name": "酷我音乐", "enabled": s.cfg.EnableKuwo, "kind": "builtin", "note": "站内搜索 + 直链现解析"},
 		{"id": "kugou", "name": "酷狗音乐", "enabled": s.cfg.EnableKugouSearch, "kind": "builtin", "note": "站内搜索 + 直链现解析（付费曲目会失败）"},
+		{"id": "gequbao", "name": "歌曲宝", "enabled": s.cfg.EnableGequbao, "kind": "builtin", "note": "聚合搜索页 + 直链现解析（随机 UA、有站内限流）"},
 		{"id": "itunes", "name": "Apple 试听", "enabled": s.cfg.EnableITunes, "kind": "builtin", "note": "30 秒试听，合法公开"},
 		{"id": "archive", "name": "Internet Archive", "enabled": s.cfg.EnableArchive, "kind": "builtin", "note": "公有领域 / CC 音频"},
 		{"id": "jamendo", "name": "Jamendo", "enabled": s.cfg.JamendoClientID != "", "kind": "builtin", "note": "需要配置 client_id"},

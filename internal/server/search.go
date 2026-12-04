@@ -40,6 +40,8 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "缺少 q 参数"})
 		return
 	}
+	// 「大家在搜」按真实请求计数：缓存命中、对端共享都算搜过。
+	s.insights.recordQuery(q)
 	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
 	if limit <= 0 {
 		limit = 24
@@ -104,8 +106,11 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Query().Get("direct") == "1" {
 		results = s.withDirectLinks(ctx, results)
 	}
-	// 搜到酷我结果后在后台逐首落本地（防直链过期）；不阻塞本次响应。
-	s.autoSaveSearch(q, results)
+	// 搜到结果后在后台逐首落本地（防直链过期）；不阻塞本次响应。
+	// autoCache 回给前端，好让用户知道「这些已经替你在后台存了」。
+	if n := s.autoSaveSearch(q, results); n > 0 {
+		resp["autoCache"] = n
+	}
 	resp["results"] = results
 	resp["errors"] = errs
 	resp["sources"] = s.o.Search.Sources()

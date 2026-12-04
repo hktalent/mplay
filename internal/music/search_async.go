@@ -66,6 +66,9 @@ func (s *Searcher) sourceJobs(q string, limit int) []sourceJob {
 	if s.cfg.EnableKugouSearch {
 		jobs = append(jobs, sourceJob{"kugou", "酷狗音乐", s.searchKugou})
 	}
+	if s.cfg.EnableGequbao {
+		jobs = append(jobs, sourceJob{"gequbao", "歌曲宝", s.searchGequbao})
+	}
 	if s.cfg.EnableArchive {
 		jobs = append(jobs, sourceJob{"archive", "Internet Archive", s.searchArchive})
 	}

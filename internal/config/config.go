@@ -57,7 +57,10 @@ type Config struct {
 	// 只走官方站内搜索 + 官方外链播放，会员曲目会如实报错。
 	EnableNeteaseSong bool `json:"enableNeteaseSearch"`
 	// EnableKugouSearch：在线搜索接入酷狗歌曲（v3.1.0，默认开）。
-	EnableKugouSearch  bool `json:"enableKugouSearch"`
+	EnableKugouSearch bool `json:"enableKugouSearch"`
+	// EnableGequbao：在线搜索与歌词接入「歌曲宝」（v3.4.6，默认开）。
+	// 站点有 Cloudflare 限流，请求一律随机 UA + 节流；失败只影响该源。
+	EnableGequbao      bool `json:"enableGequbao"`
 	EnableNeteaseLyric bool `json:"enableNeteaseLyricSearch"`
 
 	LRCLIBBase string `json:"lrclibBase"`
@@ -132,6 +135,7 @@ func Default() *Config {
 		EnableKugou:         true,
 		EnableNeteaseSong:   true,
 		EnableKugouSearch:   true,
+		EnableGequbao:       true,
 		EnableKuwo:          true,
 		AutoSaveKuwo:        true,
 		EnableNeteaseSource: false,

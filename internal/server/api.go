@@ -73,6 +73,7 @@ func (s *Server) publicConfig(local bool) map[string]any {
 		"enableKuwo":          cfg.EnableKuwo,
 		"enableNeteaseSearch": cfg.EnableNeteaseSong,
 		"enableKugouSearch":   cfg.EnableKugouSearch,
+		"enableGequbao":       cfg.EnableGequbao,
 		"downloadDir":         downloadDirPublic(cfg, local),
 		"enableNeteaseSource": cfg.EnableNeteaseSource,
 		"enableNeteaseLyric":  cfg.EnableNeteaseLyric,
@@ -118,6 +119,7 @@ type configPatch struct {
 	EnableLRCLIB        *bool            `json:"enableLRCLIB"`
 	EnableKugou         *bool            `json:"enableKugou"`
 	EnableKugouSearch   *bool            `json:"enableKugouSearch"`
+	EnableGequbao       *bool            `json:"enableGequbao"`
 	EnableNeteaseSong   *bool            `json:"enableNeteaseSearch"`
 	EnableKuwo          *bool            `json:"enableKuwo"`
 	DownloadDir         *string          `json:"downloadDir"`
@@ -210,6 +212,13 @@ func (s *Server) handlePostConfig(w http.ResponseWriter, r *http.Request) {
 	}
 	if p.EnableKugouSearch != nil && *p.EnableKugouSearch != cfg.EnableKugouSearch {
 		cfg.EnableKugouSearch = *p.EnableKugouSearch
+		s.o.Search.ResetCache(music.CacheStamp(cfg))
+	}
+	if p.EnableGequbao != nil && *p.EnableGequbao != cfg.EnableGequbao {
+		cfg.EnableGequbao = *p.EnableGequbao
+		if s.o.Lyr != nil {
+			s.o.Lyr.Gequbao = *p.EnableGequbao
+		}
 		s.o.Search.ResetCache(music.CacheStamp(cfg))
 	}
 	if p.DownloadDir != nil {

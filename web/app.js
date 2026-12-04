@@ -408,7 +408,7 @@
   }
 
   /* ── 路由与视图 ───────────────────────────────────── */
-  const VIEWS = ['library', 'playlists', 'playlist', 'favorites', 'search', 'player', 'settings'];
+  const VIEWS = ['discover', 'library', 'playlists', 'playlist', 'favorites', 'search', 'player', 'settings'];
 
   /* v2.2.6：记住「从哪来的」，播放页顶部显示多级路径并可一键返回。 */
   function captureOrigin() {
@@ -510,6 +510,7 @@
     renderMini();
     if (!opts.keepScroll) window.scrollTo(0, 0);
     if (view === 'settings') { renderSettings(); layoutSettingsMasonry(true); }
+    if (view === 'discover' && window.MPDiscover) window.MPDiscover.render();
     if (view === 'player') renderPlayerPath();
     if (view === 'playlists' && window.MPList) window.MPList.render();
     if (view === 'favorites' && window.MPFav) window.MPFav.render();
@@ -1602,6 +1603,25 @@
 
   /* ── 播放 ─────────────────────────────────────────── */
   // opts.keepView：从最小化条切歌时不要跳回播放页（在曲库/搜索页继续待着）
+  // v3.5.0 听歌榜：每次开始播放上报一次。播放页内 seek/切音轨不会走这里，
+  // 所以不会把同一首刷成几十次；失败静默，统计不能影响播放。
+  let lastPlayKey = '';
+  let lastPlayAt = 0;
+  function reportPlay(item) {
+    if (!item) return;
+    const key = item.mediaId ? 'media:' + item.mediaId : (item.remoteKey || item.key || '');
+    const title = item.title || '';
+    if (!title) return;
+    const now = Date.now();
+    if (key === lastPlayKey && now - lastPlayAt < 15000) return;
+    lastPlayKey = key;
+    lastPlayAt = now;
+    api('/api/stats/play', {
+      method: 'POST',
+      body: { key: key, title: title, artist: item.artist || '', source: item.source || '' }
+    }).catch(function () { /* 统计失败无所谓 */ });
+  }
+
   function playItem(item, queue, index, seekTo, opts) {
     S.queue = queue || [item];
     S.qi = typeof index === 'number' ? index : 0;
@@ -1634,6 +1654,7 @@
     player.setVolume(player._volume);
     player.setRate(player._rate);
     applyAudioSettings();
+    reportPlay(item);
     listenStart(item);
     chatTrackChanged(item);
 
@@ -1778,6 +1799,9 @@
       tag: T('文件内嵌'),
       cache: T('本地缓存'),
       lrclib: 'LRCLIB',
+      kugou: T('酷狗'),
+      netease: T('网易云'),
+      gequbao: T('歌曲宝'),
       opensubtitles: T('字幕库'),
       manual: T('手动导入'),
       remote: T('在线歌词'),
@@ -2528,7 +2552,8 @@
       .map(function (x) { return (x && (x.name || x.id)) || String(x); }).join(' · ');
     $('search-sub').textContent = '「' + esc(data.query || '') + '」' +
       (libItems.length ? T(' 曲库 ') + libItems.length + T(' 条 ·') : '') +
-      ' ' + results.length + T(' 条在线结果') + (sources ? T(' · 音源：') + sources : '');
+      ' ' + results.length + T(' 条在线结果') + (sources ? T(' · 音源：') + sources : '') +
+      (data.autoCache ? T(' · 已后台缓存 ') + data.autoCache + T(' 首') : '');
 
     if (!results.length) {
       if (!libItems.length) {
@@ -3149,6 +3174,7 @@
     set('sw-kuwo', c.enableKuwo !== false);
     set('sw-netease-search', c.enableNeteaseSearch !== false);
     set('sw-kugou-search', c.enableKugouSearch !== false);
+    set('sw-gequbao', c.enableGequbao !== false);
     set('sw-auto-dl', c.autoSaveKuwoSearch !== false);
 
     if ($('in-os-key') && !$('in-os-key').dataset.touched) {
@@ -4215,6 +4241,7 @@
     toggle('sw-kuwo', 'enableKuwo');
     toggle('sw-netease-search', 'enableNeteaseSearch');
     toggle('sw-kugou-search', 'enableKugouSearch');
+    toggle('sw-gequbao', 'enableGequbao');
     toggle('sw-auto-dl', 'autoSaveKuwoSearch');
     toggle('sw-ai', 'aiIdentify');
     toggle('sw-ai-audio', 'aiUploadAudio');
@@ -4789,6 +4816,7 @@
       player: function () { return player; },
       state: function () { return S; },
       playItem: playItem,
+      playRemote: playRemote,
       next: next,
       go: go,
       api: api,

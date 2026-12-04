@@ -93,6 +93,8 @@ type Server struct {
 	listeners *Listeners
 	// 收藏（v2.0.0）：缓存在曲库缓存目录下的 favorites.json
 	fav *favorites.Store
+	// 本机行为统计（v3.5.0）：大家在搜 / 听歌榜，落盘 insights.json
+	insights *insightStore
 	// 账号（v3.4.0）：users.json / sessions.json
 	users *users.Store
 	// 播放进度（v3.4.0）：progress.json，支持续播与最近播放
@@ -142,6 +144,7 @@ func New(o Options) *Server {
 	s.scrape = o.Scrape
 	// 播放列表挂在缓存目录里：跟曲库索引同一个地方，备份/迁移只要搬一个目录。
 	if o.Lib != nil {
+		s.insights = newInsightStore(o.Lib.CacheDir())
 		if p, err := progress.New(o.Lib.CacheDir()); err != nil {
 			log.Printf("[mplay] 播放进度加载失败（本次不记录续播）: %v", err)
 		} else {
@@ -261,6 +264,7 @@ func New(o Options) *Server {
 	// 网易云 / 酷狗同样现解析再 302（v3.1.0）
 	s.mux.HandleFunc("GET /api/netease/stream/{id}", s.handleNeteaseStream)
 	s.mux.HandleFunc("GET /api/kugou/stream/{hash}", s.handleKugouStream)
+	s.mux.HandleFunc("GET /api/gequbao/stream/{id}", s.handleGequbaoStream)
 	// 下载入库（v2.0.0）；批量任务后台异步跑（v2.4.0）
 	s.mux.HandleFunc("POST /api/download", s.handleDownload)
 	s.mux.HandleFunc("POST /api/download/batch", s.handleDownloadBatch)
@@ -278,6 +282,11 @@ func New(o Options) *Server {
 	s.mux.HandleFunc("POST /api/peer/chat", s.handlePeerChat)
 	s.mux.HandleFunc("GET /api/peer/probe", s.handlePeerProbe)
 	s.mux.HandleFunc("GET /api/stats", s.handleStats)
+	// 发现页（v3.5.0）：热门榜单 / 大家在搜 / 听歌榜
+	s.mux.HandleFunc("GET /api/charts", s.handleCharts)
+	s.mux.HandleFunc("GET /api/trends", s.handleTrends)
+	s.mux.HandleFunc("GET /api/stats/top", s.handleTopPlayed)
+	s.mux.HandleFunc("POST /api/stats/play", s.handlePlayStat)
 	// 播放列表 + 导入
 	s.mux.HandleFunc("GET /api/crawl/status", s.handleCrawlStatus)
 	s.mux.HandleFunc("POST /api/crawl/start", s.handleCrawlStart)

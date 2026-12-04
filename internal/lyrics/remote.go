@@ -66,9 +66,11 @@ type Client struct {
 	Kugou bool
 	// KugouBase 一般留空（走官方域名），测试时指向假服务。
 	KugouBase string
-	kgMu      sync.Mutex
-	kgLast    time.Time
-	HTTP      *http.Client
+	// Gequbao 打开后，「歌曲宝」也参与并发歌词搜索（华语/翻唱覆盖好）。
+	Gequbao bool
+	kgMu    sync.Mutex
+	kgLast  time.Time
+	HTTP    *http.Client
 
 	mu   sync.Mutex
 	last time.Time
