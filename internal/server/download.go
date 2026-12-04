@@ -76,6 +76,10 @@ func (s *Server) handleDownload(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadGateway, map[string]any{"error": err.Error()})
 		return
 	}
+	note := "已入库，所有同令牌实例刷新曲库即可看到"
+	if out.Note != "" {
+		note = out.Note + "；已入库"
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":       true,
 		"entry":    out.Entry,
@@ -83,8 +87,103 @@ func (s *Server) handleDownload(w http.ResponseWriter, r *http.Request) {
 		"path":     redactPath(out.Path, isLocal(r)),
 		"library":  true,
 		"existing": out.Existing,
-		"note":     "已入库，所有同令牌实例刷新曲库即可看到",
+		"note":     note,
 	})
+}
+
+// proxyStreamPrefix 把「本机代理流」前缀映射到音源名。
+var proxyStreamPrefix = []struct{ prefix, source string }{
+	{"/api/kuwo/stream/", "kuwo"},
+	{"/api/kugou/stream/", "kugou"},
+	{"/api/netease/stream/", "netease"},
+}
+
+// proxyStreamInfo 是代理流解析结果：真实直链对应的音源与需要告知用户的说明。
+type proxyStreamInfo struct{ source, note string }
+
+// resolveProxyStream 识别 /api/<source>/stream/<id> 这种本机代理地址，解析成真实直链。
+// 相对路径、以及指向本机/任意实例的同型路径都接受：路径里前缀后面的那段就是音源 ID，
+// 与播放时走的是同一套解析器，所以下载和播放不会出现「能播不能存」。
+func (s *Server) resolveProxyStream(ctx context.Context, raw string) (string, proxyStreamInfo, bool, error) {
+	if s.o.Search == nil {
+		return "", proxyStreamInfo{}, false, nil
+	}
+	path := raw
+	if i := strings.Index(path, "://"); i >= 0 {
+		if u, err := url.Parse(path); err == nil {
+			path = u.EscapedPath()
+		}
+	}
+	if i := strings.IndexAny(path, "?#"); i >= 0 {
+		path = path[:i]
+	}
+	for _, p := range proxyStreamPrefix {
+		if !strings.HasPrefix(path, p.prefix) {
+			continue
+		}
+		id := strings.TrimPrefix(path, p.prefix)
+		if id == "" || strings.Contains(id, "/") {
+			return "", proxyStreamInfo{}, false, fmt.Errorf("无效的下载地址: %s", raw)
+		}
+		if !s.o.Cfg.EnableKuwo && p.source == "kuwo" {
+			return "", proxyStreamInfo{}, false, errors.New("酷我音源已在设置里关闭")
+		}
+		rctx, cancel := context.WithTimeout(ctx, 25*time.Second)
+		defer cancel()
+		direct, note, err := s.resolveSourceWithFallback(rctx, p.source, id)
+		if err != nil {
+			return "", proxyStreamInfo{}, false, fmt.Errorf("解析%s直链失败: %w", p.source, err)
+		}
+		return direct, proxyStreamInfo{source: p.source, note: note}, true, nil
+	}
+	return "", proxyStreamInfo{}, false, nil
+}
+
+// sourceLabel 把内部音源 id 换成用户看得懂的名字（提示语里用）。
+func sourceLabel(source string) string {
+	switch source {
+	case "kuwo":
+		return "酷我"
+	case "kugou":
+		return "酷狗"
+	case "netease":
+		return "网易云"
+	}
+	return source
+}
+
+// resolveSourceWithFallback 解析某个音源的直链；如果这首只给客户端提示音/拿不到地址，
+// 就用同曲的其它音源兜底——和播放时 serveOnlineAudio 的换源逻辑保持一致，
+// 这样「能播就能下」，不会出现播放换了源、下载却直接报错。
+func (s *Server) resolveSourceWithFallback(ctx context.Context, source, id string) (string, string, error) {
+	if s.o.Search == nil {
+		return "", "", errors.New("搜索服务未启用")
+	}
+	var (
+		link string
+		err  error
+	)
+	switch source {
+	case "kuwo":
+		link, err = s.o.Search.ResolveKuwo(ctx, id)
+	case "kugou":
+		link, err = s.o.Search.ResolveKugou(ctx, id)
+	case "netease":
+		link, err = s.o.Search.ResolveNetease(ctx, id)
+	default:
+		return "", "", fmt.Errorf("不支持的音源: %s", source)
+	}
+	if err == nil && link != "" {
+		return link, "", nil
+	}
+	fb, ferr := s.o.Search.FallbackStream(ctx, source+":"+id)
+	if ferr != nil || fb.Link == "" {
+		if err != nil {
+			return "", "", err
+		}
+		return "", "", errors.New("没有可用的音频地址")
+	}
+	return fb.Link, "这首在" + sourceLabel(source) + "只给客户端提示音，已改用" + fb.Source + "的版本", nil
 }
 
 // downloadOutcome 是一次单曲落盘的结果，HTTP 与后台队列共用。
@@ -93,6 +192,7 @@ type downloadOutcome struct {
 	Path     string
 	Size     int64
 	Existing bool
+	Note     string // 换源等需要告知用户的说明
 }
 
 // downloadOne 是「解析 → 下载 → 补标签 → 入库」的单一实现。
@@ -105,7 +205,7 @@ func (s *Server) downloadOne(ctx context.Context, req downloadReq) (downloadOutc
 	if kind == "" {
 		kind = "url"
 	}
-	var srcURL string
+	var srcURL, fallbackNote string
 	switch kind {
 	case "kuwo":
 		if !s.o.Cfg.EnableKuwo {
@@ -115,13 +215,14 @@ func (s *Server) downloadOne(ctx context.Context, req downloadReq) (downloadOutc
 		if !ok {
 			return downloadOutcome{}, errors.New("无效的酷我歌曲 ID")
 		}
-		rctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+		rctx, cancel := context.WithTimeout(ctx, 25*time.Second)
 		defer cancel()
-		u, err := s.o.Search.ResolveKuwo(rctx, rid)
+		u, note, err := s.resolveSourceWithFallback(rctx, "kuwo", rid)
 		if err != nil {
 			return downloadOutcome{}, errors.New("解析酷我直链失败: " + err.Error())
 		}
 		srcURL = u
+		fallbackNote = note
 		if req.Source == "" {
 			req.Source = "kuwo"
 		}
@@ -129,6 +230,18 @@ func (s *Server) downloadOne(ctx context.Context, req downloadReq) (downloadOutc
 		srcURL = strings.TrimSpace(req.URL)
 		if srcURL == "" {
 			return downloadOutcome{}, errors.New("缺少下载地址")
+		}
+		// 搜索结果里的 stream 是本机代理地址（/api/kuwo/stream/<rid> 之类），
+		// 不是能直接拉的公网 URL——播放走代理没问题，下载必须先在服务端换成签名直链，
+		// 否则前端只能拿到一个相对路径，下载永远失败。
+		if direct, src, ok, err := s.resolveProxyStream(ctx, srcURL); err != nil {
+			return downloadOutcome{}, err
+		} else if ok {
+			srcURL = direct
+			fallbackNote = src.note
+			if req.Source == "" {
+				req.Source = src.source
+			}
 		}
 	default:
 		return downloadOutcome{}, fmt.Errorf("不支持的下载类型: %s", kind)
@@ -214,7 +327,7 @@ func (s *Server) downloadOne(ctx context.Context, req downloadReq) (downloadOutc
 	if err != nil {
 		return downloadOutcome{Path: path, Size: size}, fmt.Errorf("已下载但入库失败: %w", err)
 	}
-	return downloadOutcome{Entry: entry, Path: path, Size: size}, nil
+	return downloadOutcome{Entry: entry, Path: path, Size: size, Note: fallbackNote}, nil
 }
 
 // findExistingDownload 在曲库里找同标题+同歌手的条目，且文件必须还在。

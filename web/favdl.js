@@ -222,29 +222,59 @@
   }
 
   /* ── 下载到曲库 ───────────────────────────────────── */
+  // 把一条结果/收藏/播放中的曲目折成下载请求。
+  // 关键点：搜索结果和收藏里存的是本机代理流（/api/kuwo/stream/<rid> 之类），
+  // 播放时由服务端现解析签名直链；下载也得把地址原样交给服务端去解析，
+  // 不能要求前端手上有一个能直接拉的公网 URL。
+  function downloadReqOf(ref) {
+    if (!ref) return null;
+    const base = {
+      title: ref.title || '', artist: ref.artist || '', album: ref.album || '',
+      cover: ref.cover || '', duration: ref.duration || 0, source: ref.source || ''
+    };
+    const id = String(ref.id || '');
+    const stream = String(ref.stream || '');
+    let m = id.match(/^kuwo:(.+)$/) || stream.match(/^\/api\/kuwo\/stream\/([^/?#]+)/) || id.match(/^\/api\/kuwo\/stream\/([^/?#]+)/);
+    if (m) {
+      base.kind = 'kuwo';
+      base.rid = m[1];
+      return base;
+    }
+    const proxy = /^\/api\/(kuwo|kugou|netease)\/stream\//;
+    if (proxy.test(stream) || proxy.test(id)) {
+      base.kind = 'url';
+      base.url = proxy.test(stream) ? stream : id;
+      return base;
+    }
+    if (/^https?:\/\//i.test(stream)) {
+      base.kind = 'url';
+      base.url = stream;
+      return base;
+    }
+    return null;
+  }
+
+  MPFav.downloadReqOf = downloadReqOf;
+
   MPFav.download = async function (ref) {
     if (!ref) return;
     if (busy) { B.toast(T('上一个下载还没完成，稍等一下')); return; }
     busy = true;
     B.toast(T('开始下载：') + (ref.title || ref.id) + T('（完成后自动入库）'));
     try {
-      const body = { title: ref.title || '', artist: ref.artist || '', album: ref.album || '', cover: ref.cover || '', duration: ref.duration || 0, source: ref.source || '' };
-      if (ref.id && ref.id.indexOf('kuwo:') === 0) {
-        body.kind = 'kuwo';
-        body.rid = ref.id.slice(5);
-      } else {
-        const abs = absStream(ref);
-        if (!abs || abs.indexOf('http') !== 0) {
-          throw new Error(T('这条结果没有可下载的公网地址；酷我的歌可以直接下载'));
-        }
-        body.kind = 'url';
-        body.url = abs;
-      }
+      const body = downloadReqOf(ref);
+      if (!body) throw new Error(T('这条结果没有可下载的地址（只提供试听或外链）'));
       const res = await B.api('/api/download', { method: 'POST', body: body });
       const entry = res.entry || {};
-      B.toast(res.existing
-        ? T('曲库里已经有了：') + (entry.title || ref.title || '')
-        : T('已下载并入库：') + (entry.title || ref.title || '') + (entry.duration ? ' · ' + B.fmtTime(entry.duration) : ''));
+      // 源只给客户端提示音时，服务端会换源；这种情况要如实告诉用户拿到的是哪个版本。
+      const note = String(res.note || '');
+      if (!res.existing && note.indexOf('已改用') >= 0) {
+        B.toast(note);
+      } else {
+        B.toast(res.existing
+          ? T('曲库里已经有了：') + (entry.title || ref.title || '')
+          : T('已下载并入库：') + (entry.title || ref.title || '') + (entry.duration ? ' · ' + B.fmtTime(entry.duration) : ''));
+      }
       B.reloadLibrary();
     } catch (e) {
       B.toastErr(e);
