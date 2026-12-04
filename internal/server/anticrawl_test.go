@@ -59,6 +59,23 @@ func TestAntiCrawlRequiresGateCookieForRemote(t *testing.T) {
 	}
 }
 
+func TestAuthEntryBypassesGate(t *testing.T) {
+	s := guardTestServer("s3cret")
+	h := s.antiCrawl(guardOKHandler())
+
+	// 登录/注册是建立会话的入口，不能因为还没拿到门禁 Cookie 就被挡在外面。
+	for _, path := range []string{"/api/auth/login", "/api/auth/register"} {
+		req := httptest.NewRequest(http.MethodPost, path, nil)
+		req.RemoteAddr = "203.0.113.13:4567"
+		req.Header.Set("User-Agent", "Mozilla/5.0")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s 应绕过门禁，实际 %d: %s", path, rec.Code, rec.Body.String())
+		}
+	}
+}
+
 func TestAntiCrawlRejectsBotAndScanner(t *testing.T) {
 	s := guardTestServer("")
 	h := s.antiCrawl(guardOKHandler())

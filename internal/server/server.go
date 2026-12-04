@@ -413,6 +413,13 @@ func (s *Server) auth(next http.Handler) http.Handler {
 				})
 				return
 			}
+			// 登录/注册本身就是「建立会话」的入口，此时还没有会话，也不该要求
+			// 访问令牌，否则开启 authToken 后远程永远无法登录。它们仍有同源校验、
+			// 门禁限流（authSpec）和密码校验兜底。
+			if authEntryPath(p) {
+				next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), ctxKeyLocal, local)))
+				return
+			}
 			// 已登录的账号可以写自己的数据（v3.4.0）：收藏、列表、标签、目录。
 			// 但配置、扫描、更新、用户管理等运维接口只有管理员能碰。
 			if me := s.userFrom(r); me != nil {

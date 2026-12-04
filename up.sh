@@ -1,3 +1,4 @@
+gitpush "up"
 ./scripts/build.sh
 ./scripts/package-desktop.sh
 rm -rf /Applications/MPlay.app

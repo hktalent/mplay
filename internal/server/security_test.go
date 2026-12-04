@@ -127,3 +127,23 @@ func TestEntryRedaction(t *testing.T) {
 		t.Fatalf("本机条目应保留完整路径: %+v", out)
 	}
 }
+
+func TestAuthEntryBypassesAccessToken(t *testing.T) {
+	s := testServer(t, "s3cret")
+	// 远程登录/注册还没有会话，不能被「写操作必须带访问令牌」拦住；
+	// 否则开启 authToken 的家庭部署无法从公网登录。
+	for _, path := range []string{"/api/auth/login", "/api/auth/register"} {
+		rec := do(s, http.MethodPost, path, map[string]string{
+			"Origin": "http://example.com",
+		}, "203.0.113.9:5000")
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s 应绕过访问令牌，实际 %d: %s", path, rec.Code, rec.Body.String())
+		}
+	}
+	// 其余远程写接口仍然必须带令牌。
+	if rec := do(s, http.MethodPost, "/api/config", map[string]string{
+		"Origin": "http://example.com",
+	}, "203.0.113.9:5000"); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("配置写仍应要求令牌，实际 %d", rec.Code)
+	}
+}

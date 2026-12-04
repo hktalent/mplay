@@ -14,6 +14,9 @@ EXE=""
 [ "$GOOS" = "windows" ] && EXE=".exe"
 
 mkdir -p "$OUT"
+# 前端合成单包：index.html 只加载 app.bundle.js + style.min.css，
+# 公网/隧道访问时少发 19 个请求。源文件仍按模块保留。
+"$ROOT/scripts/bundle-web.sh"
 echo "[build] $GOOS/$GOARCH  version=$VERSION  -> $OUT/mplay$EXE"
 CGO_ENABLED=0 GOOS="$GOOS" GOARCH="$GOARCH" go build \
   -trimpath \

@@ -2485,6 +2485,10 @@
     this.spectrum = new Spectrum(this);
     this.spectrum.setSlots(mainEl, miniEl);
     this.spectrum.build(style);
+    // 音效链本身有十几个节点和三只分析器，首次建链放在点击播放里做，
+    // 冷启动时会把「按下播放 → 出声」硬生生拖长几百毫秒。页面空闲时先建好，
+    // 第一次播放就只剩媒体请求本身。
+    this.prewarmFX();
     const main = this.spectrum.bars[0];
     const mini = this.spectrum.bars[1] || null;
     this.on('load', function (item) { self.spectrum.reset(item); });
@@ -2493,6 +2497,22 @@
     const stage = global.document && global.document.getElementById('stage');
     if (stage) stage.classList.toggle('viz-sand-on', style === 'sand');
     return { main: main, mini: mini };
+  };
+
+  Player.prototype.prewarmFX = function () {
+    const self = this;
+    if (this.fx || !this.wantFX()) return;
+    const run = function () {
+      if (self.fx) return;
+      // 还没选歌，只要给 canFX 一个同源地址把链路建起来；真正播放时
+      // createMediaElementSource 已经绑定在同一个 <video> 上，直接复用。
+      self.fxActive = self.ensureFX({ url: global.location.origin + '/' });
+    };
+    if (global.requestIdleCallback) {
+      global.requestIdleCallback(run, { timeout: 2500 });
+    } else {
+      global.setTimeout(run, 800);
+    }
   };
 
   Player.prototype.setVizStyle = function (style) {

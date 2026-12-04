@@ -47,15 +47,16 @@ func (s *Server) handleKuwoLink(w http.ResponseWriter, r *http.Request) {
 }
 
 // withDirectLinks 给酷我结果补上临时直链。只在显式 direct=1 时调用：
-// 一次搜索最多补 8 条、并发 4，既能让调用方拿到真实 URL，又不会把一次
-// 普通搜索拖成 30 次外网解析。
+// 一次搜索最多补前 3 条、并发 4。前 3 条正好是用户最可能点的，
+// 直链解析和现有的 warmSearchStreams 预热重合，不会把整次搜索拖成几十次外网解析。
+// 其余结果仍然用稳定的 /api/kuwo/stream 代理地址。
 func (s *Server) withDirectLinks(ctx context.Context, in []music.Result) []music.Result {
 	out := make([]music.Result, len(in))
 	copy(out, in)
 	if s.o.Search == nil {
 		return out
 	}
-	limit := 8
+	limit := 3
 	var wg sync.WaitGroup
 	sem := make(chan struct{}, 4)
 	for i := range out {

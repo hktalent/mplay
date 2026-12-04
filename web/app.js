@@ -849,9 +849,27 @@
 
 
 
+  // 播放态只改现有行的 class，不再整页重绘曲库。
+  // 之前 player.on('load') 直接 renderLibrary()，曲库滚到几百条后每次点播放
+  // 都要重建全部行（封面、按钮、事件、拖拽），点击后自然要卡一下。
+  function paintPlayingRows() {
+    const cur = S.current || {};
+    const mediaId = cur.mediaId ? String(cur.mediaId) : '';
+    const remoteKey = cur.key ? String(cur.key) : '';
+    document.querySelectorAll('.track-row.is-playing').forEach(function (row) {
+      row.classList.remove('is-playing');
+    });
+    document.querySelectorAll('.track-row').forEach(function (row) {
+      const id = row.dataset.id || '';
+      if (!id) return;
+      if ((mediaId && id === mediaId) || (remoteKey && 'remote:' + id === remoteKey)) {
+        row.classList.add('is-playing');
+      }
+    });
+  }
+
   function renderLibrary() {
-    const st = S.lib.stats || {};
-    const scanning = st.scanning;
+    const st = S.lib.stats || {};    const scanning = st.scanning;
     const pending = typeof st.pending === 'number'
       ? st.pending
       : Math.max(0, (st.audio || 0) - (st.withLyric || 0) - (st.noLyric || 0));
@@ -1583,6 +1601,14 @@
     if (WAVE.loading) return;
     const abs = new URL(url, location.href);
     if (abs.origin !== location.origin) return;
+    // 在线歌曲不做前端整首解码：波形只是装饰，为此再 fetch 一遍整首音频
+    // 会和正在播放的 Range 流抢带宽、抢解码线程，点击后的卡顿主要来自这里。
+    // 本地曲库仍然照常画波形；在线曲目直接留空进度条。
+    if (S.current && S.current.source === 'remote') {
+      WAVE.peaks = null;
+      paintSeekWave();
+      return;
+    }
     WAVE.loading = true;
     WAVE.url = url;
     try {
@@ -1665,6 +1691,18 @@
     S.current = item;
     S.blockedShown = false;
 
+    // 先把媒体请求发出去，再做标题/封面/收藏状态这些界面工作。
+    // 这两步顺序反过来时，封面解码、收藏面板刷新会先占住主线程，
+    // 用户听到的「点了没反应」其实是音频要到这些工作之后才开始请求。
+    if (!(opts && opts.handoff)) {
+      player.load(item, true);
+      setTimeout(loadSeekWave, 300);
+    } else {
+      player.item = item;
+      player.isVideo = item.kind === 'video';
+      setTimeout(loadSeekWave, 300);
+    }
+
     const stage = $('stage');
     stage.classList.toggle('is-video', item.kind === 'video');
     stage.classList.toggle('is-audio', item.kind !== 'video');
@@ -1678,16 +1716,6 @@
     renderArtCover(item);
     $('art-glow').style.backgroundImage = item.cover ? 'url("' + item.cover.replace(/"/g, '%22') + '")' : '';
 
-    // opts.handoff：无缝播放模块已经把下一首提升成主元素并在播了，
-    // 这里只同步状态，不要再 load 一次（否则会从 0 秒重头放，衔接处听得出断裂）。
-    if (!(opts && opts.handoff)) {
-      player.load(item, true);
-      setTimeout(loadSeekWave, 300);
-    } else {
-      player.item = item;
-      player.isVideo = item.kind === 'video';
-      setTimeout(loadSeekWave, 300);
-    }
     player.setVolume(player._volume);
     player.setRate(player._rate);
     applyAudioSettings();
@@ -2347,7 +2375,7 @@
           ? Promise.resolve({ items: [], total: 0 })
           : api('/api/library?q=' + encodeURIComponent(q) + '&limit=24')
             .catch(function () { return { items: [], total: 0 }; });
-        const data = await api('/api/search?q=' + encodeURIComponent(q) + '&page=' + page + '&pageSize=20')
+        const data = await api('/api/search?q=' + encodeURIComponent(q) + '&page=' + page + '&pageSize=20&direct=1')
           .catch(function (e) { return { query: q, results: [], total: 0, page: page, pageSize: 20, totalPages: 1, errors: [e.message || '在线音源不可用'] }; });
         const lib = await libP;
         lastSearchSnapshot = { q: q, page: page, mode: 'song', data: data, lib: lib };
@@ -2743,6 +2771,31 @@
     pager.appendChild(info);
   }
 
+  // 搜索结果刚出来时，后台把前几首的直链解析先做掉。
+  // 在线源第一次播放的等待几乎都花在「解析直链 + 探测可用性」上，
+  // 这段 HEAD 只走解析、不下载音频，用户真点播放时直接命中解析缓存。
+  let warmStreamTimer = 0;
+  function warmSearchStreams(list) {
+    clearTimeout(warmStreamTimer);
+    const urls = [];
+    (list || []).forEach(function (r) {
+      if (urls.length >= 3) return;
+      // 已经有 CDN 直链的歌不用再走隧道预热；把名额留给没有直链的结果。
+      if (r && r.stream && !r.direct && urls.indexOf(r.stream) < 0) urls.push(r.stream);
+    });
+    if (!urls.length) return;
+    warmStreamTimer = setTimeout(function () {
+      if (document.hidden) return;
+      urls.forEach(function (url, i) {
+        setTimeout(function () {
+          // 用 1 字节 Range GET 而不是 HEAD：各家 CDN 对 HEAD 的支持不一致，
+          // HEAD 被中断时解析缓存还没写回，预热就白做了。
+          fetch(url, { headers: { Range: 'bytes=0-0' }, cache: 'no-store' }).catch(function () {});
+        }, i * 180);
+      });
+    }, 900);
+  }
+
   function renderSongSearch(data, lib, page) {
     const box = $('search-results');
     box.innerHTML = '';
@@ -2781,6 +2834,19 @@
       return;
     }
 
+    // 用户点前 3 条的概率最高，提前和酷我 CDN 建连，省掉点击后的 DNS/TLS。
+    const seenOrigin = new Set();
+    results.forEach(function (r) {
+      if (!r.direct || seenOrigin.size >= 3) return;
+      let origin = '';
+      try { origin = new URL(r.direct).origin; } catch (_) { return; }
+      if (seenOrigin.has(origin)) return;
+      seenOrigin.add(origin);
+      const pre = document.createElement('link');
+      pre.rel = 'preconnect';
+      pre.href = origin;
+      document.head.appendChild(pre);
+    });
     results.forEach(function (r) { grid.appendChild(songCard(r)); });
     const sec = document.createElement('div');
     sec.className = 'result-section';
@@ -2788,6 +2854,7 @@
     sec.appendChild(grid);
     box.appendChild(sec);
     renderSearchPager(data, page);
+    warmSearchStreams(results);
   }
 
   function openPlayerForResult(r) {
@@ -2808,7 +2875,10 @@
       rawStream: r.stream,
       page: r.page || '',
       kind: 'audio',
-      url: r.stream,
+      // 酷我 CDN 直链是 HTTPS、支持 Range，而且用户到 CDN 通常比绕回家里的
+      // 隧道快一个数量级；前 3 条由搜索接口附带，失败时播放器会自动回退代理。
+      url: r.direct || r.stream,
+      fallbackUrl: r.direct ? r.stream : '',
       title: r.title || '',
       artist: r.artist || '',
       album: r.album || '',
@@ -2821,7 +2891,8 @@
     const queue = (window.__lastSongResults || []).length
       ? (window.__lastSongResults || []).map(function (x) {
         return {
-          key: 'remote:' + (x.key || x.stream), kind: 'audio', url: x.stream,
+          key: 'remote:' + (x.key || x.stream), kind: 'audio', url: x.direct || x.stream,
+          fallbackUrl: x.direct ? x.stream : '', rawStream: x.stream,
           title: x.title, artist: x.artist, album: x.album, duration: x.duration,
           cover: x.cover, preview: x.preview, note: x.sourceName || x.source, source: 'remote'
         };
@@ -4854,6 +4925,18 @@
         if (at > 0.2) setTimeout(function () { player.seekTo(at); }, 400);
         return;
       }
+      // 酷我 CDN 直链过期或被源站拒绝：立刻退回本站 /api/kuwo/stream 代理，
+      // 比重新搜一次换源快，也不会把「直链失效」误报成播放失败。
+      if (cur && cur.fallbackUrl && !cur.fallbackTried) {
+        const at = (player.el && player.el.currentTime) || 0;
+        const next = Object.assign({}, cur, { url: cur.fallbackUrl, fallbackUrl: '', fallbackTried: true });
+        if (S.queue && S.queue[S.qi] && S.queue[S.qi].key === cur.key) S.queue[S.qi] = next;
+        S.current = next;
+        toast(T('直链失效，已切回本站代理'));
+        player.load(next, true);
+        if (at > 0.2) setTimeout(function () { player.seekTo(at); }, 400);
+        return;
+      }
       function showPlayError(text) {
         const box = $('stage-msg');
         box.innerHTML = '<span>' + esc(text || T('播放失败')) + '</span>';
@@ -4896,7 +4979,7 @@
       $('art-title').textContent = item.title || '';
       $('art-artist').textContent = [item.artist, item.album].filter(Boolean).join(' · ');
       renderMini();
-      renderLibrary();
+      paintPlayingRows();
     });
 
     window.addEventListener('pagehide', function () { saveSession(true); chatUnload(); });
@@ -5149,3 +5232,16 @@
     init();
   }
 })();
+
+/* 公网/隧道首次加载后，用 Service Worker 缓存应用壳；
+   后续打开不再每次都等首页 HTML 走隧道。 */
+if ('serviceWorker' in navigator) {
+  (function reg(n) {
+    navigator.serviceWorker.register('/sw.js', { updateViaCache: 'none' })
+      .then(function (r) { try { r.update(); } catch (_) {} })
+      .catch(function () {
+        // 隧道刚重启时可能短暂 502，退避重试几次。
+        if (n < 3) setTimeout(function () { reg(n + 1); }, 2000 * (n + 1));
+      });
+  })(0);
+}

@@ -152,8 +152,12 @@ func exemptFromBotUA(p string) bool {
 		strings.HasPrefix(p, "/api/peer/")
 }
 
+func authEntryPath(p string) bool {
+	return p == "/api/auth/login" || p == "/api/auth/register"
+}
+
 func protectedByGate(p string) bool {
-	if p == "/api/health" || p == "/api/version" || p == "/robots.txt" {
+	if p == "/api/health" || p == "/api/version" || p == "/robots.txt" || authEntryPath(p) {
 		return false
 	}
 	if strings.HasPrefix(p, "/api/peer/") || strings.HasPrefix(p, "/rest/") || strings.HasPrefix(p, "/dlna/") ||
