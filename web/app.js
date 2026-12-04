@@ -413,6 +413,11 @@
   /* ── 路由与视图 ───────────────────────────────────── */
   const VIEWS = ['discover', 'library', 'playlists', 'playlist', 'favorites', 'search', 'player', 'settings'];
 
+  // 从播放页按路径/返回键回搜索时，用离开前的快照原地恢复，
+  // 不再重新打接口 —— 否则同样的查询会换一批结果，观感就是「页面刷新了」。
+  let lastSearchSnapshot = null;
+  let restoreSearchOnRoute = false;
+
   /* v2.2.6：记住「从哪来的」，播放页顶部显示多级路径并可一键返回。 */
   function captureOrigin() {
     const r = parseHash();
@@ -423,9 +428,11 @@
     }
     if (S.view === 'favorites') return { view: 'favorites', label: T('收藏') };
     if (S.view === 'search') {
+      const sv = $('search-results');
       return {
         view: 'search', label: T('搜索'),
-        q: S.lastQuery || ($('q') && $('q').value) || '', mode: S.searchMode
+        q: S.lastQuery || ($('q') && $('q').value) || '', mode: S.searchMode,
+        scroll: sv ? sv.scrollTop : 0
       };
     }
     if (S.view === 'playlists') return { view: 'playlists', label: T('列表') };
@@ -443,7 +450,11 @@
     const o = S.origin;
     if (!o || o.view === 'player') { go('library'); return; }
     if (o.view === 'playlist' && o.id) { go('playlist', { id: o.id }); return; }
-    if (o.view === 'search' && o.q) { go('search', { q: o.q, mode: o.mode || 'song' }); return; }
+    if (o.view === 'search' && o.q) {
+      restoreSearchOnRoute = true;
+      go('search', { q: o.q, mode: o.mode || 'song' });
+      return;
+    }
     go(o.view);
   }
 
@@ -472,8 +483,11 @@
       });
     } else if (o.view === 'favorites' || o.view === 'search') {
       sep(); addLink(o.label, function () {
-        if (o.view === 'search' && o.q) go('search', { q: o.q, mode: o.mode || 'song' });
-        else go(o.view);
+        if (o.view === 'search' && o.q) {
+          // 走快照恢复，别重新搜一遍。
+          restoreSearchOnRoute = true;
+          go('search', { q: o.q, mode: o.mode || 'song' });
+        } else go(o.view);
       });
     }
     sep();
@@ -578,10 +592,24 @@
   window.addEventListener('hashchange', function () {
     const r = parseHash();
     if (r.view === 'search' && r.params.get('q')) {
-      $('q').value = r.params.get('q');
-      S.searchMode = r.params.get('mode') === 'lyric' ? 'lyric' : 'song';
+      const q = r.params.get('q');
+      const mode = r.params.get('mode') === 'lyric' ? 'lyric' : 'song';
+      $('q').value = q;
+      S.searchMode = mode;
       syncSegmented();
-      runSearch(r.params.get('q'));
+      const snap = lastSearchSnapshot;
+      if (restoreSearchOnRoute && snap && snap.q === q && snap.mode === mode) {
+        restoreSearchOnRoute = false;
+        S.lastQuery = q;
+        S.searchPage = snap.page;
+        if (mode === 'lyric') renderLyricSearch(snap.data);
+        else renderSongSearch(snap.data, snap.lib, snap.page);
+        const sv = $('search-results');
+        if (sv && snap.scroll) requestAnimationFrame(function () { sv.scrollTop = snap.scroll; });
+      } else {
+        restoreSearchOnRoute = false;
+        runSearch(q);
+      }
     }
     if (r.view === 'player' && r.params.get('play')) deepPlay(r.params);
     show(r.view, { keepScroll: true });
@@ -2151,6 +2179,7 @@
     try {
       if (S.searchMode === 'lyric') {
         const data = await api('/api/search/lyrics?q=' + encodeURIComponent(q));
+        lastSearchSnapshot = { q: q, page: page, mode: 'lyric', data: data, lib: null };
         renderLyricSearch(data);
         hideSearchPager();
       } else {
@@ -2163,6 +2192,7 @@
         const data = await api('/api/search?q=' + encodeURIComponent(q) + '&page=' + page + '&pageSize=20')
           .catch(function (e) { return { query: q, results: [], total: 0, page: page, pageSize: 20, totalPages: 1, errors: [e.message || '在线音源不可用'] }; });
         const lib = await libP;
+        lastSearchSnapshot = { q: q, page: page, mode: 'song', data: data, lib: lib };
         renderSongSearch(data, lib, page);
       }
     } catch (e) {
