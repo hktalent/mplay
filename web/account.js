@@ -271,6 +271,9 @@
         '<div class="mp-row"><input class="mp-in" id="mp-newpass" type="password" placeholder="' +
         t('设置新密码（至少 6 位）', 'New password (min 6)') + '">' +
         '<button class="mp-btn ghost" id="mp-passset">' + t('改密码', 'Change') + '</button></div>' +
+        '<div class="mp-row"><input class="mp-in" id="mp-sonic" type="password" placeholder="' +
+        t('Subsonic 专用密码（客户端用，≥4 位）', 'Subsonic app password (min 4)') + '">' +
+        '<button class="mp-btn ghost" id="mp-sonicset">' + t('设定', 'Set') + '</button></div>' +
         '<div class="mp-row"><button class="mp-btn ghost" id="mp-logout">' + t('退出登录', 'Sign out') + '</button></div>' +
         (me.admin ? '<div class="mp-row"><button class="mp-btn ghost" id="mp-users">' + t('管理账号', 'Manage accounts') + '</button></div>' : '') +
         '</div>';
@@ -313,6 +316,19 @@
             closePanel();
             toast(d.note || t('密码已更新', 'Password updated'));
             if (d.relogin) { status.user = null; me = null; renderFab(); gate('login'); }
+          })
+          .catch(function (e) { toast(e.message, true); });
+      };
+    }
+    if (bd.querySelector('#mp-sonicset')) {
+      bd.querySelector('#mp-sonicset').onclick = function () {
+        var v = bd.querySelector('#mp-sonic').value;
+        api('/api/auth/subsonic', { method: 'POST', body: { password: v } })
+          .then(function (d) {
+            toast(d.hasPassword
+              ? t('Subsonic 密码已设定，客户端里用同一用户名 + 这把密码', 'Subsonic password set')
+              : t('Subsonic 密码已清除', 'Subsonic password cleared'));
+            bd.querySelector('#mp-sonic').value = '';
           })
           .catch(function (e) { toast(e.message, true); });
       };

@@ -14,9 +14,14 @@ package server
 //   br     = 目标码率 kbps（默认 192，范围 32–320）
 //   ss     = 起始秒（客户端拖动进度条时从中间开始转，不必从 0 转起）
 //
-// 输出是流式的：不落盘、不缓存，客户端断开就杀掉 ffmpeg 进程。
-// 因此转码流不支持 Range（HTTP 语义上没法 seek 一条实时管道），
-// 需要拖动时由客户端带新的 ss 重新请求。
+// v3.4.2 加了「落盘缓存」：
+//   - 缓存键 = 曲目 id + 源文件 size/mtime + format + br，分片落到
+//     <cache>/transcode/ 下，命中后走 http.ServeContent，**支持 Range**；
+//   - 首次请求仍然是「边转边播」：ffmpeg 的输出同时写客户端和临时文件，
+//     转完原子改名，所以第一次播放的延迟没有变差；
+//   - 总量到上限（默认 2GB）按最久未访问淘汰，删的是文件不是用户数据；
+//   - 带 ss 的请求（拖动进度条）不进缓存：那是「从中间开始的一段」，
+//     缓存起来既占地方又几乎不会重放。
 
 import (
 	"context"
@@ -25,6 +30,8 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -114,6 +121,26 @@ func (s *Server) serveTranscode(w http.ResponseWriter, r *http.Request, e media.
 		return
 	}
 
+	// 缓存命中：直接 ServeContent，Range / If-Range / HEAD 全部由标准库处理。
+	// ss > 0 是「从中间开始的一段」，不进缓存也不查缓存。
+	var cachePath string
+	if ss <= 0 && s.o.Lib != nil {
+		cachePath = s.transcodeCachePath(e, format, br)
+		if f, err := os.Open(cachePath); err == nil {
+			defer f.Close()
+			if st, err := f.Stat(); err == nil && st.Size() > 0 {
+				w.Header().Set("Content-Type", ctype)
+				w.Header().Set("Cache-Control", "public, max-age=604800")
+				w.Header().Set("X-MPlay-Transcode", format+"/"+strconv.Itoa(br))
+				w.Header().Set("X-MPlay-Cache", "hit")
+				// modtime 用零值：缓存文件的时间戳对客户端没有意义，
+				// 但文件名里已经带了源文件 size+mtime，源文件变了就是另一个键。
+				http.ServeContent(w, r, filepath.Base(cachePath), time.Time{}, f)
+				return
+			}
+		}
+	}
+
 	select {
 	case transcodeSlots <- struct{}{}:
 		defer func() { <-transcodeSlots }()
@@ -147,13 +174,127 @@ func (s *Server) serveTranscode(w http.ResponseWriter, r *http.Request, e media.
 	}()
 
 	w.Header().Set("Content-Type", ctype)
-	w.Header().Set("Cache-Control", "no-store")
+	if cachePath != "" {
+		w.Header().Set("Cache-Control", "public, max-age=604800")
+		w.Header().Set("X-MPlay-Cache", "miss")
+	} else {
+		w.Header().Set("Cache-Control", "no-store")
+	}
 	w.Header().Set("X-MPlay-Transcode", format+"/"+strconv.Itoa(br))
 	w.Header().Set("Access-Control-Allow-Origin", "*")
 	w.WriteHeader(http.StatusOK)
+
 	// 客户端一断开，r.Context() 被取消，CommandContext 会杀掉 ffmpeg；
 	// 这里只需要把 stdout 抄完。
-	_, _ = io.Copy(w, stdout)
+	if cachePath == "" {
+		_, _ = io.Copy(w, stdout)
+		return
+	}
+	// 边播边缓存：先写同目录临时文件，转完再原子改名，中途失败不会留半个
+	// 能被当成「缓存命中」的坏文件。
+	tmp := cachePath + ".part" + strconv.FormatInt(time.Now().UnixNano(), 36)
+	f, ferr := os.Create(tmp)
+	if ferr != nil {
+		_, _ = io.Copy(w, stdout) // 缓存目录不可写：退化成纯流式，不影响播放
+		return
+	}
+	if _, err := io.Copy(io.MultiWriter(w, f), stdout); err == nil {
+		if err := f.Close(); err == nil {
+			if os.Rename(tmp, cachePath) == nil {
+				s.evictTranscodeCache()
+				return
+			}
+		}
+	}
+	_ = f.Close()
+	_ = os.Remove(tmp)
+}
+
+// transcodeCachePath 生成缓存分片路径：
+//
+//	<cache>/transcode/<id>_<size>_<mtime>.<format>.<br>k.<target>
+//
+// 把源文件 size + mtime 编进文件名，是「标签被改写/文件被换掉就自动失效」的
+// 最省事做法——不用维护一份索引，也不用担心元数据跟音频对不上。
+func (s *Server) transcodeCachePath(e media.Entry, format string, br int) string {
+	dir := filepath.Join(s.o.Lib.CacheDir(), "transcode")
+	_ = os.MkdirAll(dir, 0o755)
+	size, mtime := int64(0), int64(0)
+	if st, err := os.Stat(e.Path); err == nil {
+		size, mtime = st.Size(), st.ModTime().Unix()
+	}
+	ext := map[string]string{"mp3": "mp3", "aac": "aac", "m4a": "aac", "opus": "opus", "ogg": "ogg"}[format]
+	if ext == "" {
+		ext = "bin"
+	}
+	name := e.ID + "_" + strconv.FormatInt(size, 10) + "_" + strconv.FormatInt(mtime, 10) +
+		"." + format + "." + strconv.Itoa(br) + "k." + ext
+	return filepath.Join(dir, name)
+}
+
+// transcodeCacheLimit 是落盘缓存的总量上限（字节）。
+var transcodeCacheLimit int64 = 2 << 30
+
+// evictTranscodeCache 按「最久未访问」把总量压回上限之内。
+// 只删 transcode 目录下自己生成的文件；删失败就跳过（下次再试），
+// 缓存永远不应该把播放搞崩。
+func (s *Server) evictTranscodeCache() {
+	dir := filepath.Join(s.o.Lib.CacheDir(), "transcode")
+	ents, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	type item struct {
+		path string
+		size int64
+		mod  time.Time
+	}
+	items := make([]item, 0, len(ents))
+	var total int64
+	for _, de := range ents {
+		if de.IsDir() || strings.HasSuffix(de.Name(), ".part") || strings.Contains(de.Name(), ".part") {
+			continue
+		}
+		info, err := de.Info()
+		if err != nil {
+			continue
+		}
+		items = append(items, item{filepath.Join(dir, de.Name()), info.Size(), info.ModTime()})
+		total += info.Size()
+	}
+	if total <= transcodeCacheLimit {
+		return
+	}
+	sort.Slice(items, func(i, j int) bool { return items[i].mod.Before(items[j].mod) })
+	for _, it := range items {
+		if total <= transcodeCacheLimit {
+			return
+		}
+		if err := os.Remove(it.path); err == nil {
+			total -= it.size
+		}
+	}
+}
+
+// transcodeCacheStats 给 /api/transcode/status 用。
+func (s *Server) transcodeCacheStats() (files int, bytes int64) {
+	if s.o.Lib == nil {
+		return 0, 0
+	}
+	ents, err := os.ReadDir(filepath.Join(s.o.Lib.CacheDir(), "transcode"))
+	if err != nil {
+		return 0, 0
+	}
+	for _, de := range ents {
+		if de.IsDir() || strings.Contains(de.Name(), ".part") {
+			continue
+		}
+		if info, err := de.Info(); err == nil {
+			files++
+			bytes += info.Size()
+		}
+	}
+	return files, bytes
 }
 
 // handleTranscode 是本机网页/App 用的入口：
@@ -180,12 +321,17 @@ func (s *Server) handleTranscode(w http.ResponseWriter, r *http.Request) {
 // 给「转码播放」这个按钮。
 func (s *Server) handleTranscodeStatus(w http.ResponseWriter, r *http.Request) {
 	bin := detectFFmpeg()
+	files, bytes := s.transcodeCacheStats()
 	writeJSON(w, http.StatusOK, map[string]any{
-		"available": bin != "",
-		"path":      bin,
-		"formats":   []string{"mp3", "aac", "opus"},
-		"live":      transcodeLive.Load(),
-		"maxLive":   4,
+		"available":  bin != "",
+		"path":       bin,
+		"formats":    []string{"mp3", "aac", "opus"},
+		"live":       transcodeLive.Load(),
+		"maxLive":    4,
+		"cacheFiles": files,
+		"cacheBytes": bytes,
+		"cacheLimit": transcodeCacheLimit,
+		"range":      true,
 	})
 }
 

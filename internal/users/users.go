@@ -62,6 +62,9 @@ type User struct {
 	Created  int64    `json:"createdAt"`
 	LastSeen int64    `json:"lastLogin,omitempty"`
 	Disabled bool     `json:"disabled,omitempty"`
+	// Sonic 是 Subsonic 专用密码的 AES-GCM 密文（v3.4.2），空表示未设置。
+	// 它和 Hash 是两把锁：这把只用来满足 Subsonic 客户端的 t+s 认证。
+	Sonic string `json:"sonic,omitempty"`
 }
 
 // Session 是一次登录。

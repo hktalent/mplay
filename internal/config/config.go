@@ -102,6 +102,11 @@ type Config struct {
 	// mplay-downloads，保证下载完的歌下一次扫描就在曲库里。
 	DownloadDir string `json:"downloadDir,omitempty"`
 
+	// DLNA 打开后 mplay 在局域网里作为 UPnP/DLNA 媒体服务器被电视/音箱发现（v3.4.2）。
+	// 只是「被浏览与被拉流」，不涉及写文件，关掉就完全不监听 1900 组播。
+	DLNA     bool   `json:"dlna"`
+	DLNAName string `json:"dlnaName,omitempty"`
+
 	// Share 是 v1.8.0 留下的兼容字段。v2.2.8 起「在线共享」固定开启：
 	// 同一令牌下的实例总能看到/点播本机曲库与导入列表，不再提供关闭开关。
 	// 字段保留只为读写旧配置不报错，运行时恒为 true。
@@ -138,6 +143,9 @@ func Default() *Config {
 		// 远端歌词拉到后写一份同名 .lrc（只在不存在的歌词文件上写，绝不覆盖）。
 		// 文件不会被写坏；想保持目录干净可以关掉。
 		WriteSidecar: true,
+		// DLNA 默认开：这是「手机/电脑里的歌能直接在电视/音箱上放」的入口，
+		// 关掉也不会少什么，开着只是多监听一个组播端口。
+		DLNA: true,
 		// 默认就共享：装两台以上的人不用再想「要不要开」，歌词/歌名本来就
 		// 是朋友之间互相看的东西；不乐意在设置里关掉即可。
 		Share: true,

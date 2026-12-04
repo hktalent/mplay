@@ -68,6 +68,15 @@ func (e *sx) add(kids ...*sx) *sx {
 	return e
 }
 
+// subArrayKids 是「规范里永远是数组」的子元素名。
+// Subsonic 的 JSON 形态里 song/album/playlist 这批即使只有一条也是数组，
+// 客户端大多直接当数组遍历，给成对象会直接报错或显示空白。
+var subArrayKids = map[string]bool{
+	"song": true, "album": true, "playlist": true, "index": true,
+	"entry": true, "genre": true, "shortcut": true, "video": true,
+	"artist": false, // getArtist 返回的是单个对象，不能一律套数组
+}
+
 // toJSON 把元素转成 Subsonic JSON 的形状：属性变成对象字段，子元素按名字嵌套
 // （同名子元素合成数组）。
 func (e *sx) toJSON() map[string]any {
@@ -78,7 +87,9 @@ func (e *sx) toJSON() map[string]any {
 	if e.text != "" {
 		m["value"] = e.text
 	}
+	kidNames := make(map[string]bool, len(e.kids))
 	for _, k := range e.kids {
+		kidNames[k.name] = true
 		v := k.toJSON()
 		if old, ok := m[k.name]; ok {
 			switch list := old.(type) {
@@ -89,6 +100,15 @@ func (e *sx) toJSON() map[string]any {
 			}
 		} else {
 			m[k.name] = v
+		}
+	}
+	// 规范里的「数组元素」即使只有一条也要输出成数组：客户端普遍直接遍历。
+	for name, v := range m {
+		if !subArrayKids[name] || !kidNames[name] {
+			continue
+		}
+		if _, isList := v.([]any); !isList {
+			m[name] = []any{v}
 		}
 	}
 	return m
@@ -158,7 +178,7 @@ func writeSub(w http.ResponseWriter, r *http.Request, payload *sx, code int, msg
 }
 
 // s2Version 由 main 的 version 变量在启动时注入（避免两处版本号漂移）。
-var s2Version = "3.4.1"
+var s2Version = "3.4.2"
 
 // SetSubsonicVersion 供 main 注入真实版本号。
 func SetSubsonicVersion(v string) { s2Version = v }
@@ -192,8 +212,17 @@ func (s *Server) subAuth(r *http.Request) subAuthInfo {
 	if name == "" {
 		return subAuthInfo{Code: 10, Message: "缺少参数 u（用户名）"}
 	}
-	if q.Get("t") != "" {
-		return subAuthInfo{Code: 40, Message: "mplay 只保存密码的不可逆哈希，无法校验 t+s 令牌；请在客户端改用明文密码（或先登录网页端）"}
+	// t+s 令牌认证（v3.4.2）：只对「设过 Subsonic 专用密码」的账号可用。
+	// 主密码仍然是 pbkdf2 单向哈希，算不出 md5(password+salt)，这是设计上的隔离。
+	if tok := strings.TrimSpace(q.Get("t")); tok != "" {
+		salt := strings.TrimSpace(q.Get("s"))
+		if salt == "" {
+			return subAuthInfo{Code: 10, Message: "有 t（令牌）就必须带 s（盐）"}
+		}
+		if u, ok := s.users.VerifyToken(name, tok, salt); ok {
+			return subAuthInfo{OK: true, UID: u.ID, Name: u.Name}
+		}
+		return subAuthInfo{Code: 40, Message: "令牌不对：这个账号还没设 Subsonic 密码，或密码与令牌不匹配（在网页端「账号 → Subsonic 密码」里设置）"}
 	}
 	if strings.HasPrefix(pass, "enc:") {
 		raw, err := hex.DecodeString(strings.TrimPrefix(pass, "enc:"))
@@ -444,14 +473,34 @@ func (s *Server) handleSubsonic(w http.ResponseWriter, r *http.Request) {
 		writeSub(w, r, nil, 0, "")
 
 	case "getPlayQueue":
-		// 客户端会拿它做「续播」；mplay 的续播在 /api/me/progress，这里给空队列，
-		// 客户端就不会卡在加载中。
-		writeSub(w, r, el("playQueue").a("current", "").a("position", 0), 0, "")
+		s.subGetPlayQueue(w, r, auth)
 
-	case "savePlayQueue", "updatePlaylist", "createPlaylist", "deletePlaylist",
-		"star", "unstar", "setRating", "updateShare", "createShare", "deleteShare",
+	// v3.4.2：写操作。mplay 从「只读兼容层」变成「能改数据的兼容层」。
+	case "savePlayQueue":
+		s.subSavePlayQueue(w, r, auth)
+
+	case "star":
+		s.subStar(w, r, auth, true)
+
+	case "unstar":
+		s.subStar(w, r, auth, false)
+
+	case "setRating":
+		s.subSetRating(w, r, auth)
+
+	case "createPlaylist":
+		s.subCreatePlaylist(w, r, auth)
+
+	case "updatePlaylist":
+		s.subUpdatePlaylist(w, r, auth)
+
+	case "deletePlaylist":
+		s.subDeletePlaylist(w, r, auth)
+
+	// 仍然不做的：分享链接、建用户/改密码（账号体系走网页端）、点唱机。
+	case "updateShare", "createShare", "deleteShare",
 		"createUser", "updateUser", "deleteUser", "changePassword", "jukeboxControl":
-		writeSub(w, r, nil, 50, "mplay 的兼容层是只读的：改数据请用网页端的库管理面板")
+		writeSub(w, r, nil, 50, "mplay 不做这个动作：分享/建账号/点唱机请在网页端操作（标星、评分、列表、续播已支持）")
 
 	default:
 		writeSub(w, r, nil, 70, "mplay 没有实现这个方法："+method)

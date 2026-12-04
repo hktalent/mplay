@@ -90,6 +90,32 @@ func (s *Server) scrapeOne(ctx context.Context, e media.Entry, mode string, appl
 	if strings.TrimSpace(album2) == "" {
 		album2 = e.Album
 	}
+	// 先写文件标签，再写索引：只写索引的话，文件 mtime 一变、重扫一遍
+	// 刮削结果就全退回去了。写文件失败（M4A/MP4、只读介质、权限不足）
+	// 不算失败，退回「只写索引」，并在 note 里说清楚。
+	fileWrote := false
+	writeErr := error(nil)
+	if patch := scrapePatch(title2, artist2, album2, c.Year); !patch.Empty() {
+		if err := media.ApplyTagPatch(e.Path, e.Ext, patch); err == nil {
+			fileWrote = true
+			// 以文件里的实际值为准（写入层可能做了截断/规范化）。
+			t := media.ReadTags(e.Path, e.Ext)
+			if v := strings.TrimSpace(t.Title); v != "" {
+				title2 = v
+			}
+			if v := strings.TrimSpace(t.Artist); v != "" {
+				artist2 = v
+			}
+			if v := strings.TrimSpace(t.Album); v != "" {
+				album2 = v
+			}
+			if v := strings.TrimSpace(t.Year); v != "" {
+				c.Year = v
+			}
+		} else {
+			writeErr = err
+		}
+	}
 	if s.o.Lib.UpdateMetaYear(e.ID, title2, artist2, album2, c.Year, "scrape") {
 		res.Note = "已写入：" + title2 + " · " + artist2
 		if album2 != "" {
@@ -98,8 +124,34 @@ func (s *Server) scrapeOne(ctx context.Context, e media.Entry, mode string, appl
 		if c.Year != "" {
 			res.Note += "（" + c.Year + "）"
 		}
+		if fileWrote {
+			res.Note += " · 已写进文件标签"
+		} else if writeErr != nil {
+			res.Note += " · 仅写曲库（" + writeErr.Error() + "）"
+		}
 	}
 	return res, nil
+}
+
+// scrapePatch 组一次标签补丁：只带「确实有值」的字段，空值绝不清空已有内容。
+func scrapePatch(title, artist, album, year string) media.TagPatch {
+	var p media.TagPatch
+	if v := strings.TrimSpace(title); v != "" {
+		p.Title = &v
+	}
+	if v := strings.TrimSpace(artist); v != "" {
+		p.Artist = &v
+	}
+	if v := strings.TrimSpace(album); v != "" {
+		p.Album = &v
+	}
+	if v := strings.TrimSpace(year); v != "" {
+		if len(v) > 4 {
+			v = v[:4]
+		}
+		p.Year = &v
+	}
+	return p
 }
 
 func (s *Server) handleScrapeTrack(w http.ResponseWriter, r *http.Request) {

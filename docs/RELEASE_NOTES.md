@@ -1,3 +1,16 @@
+## v3.4.2 · 刮削写回文件标签 + Subsonic 写操作/令牌认证 + 转码落盘缓存 + DLNA 投送
+
+这一版是「把上一版只做了一半的四件事做完整」：刮削只写索引、Subsonic 只能读、转码每次重转、手机里的歌投不到电视。
+
+- **刮削写回文件标签**（`internal/server/scrape.go`）：点「用这条」不再只改曲库索引——先 `media.ApplyTagPatch` 写进 MP3/FLAC 的 title/artist/album/year，再从文件重读一遍元数据回填索引，所以文件 mtime 变了、重新扫描也不会退回文件名。M4A/MP4 这类不支持写标签的格式自动退回「仅写曲库」，并在提示里说明原因（`· 已写进文件标签` / `· 仅写曲库（…）`）。空值绝不写，避免 MusicBrainz 没专辑就把已有专辑清掉。
+- **OpenSubsonic 写操作**（`internal/server/subsonic_write.go`）：`star` / `unstar`（与网页端 ❤️ 同一份数据）、`setRating`（1–5，0 取消，新 `ratings.json`）、`createPlaylist` / `updatePlaylist`（改名、按索引删、追加）/ `deletePlaylist`、`savePlayQueue` / `getPlayQueue`（每账号一份，整份覆盖）。写操作一律落在当前账号的 owner 上，列表不是自己的直接 code 50；`id`/`albumId`/`artistId` 统一折算成可见曲目，专辑和歌手会展开成整张。仍返回 code 50 的只剩分享链接、建账号/改密码、点唱机。
+- **Subsonic 令牌认证（t+s）落地**：主密码还是 pbkdf2 单向哈希、算不出 `md5(password+salt)`，所以给每个账号配一把「Subsonic 专用密码」，AES-256-GCM 加密后存进 `users.json`，密钥是缓存目录下独立的 `subsonic.key`（0600）。`POST /api/auth/subsonic` 设定/清除（空串 = 清除），账号面板里有输入框。带 `t`+`s` 的请求现在能过；帐号没设过这把密码时仍给 code 40 并说明去哪里设。
+- **Subsonic JSON 形态修正**：`song`/`album`/`playlist`/`index`/`entry` 这些元素即使只有一条也输出数组（客户端普遍直接遍历），并且只对「子元素」套数组，不会把 song 自己的 `album` 属性弄成 `["…"]`。
+- **转码落盘缓存**（`internal/server/transcode.go`）：缓存键 `id + 源文件 size/mtime + format + br`，分片落在 `<缓存>/transcode/`，命中走 `http.ServeContent` —— **支持 Range/206**，电视和浏览器都能直接拖进度条。首次请求仍然边转边播（`io.MultiWriter` 同时写客户端与临时文件，转完原子改名），所以第一次的延迟没有变差。总量默认 2GB，超出按最久未访问淘汰；带 `ss` 的分片请求不进缓存。`/api/transcode/status` 多报 `cacheFiles/cacheBytes/cacheLimit/range`。
+- **DLNA / UPnP 投送**（`internal/dlna`）：SSDP 应答 M-SEARCH、上线/离线 NOTIFY，设备描述 `/dlna/desc.xml`，三个服务 `ConnectionManager` / `ContentDirectory` / `AVTransport`，SCPD 齐全。`Browse` 根目录下给「全部歌曲 / 收藏 / 播放列表」，`<res protocolInfo>` 直接指 `/media/{id}`（读接口本来就不校验令牌，电视没有 Cookie 也能拉）。`AVTransport` 记 URI 与播放状态、给控制点回 `PLAYING/PAUSED_PLAYBACK/STOPPED`、时长从 DIDL 或曲库回查，`/dlna/state` 能看当前被谁在投。配置项 `dlna`（默认开）与 `dlnaName`，状态接口 `/api/dlna/status`。**只监听回环地址时故意不启动**，并在状态里说明「改成 0.0.0.0:<端口> 才连得上」——能发现却播不了比发现不了更糟。
+- **Chromecast 仍不做**：它要 Google Cast SDK 的外部脚本（和 `script-src 'self'` 冲突）、发送端还必须 HTTPS，不是这一版能顺手塞进来的；DLNA 覆盖面更广（电视、音箱、车机、BubbleUPnP/VLC 都吃），先用它。
+- 设置页「服务器信息」多一行 DLNA 状态（地址或不能用的原因）；`web/` 缓存串统一提到 `20261204g`；版本号 `v3.4.2`。
+
 ## v3.4.1 · 系统级播放控制 + OpenSubsonic 兼容 + 转码 / 智能列表 / 刮削 / 无缝 / 桌面歌词
 
 这一版补的是上一轮横向对比里点名的七项「不足」：锁屏和耳机键按不动、第三方客户端接不进来、老格式浏览器不认、歌多了没法自动成单、换歌有「咔」、曲名歌手全是文件名、歌词只能摆在播放页里。

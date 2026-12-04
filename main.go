@@ -38,7 +38,7 @@ import (
 )
 
 // version 可在构建时用 -ldflags "-X main.version=..." 覆盖。
-var version = "3.4.1"
+var version = "3.4.2"
 
 type stringList []string
 
@@ -204,6 +204,9 @@ func main() {
 		}
 	}
 	defer stop()
+
+	// DLNA：拿到真实端口后启动 SSDP 通告/应答（端口顺延也对得上）。
+	srv.StartDLNA(ctx, actualAddr)
 
 	if !*noScan {
 		go func() {

@@ -600,3 +600,38 @@ func (s *Server) filterVisible(r *http.Request, items []media.Entry) []media.Ent
 	}
 	return out
 }
+
+// ---------- Subsonic 专用密码（v3.4.2） ----------
+
+type sonicReq struct {
+	// Password 传空串 = 清除这把密码（客户端就只能用明文密码登录了）。
+	Password string `json:"password"`
+}
+
+// handleSonicPassword 让用户给当前账号设一把 Subsonic 专用密码。
+// 主密码是单向哈希，Subsonic 的 t+s 要求能算出 md5(password+salt)，
+// 所以这把密码单独存（AES-GCM），跟主密码解耦。
+func (s *Server) handleSonicPassword(w http.ResponseWriter, r *http.Request) {
+	if s.users == nil || !s.users.Enabled() {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": "未启用账号功能（单人模式下不需要密码）"})
+		return
+	}
+	me := s.userFrom(r)
+	if me == nil {
+		writeJSON(w, http.StatusUnauthorized, map[string]any{"error": "请先登录", "loginRequired": true})
+		return
+	}
+	var req sonicReq
+	if err := decodeBody(r, &req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "请求体格式错误"})
+		return
+	}
+	if err := s.users.SetSubsonic(me.ID, req.Password); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok": true, "hasPassword": s.users.HasSubsonic(me.ID), "username": me.Name,
+		"hint": "客户端里用这个用户名 + 这把密码；开「令牌认证」也能过（t+s）",
+	})
+}

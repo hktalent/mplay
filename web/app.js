@@ -3092,7 +3092,8 @@
       [T('局域网'), c.allowLan ? T('允许') : T('仅本机')],
       [T('服务端令牌'), c.authRequired ? T('已启用（仅远程写）') : T('未启用')],
       [T('桌面模式'), c.desktop ? T('是（urlbox 内嵌）') : T('否（浏览器访问）')],
-      [T('本机播放器'), S.desktop ? T('可用') : T('Web 模式不可用')]
+      [T('本机播放器'), S.desktop ? T('可用') : T('Web 模式不可用')],
+      [T('DLNA 投送'), T('查询中…')]
     ];
     rows.forEach(function (r) {
       const k = document.createElement('div');
@@ -3103,6 +3104,13 @@
       v.textContent = r[1];
       kv.appendChild(k);
       kv.appendChild(v);
+      if (r[0] === T('DLNA 投送')) {
+        // v3.4.2：DLNA 的地址/原因只有后端知道，单独拉一次再回填。
+        api('/api/dlna/status').then(function (d) {
+          v.textContent = d.enabled ? (T('已开启 · ') + d.description) : (d.reason || T('未开启'));
+          if (d.hint) v.title = d.hint;
+        }).catch(function () { v.textContent = T('未开启'); });
+      }
     });
 
     $('btn-reveal').hidden = !S.desktop;

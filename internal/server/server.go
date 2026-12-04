@@ -18,6 +18,7 @@ import (
 
 	"github.com/hktalent/mplay/internal/config"
 	"github.com/hktalent/mplay/internal/crawl"
+	"github.com/hktalent/mplay/internal/dlna"
 	"github.com/hktalent/mplay/internal/favorites"
 	"github.com/hktalent/mplay/internal/lyrics"
 	"github.com/hktalent/mplay/internal/media"
@@ -25,7 +26,9 @@ import (
 	"github.com/hktalent/mplay/internal/netguard"
 	"github.com/hktalent/mplay/internal/peer"
 	"github.com/hktalent/mplay/internal/playlists"
+	"github.com/hktalent/mplay/internal/playqueue"
 	"github.com/hktalent/mplay/internal/progress"
+	"github.com/hktalent/mplay/internal/ratings"
 	"github.com/hktalent/mplay/internal/scrape"
 	"github.com/hktalent/mplay/internal/smart"
 	"github.com/hktalent/mplay/internal/update"
@@ -98,6 +101,14 @@ type Server struct {
 	smart *smart.Store
 	// 在线刮削（v3.4.1）：MusicBrainz + 可选 AcoustID
 	scrape *scrape.Client
+	// 星级（v3.4.2）：ratings.json，给 Subsonic 的 setRating 与网页端打分共用
+	rat *ratings.Store
+	// 续播队列（v3.4.2）：playqueue.json，给 Subsonic 的 get/savePlayQueue 用
+	pq *playqueue.Store
+	// DLNA 媒体服务器（v3.4.2）：nil 表示配置里关掉了
+	dlna *dlna.Server
+	// dlnaSkip 非空表示「配置开了但不能用」，内容是原因（例如只监听回环）
+	dlnaSkip string
 
 	// peerHTTP 是访问对端用的客户端：没有整体超时（媒体流可能很长），
 	// 但限制了建连与响应头时间，避免「对端假死」把播放页拖住。
@@ -146,6 +157,16 @@ func New(o Options) *Server {
 		} else {
 			s.crawl = cw
 		}
+		if r, err := ratings.New(o.Lib.CacheDir()); err != nil {
+			log.Printf("[mplay] 星级加载失败（本次不记评分）: %v", err)
+		} else {
+			s.rat = r
+		}
+		if pq, err := playqueue.New(o.Lib.CacheDir()); err != nil {
+			log.Printf("[mplay] 续播队列加载失败（本次不保存队列）: %v", err)
+		} else {
+			s.pq = pq
+		}
 		if st, err := smart.New(o.Lib.CacheDir()); err != nil {
 			log.Printf("[mplay] 智能列表加载失败（本次不会保存）: %v", err)
 		} else {
@@ -162,12 +183,16 @@ func New(o Options) *Server {
 		}
 	}
 
+	// DLNA 投送（v3.4.2）：配置开启时挂 /dlna/ 路由
+	s.initDLNA()
+
 	// 账号与会话（v3.4.0）
 	s.mux.HandleFunc("GET /api/auth/status", s.handleAuthStatus)
 	s.mux.HandleFunc("POST /api/auth/register", s.handleRegister)
 	s.mux.HandleFunc("POST /api/auth/login", s.handleLogin)
 	s.mux.HandleFunc("POST /api/auth/logout", s.handleLogout)
 	s.mux.HandleFunc("POST /api/auth/password", s.handlePassword)
+	s.mux.HandleFunc("POST /api/auth/subsonic", s.handleSonicPassword)
 	s.mux.HandleFunc("GET /api/auth/users", s.handleUsers)
 	s.mux.HandleFunc("POST /api/auth/users/{id}", s.handleUserUpdate)
 	s.mux.HandleFunc("DELETE /api/auth/users/{id}", s.handleUserDelete)
@@ -184,6 +209,7 @@ func New(o Options) *Server {
 	s.mux.HandleFunc("GET /rest/{method}", s.handleSubsonic)
 	s.mux.HandleFunc("POST /rest/{method}", s.handleSubsonic)
 	// 转码（v3.4.1）：浏览器播不了的格式按需转一路
+	s.mux.HandleFunc("GET /api/dlna/status", s.handleDLNAStatus)
 	s.mux.HandleFunc("GET /api/transcode/status", s.handleTranscodeStatus)
 	s.mux.HandleFunc("GET /api/transcode/{id}", s.handleTranscode)
 	// 智能列表（v3.4.1）
