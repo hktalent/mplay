@@ -287,6 +287,7 @@ func (s *Server) downloadOneOpts(ctx context.Context, req downloadReq, allowQueu
 	// 在线搜索是「永久共享」的，没必要每次搜索都多存一份。
 	if req.Title != "" {
 		if e, ok := s.findExistingDownload(req.Title, req.Artist); ok {
+			s.insights.recordDownload(req.Title, req.Artist, req.Source)
 			return downloadOutcome{Entry: e, Path: e.Path, Existing: true}, nil
 		}
 	}
@@ -409,6 +410,7 @@ func (s *Server) finishDownload(ctx context.Context, path string, size int64, ex
 	if err != nil {
 		return downloadOutcome{Path: path, Size: size}, fmt.Errorf("已下载但入库失败: %w", err)
 	}
+	s.insights.recordDownload(req.Title, req.Artist, req.Source)
 	return downloadOutcome{Entry: entry, Path: path, Size: size, Note: note}, nil
 }
 

@@ -286,6 +286,7 @@ func New(o Options) *Server {
 	s.mux.HandleFunc("GET /api/charts", s.handleCharts)
 	s.mux.HandleFunc("GET /api/trends", s.handleTrends)
 	s.mux.HandleFunc("GET /api/stats/top", s.handleTopPlayed)
+	s.mux.HandleFunc("GET /api/stats/downloads", s.handleTopDownloaded)
 	s.mux.HandleFunc("POST /api/stats/play", s.handlePlayStat)
 	// 播放列表 + 导入
 	s.mux.HandleFunc("GET /api/crawl/status", s.handleCrawlStatus)

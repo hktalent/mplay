@@ -2374,28 +2374,27 @@ input:disabled, select:disabled, textarea:disabled {
   .lib-miss-bar .chip { flex: 0 0 auto; padding: 5px 9px; font-size: 12px; }
 }
 
-/* ── v3.5.0 发现页：热门榜单 / 大家在搜 / 听歌榜 / 下载 ───────────── */
+/* ── v3.5.0 发现页：榜单 / 大家在搜 / 听歌榜 / 下载榜 ───────────── */
 .disc-grid {
   display: grid;
-  grid-template-columns: minmax(0, 1.55fr) minmax(300px, 1fr);
+  grid-template-columns: minmax(0, 1.6fr) minmax(280px, 1fr);
   gap: 16px;
   align-items: start;
   padding: 0 0 24px;
 }
-.disc-side { display: grid; gap: 16px; }
+.disc-side { display: grid; gap: 16px; min-width: 0; }
 .disc-panel {
   border: 1px solid var(--line);
   border-radius: var(--radius);
   background: linear-gradient(180deg, rgba(var(--ink-rgb), 0.045), rgba(var(--ink-rgb), 0.012));
-  padding: 14px 14px 12px;
+  padding: 12px 14px;
   min-width: 0;
 }
 .disc-panel-head {
   display: flex; align-items: center; justify-content: space-between;
-  gap: 10px; margin-bottom: 10px;
+  gap: 10px; margin-bottom: 8px;
 }
-.disc-panel-head h2 { margin: 0; font-size: 15px; letter-spacing: 0.02em; }
-.disc-note { font-size: 11px; color: var(--dim); }
+.disc-panel-head h2 { margin: 0; font-size: 14px; font-weight: 600; letter-spacing: 0.02em; }
 .disc-empty { margin: 4px 0 2px; font-size: 12px; color: var(--dim); }
 
 .chart-tabs {
@@ -2404,7 +2403,7 @@ input:disabled, select:disabled, textarea:disabled {
 }
 .chart-tabs::-webkit-scrollbar { display: none; }
 .chart-tab {
-  flex: none; height: 30px; padding: 0 12px; border-radius: 999px;
+  flex: none; height: 28px; padding: 0 12px; border-radius: 999px;
   border: 1px solid var(--line); background: rgba(var(--ink-rgb), 0.03);
   color: var(--muted); font-size: 12px; cursor: pointer;
   transition: all 0.15s; white-space: nowrap;
@@ -2414,11 +2413,11 @@ input:disabled, select:disabled, textarea:disabled {
   background: var(--accent-soft); border-color: rgba(var(--accent-rgb), 0.55);
   color: var(--text);
 }
-.chart-list { display: grid; gap: 2px; max-height: min(66vh, 760px); overflow: auto; }
+.chart-list { display: grid; gap: 1px; max-height: min(70vh, 820px); overflow: auto; }
 .chart-row {
-  display: grid; grid-template-columns: 26px 42px minmax(0, 1fr) auto;
+  display: grid; grid-template-columns: 24px 40px minmax(0, 1fr) auto;
   gap: 10px; align-items: center;
-  padding: 7px 6px; border-radius: 10px; cursor: pointer;
+  padding: 7px 6px; border-radius: 9px; cursor: pointer;
   border: 1px solid transparent;
 }
 .chart-row:hover { background: rgba(var(--ink-rgb), 0.05); border-color: var(--line); }
@@ -2428,7 +2427,7 @@ input:disabled, select:disabled, textarea:disabled {
 }
 .chart-row .rank.is-top { color: var(--accent2); font-weight: 700; }
 .chart-art {
-  width: 42px; height: 42px; border-radius: 9px;
+  width: 40px; height: 40px; border-radius: 8px;
   background: linear-gradient(135deg, rgba(var(--accent-rgb), 0.22), rgba(var(--accent2-rgb), 0.18)) center/cover no-repeat;
   display: grid; place-items: center; font-size: 15px; color: var(--muted);
   overflow: hidden;
@@ -2442,8 +2441,8 @@ input:disabled, select:disabled, textarea:disabled {
   font-size: 11px; color: var(--muted); margin-top: 2px;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
-.chart-acts { display: flex; align-items: center; gap: 4px; }
-.chart-acts .badge { font-size: 10px; }
+.chart-acts { display: flex; align-items: center; gap: 4px; opacity: 0; transition: opacity 0.15s; }
+.chart-row:hover .chart-acts, .chart-row:focus-within .chart-acts { opacity: 1; }
 .chart-acts .ico {
   width: 28px; height: 28px; border-radius: 8px; border: 1px solid var(--line);
   background: rgba(var(--ink-rgb), 0.04); color: var(--muted); cursor: pointer;
@@ -2456,20 +2455,17 @@ input:disabled, select:disabled, textarea:disabled {
 .trend-chips { display: flex; flex-wrap: wrap; gap: 7px; }
 .trend-chip {
   border: 1px solid var(--line); background: rgba(var(--ink-rgb), 0.035);
-  color: var(--text); border-radius: 999px; height: 30px; padding: 0 12px;
-  font-size: 12px; cursor: pointer; display: inline-flex; align-items: center; gap: 6px;
+  color: var(--text); border-radius: 999px; height: 28px; padding: 0 11px;
+  font-size: 12px; cursor: pointer; display: inline-flex; align-items: center;
   transition: all 0.15s;
 }
 .trend-chip:hover { border-color: rgba(var(--accent-rgb), 0.5); background: var(--accent-soft); }
-.trend-chip em {
-  font-style: normal; font-size: 10px; color: var(--dim);
-  font-variant-numeric: tabular-nums;
-}
 
+.rank-list { display: grid; gap: 1px; }
 .top-row {
   width: 100%; border: 0; background: none; color: inherit;
-  display: grid; grid-template-columns: 22px minmax(0, 1fr) auto;
-  gap: 8px; align-items: center; padding: 6px 4px;
+  display: grid; grid-template-columns: 20px minmax(0, 1fr) auto;
+  gap: 8px; align-items: center; padding: 5px 4px;
   border-radius: 8px; cursor: pointer; text-align: left;
 }
 .top-row:hover { background: rgba(var(--ink-rgb), 0.05); }
@@ -2485,23 +2481,18 @@ input:disabled, select:disabled, textarea:disabled {
 }
 .top-count { font-size: 11px; color: var(--accent); font-variant-numeric: tabular-nums; }
 
-.dl-row { padding: 6px 2px 8px; }
-.dl-line { display: flex; align-items: baseline; gap: 7px; font-size: 11.5px; }
-.dl-mode { flex: none; color: var(--muted); }
-.dl-q {
-  flex: 1; min-width: 0; color: var(--text); overflow: hidden;
-  text-overflow: ellipsis; white-space: nowrap;
-}
-.dl-num { flex: none; color: var(--dim); font-variant-numeric: tabular-nums; }
-.dl-bar { height: 4px; border-radius: 4px; background: rgba(var(--ink-rgb), 0.08); margin-top: 5px; overflow: hidden; }
-.dl-bar i { display: block; height: 100%; background: var(--accent); border-radius: 4px; transition: width 0.3s; }
-
 @media (max-width: 900px) {
   .disc-grid { grid-template-columns: minmax(0, 1fr); }
-  .chart-list { max-height: none; }
+  /* 榜单自己滚，别把「大家在搜 / 听歌榜 / 下载榜」推到十几屏之后。 */
+  .chart-list { max-height: 58vh; }
 }
 @media (max-width: 520px) {
-  .chart-row { grid-template-columns: 22px 38px minmax(0, 1fr) auto; gap: 8px; padding: 6px 2px; }
-  .chart-art { width: 38px; height: 38px; }
-  .chart-acts .badge { display: none; }
+  .chart-row { grid-template-columns: 20px 36px minmax(0, 1fr) auto; gap: 8px; padding: 6px 2px; }
+  .chart-art { width: 36px; height: 36px; }
+  .chart-acts { opacity: 1; }
 }
+
+/* 发现页以榜单浏览为主，隐藏曲库/账号/智能列表的悬浮入口，避免压住下载按钮。 */
+body.view-discover #mp-smart-fab,
+body.view-discover #mp-ops-fab,
+body.view-discover #mp-acct-fab { display: none !important; }

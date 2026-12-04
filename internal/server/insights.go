@@ -17,14 +17,16 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 )
 
 const (
-	insightsFile   = "insights.json"
-	trendWindow    = 7 * 24 * time.Hour
-	maxTrendsKept  = 800
-	maxPlaysKept   = 2000
-	insightsSaveMs = 1500
+	insightsFile     = "insights.json"
+	trendWindow      = 7 * 24 * time.Hour
+	maxTrendsKept    = 800
+	maxPlaysKept     = 2000
+	maxDownloadsKept = 2000
+	insightsSaveMs   = 1500
 )
 
 type trendEntry struct {
@@ -42,20 +44,31 @@ type playEntry struct {
 	LastAt int64  `json:"lastAt"`
 }
 
+// downloadEntry 是「下载榜」的一行。
+type downloadEntry struct {
+	Title  string `json:"title"`
+	Artist string `json:"artist"`
+	Key    string `json:"key,omitempty"`
+	Count  int    `json:"count"`
+	LastAt int64  `json:"lastAt"`
+}
+
 type insightStore struct {
-	mu     sync.Mutex
-	path   string
-	trends map[string]*trendEntry
-	plays  map[string]*playEntry
-	timer  *time.Timer
-	dirty  bool
+	mu        sync.Mutex
+	path      string
+	trends    map[string]*trendEntry
+	plays     map[string]*playEntry
+	downloads map[string]*downloadEntry
+	timer     *time.Timer
+	dirty     bool
 }
 
 func newInsightStore(dir string) *insightStore {
 	s := &insightStore{
-		path:   filepath.Join(dir, insightsFile),
-		trends: map[string]*trendEntry{},
-		plays:  map[string]*playEntry{},
+		path:      filepath.Join(dir, insightsFile),
+		trends:    map[string]*trendEntry{},
+		plays:     map[string]*playEntry{},
+		downloads: map[string]*downloadEntry{},
 	}
 	s.load()
 	return s
@@ -70,8 +83,9 @@ func (s *insightStore) load() {
 		return
 	}
 	var f struct {
-		Trends []*trendEntry `json:"trends"`
-		Plays  []*playEntry  `json:"plays"`
+		Trends    []*trendEntry    `json:"trends"`
+		Plays     []*playEntry     `json:"plays"`
+		Downloads []*downloadEntry `json:"downloads"`
 	}
 	if json.Unmarshal(data, &f) != nil {
 		return
@@ -84,6 +98,13 @@ func (s *insightStore) load() {
 	for _, p := range f.Plays {
 		if p != nil && p.Key != "" {
 			s.plays[p.Key] = p
+		}
+	}
+	for _, d := range f.Downloads {
+		if d != nil {
+			if k := downloadKey(d.Title, d.Artist); k != "" {
+				s.downloads[k] = d
+			}
 		}
 	}
 }
@@ -114,13 +135,18 @@ func (s *insightStore) flush() {
 	for _, p := range s.plays {
 		plays = append(plays, p)
 	}
+	downloads := make([]*downloadEntry, 0, len(s.downloads))
+	for _, d := range s.downloads {
+		downloads = append(downloads, d)
+	}
 	path := s.path
 	s.mu.Unlock()
 
 	body, err := json.MarshalIndent(struct {
-		Trends []*trendEntry `json:"trends"`
-		Plays  []*playEntry  `json:"plays"`
-	}{trends, plays}, "", "  ")
+		Trends    []*trendEntry    `json:"trends"`
+		Plays     []*playEntry     `json:"plays"`
+		Downloads []*downloadEntry `json:"downloads"`
+	}{trends, plays, downloads}, "", "  ")
 	if err != nil {
 		return
 	}
@@ -243,10 +269,12 @@ func (s *insightStore) recordPlay(key, title, artist, source string) {
 	}
 	e.Count++
 	e.LastAt = now
-	if title != "" {
+	// 保留第一次看到的写法（通常是干净的正式歌名），不要被后面的
+	// 「(Live)」「(伴奏)」版本覆盖。
+	if e.Title == "" && title != "" {
 		e.Title = title
 	}
-	if artist != "" {
+	if e.Artist == "" && artist != "" {
 		e.Artist = artist
 	}
 	if source != "" {
@@ -286,6 +314,127 @@ func (s *insightStore) Top(limit int) []playEntry {
 	s.mu.Lock()
 	out := make([]playEntry, 0, len(s.plays))
 	for _, e := range s.plays {
+		if e.Count > 0 {
+			out = append(out, *e)
+		}
+	}
+	s.mu.Unlock()
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Count != out[j].Count {
+			return out[i].Count > out[j].Count
+		}
+		return out[i].LastAt > out[j].LastAt
+	})
+	if len(out) > limit {
+		out = out[:limit]
+	}
+	return out
+}
+
+// downloadKey 按「歌名+首位歌手」归并不同来源的同一首；括号里的
+// Live/伴奏/版本说明和标点、空格不参与比较。
+func downloadKey(title, artist string) string {
+	t := normInsightText(title)
+	if t == "" {
+		return ""
+	}
+	a := strings.ToLower(strings.TrimSpace(artist))
+	if i := strings.IndexAny(a, "/&、,，"); i > 0 {
+		a = strings.TrimSpace(a[:i])
+	}
+	return t + "|" + normInsightText(a)
+}
+
+func normInsightText(s string) string {
+	s = strings.ToLower(strings.TrimSpace(s))
+	var b strings.Builder
+	depth := 0
+	for _, r := range s {
+		switch r {
+		case '(', '（', '[', '【', '「':
+			depth++
+			continue
+		case ')', '）', ']', '】', '」':
+			if depth > 0 {
+				depth--
+			}
+			continue
+		}
+		if depth > 0 {
+			continue
+		}
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}
+
+// recordDownload 记一次成功入库（含后台自动缓存），用于「下载榜」。
+func (s *insightStore) recordDownload(title, artist, key string) {
+	if s == nil {
+		return
+	}
+	title = strings.TrimSpace(title)
+	artist = strings.TrimSpace(artist)
+	k := downloadKey(title, artist)
+	if k == "" {
+		return
+	}
+	now := time.Now().Unix()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	e := s.downloads[k]
+	if e == nil {
+		if len(s.downloads) >= maxDownloadsKept {
+			s.pruneDownloadsLocked()
+		}
+		e = &downloadEntry{Title: title, Artist: artist, Key: key}
+		s.downloads[k] = e
+	}
+	e.Count++
+	e.LastAt = now
+	// 保留第一次看到的写法（通常是没有附加版本说明的正式歌名）。
+	if e.Title == "" && title != "" {
+		e.Title = title
+	}
+	if e.Artist == "" && artist != "" {
+		e.Artist = artist
+	}
+	s.markDirty()
+}
+
+func (s *insightStore) pruneDownloadsLocked() {
+	type kv struct {
+		k string
+		e *downloadEntry
+	}
+	all := make([]kv, 0, len(s.downloads))
+	for k, e := range s.downloads {
+		all = append(all, kv{k, e})
+	}
+	sort.Slice(all, func(i, j int) bool {
+		if all[i].e.Count != all[j].e.Count {
+			return all[i].e.Count < all[j].e.Count
+		}
+		return all[i].e.LastAt < all[j].e.LastAt
+	})
+	for i := 0; i < len(all)-maxDownloadsKept+100; i++ {
+		delete(s.downloads, all[i].k)
+	}
+}
+
+// Downloads 返回入库次数最多的曲目。
+func (s *insightStore) Downloads(limit int) []downloadEntry {
+	if s == nil {
+		return nil
+	}
+	if limit <= 0 || limit > 100 {
+		limit = 20
+	}
+	s.mu.Lock()
+	out := make([]downloadEntry, 0, len(s.downloads))
+	for _, e := range s.downloads {
 		if e.Count > 0 {
 			out = append(out, *e)
 		}

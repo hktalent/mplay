@@ -474,3 +474,57 @@ func (s *Server) autoSaveSearch(q string, results []music.Result) int {
 	}
 	return job.Total
 }
+
+// autoSaveCharts 在首次打开发现页时，把三个融合榜的前 10 首悄悄存进本地（12 小时
+// 只做一次）。榜单只给「可播地址」，签名直链通常几十分钟就失效；用户不关心缓存，
+// 但下次点开时应该立刻能听。失败不影响页面。
+func (s *Server) autoSaveCharts(charts []music.Chart) {
+	if s.dl == nil || s.o.Lib == nil || !s.o.Cfg.AutoSaveKuwo {
+		return
+	}
+	now := time.Now()
+	for _, c := range charts {
+		key := "chart:" + c.ID
+		s.dl.mu.Lock()
+		if t, ok := s.dl.autoOnce[key]; ok && now.Sub(t) < 12*time.Hour {
+			s.dl.mu.Unlock()
+			continue
+		}
+		s.dl.autoOnce[key] = now
+		s.dl.mu.Unlock()
+
+		items := make([]downloadReq, 0, 10)
+		for _, t := range c.Items {
+			if len(items) >= 10 {
+				break
+			}
+			if strings.TrimSpace(t.Title) == "" {
+				continue
+			}
+			if t.Source == "kuwo" {
+				rid, ok := music.KuwoRID(t.Key)
+				if !ok {
+					continue
+				}
+				items = append(items, downloadReq{
+					Kind: "kuwo", RID: rid, Title: t.Title, Artist: t.Artist, Album: t.Album,
+					Cover: t.Cover, Source: "kuwo", Duration: t.Duration,
+				})
+				continue
+			}
+			if !strings.HasPrefix(t.Stream, "/api/") {
+				continue
+			}
+			items = append(items, downloadReq{
+				Kind: "url", URL: t.Stream, Title: t.Title, Artist: t.Artist, Album: t.Album,
+				Cover: t.Cover, Source: t.Source, Duration: t.Duration,
+			})
+		}
+		if len(items) == 0 {
+			continue
+		}
+		if _, err := s.dl.startBatch(items, "auto", "榜单·"+c.Name, false); err != nil {
+			fmt.Printf("[mplay] 自动保存榜单失败（%s）: %v\n", c.Name, err)
+		}
+	}
+}

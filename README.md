@@ -27,7 +27,7 @@ Demo/info: [m.51pwn.com](https://m.51pwn.com/) · Packages: [Releases](https://g
 8. **Multi-user without mixing data** — no account means single-user mode; the first signup becomes admin; favorites, playlists, ratings and resume positions are per account; private media dirs stay invisible — other users can't even reach `/media/{id}` or `/cover/{id}`.
 9. **TVs, speakers, car head units** — DLNA/UPnP with SSDP discovery and NOTIFY, `ContentDirectory` browsing (all / favorites / playlists), `AVTransport` control, `<res>` pointing at `/media/{id}` — BubbleUPnP and VLC work without an app. It deliberately stays silent on loopback so nothing is "discoverable but unplayable".
 10. **Works with third-party clients** — OpenSubsonic read and write: `getArtists/getAlbum/getAlbumList2/search3/stream/getCoverArt/scrobble` plus `star/setRating/playlists/play queue`, all scoped to the calling account; `t`+`s` token auth via a per-account Subsonic password stored AES-256-GCM encrypted.
-11. **Discover without knowing what to search** — one page with 9 charts from NetEase / Kugou / Kuwo (hot, new, rising, TOP500), "what people are searching" trends, a most-played leaderboard, and the live download queue. Every search also pre-caches its first 16 results in the background — across all four sources — so an expiring signed URL never leaves you with a dead row. Kuwo's client-only "trial" tracks are re-sourced from Gequbao automatically.
+11. **Discover without knowing what to search** — one page with three merged charts (hot / new / rising) built from NetEase, Kugou and Kuwo and deduplicated by song + lead artist, plus "what people are searching", a most-played leaderboard and a most-downloaded leaderboard. Source names never appear in the UI. Every search also pre-caches its first 16 results in the background — across all four sources — so an expiring signed URL never leaves you with a dead row. Kuwo's client-only "trial" tracks are re-sourced from Gequbao automatically.
 12. **Looks and sounds right** — fixed header/footer, three skins (Amber Night / Deep Sea / Morning Mist), sticky table head, breadcrumbs, a 390 px mobile layout with an independently scrolling library list; WebAudio DSP chain (3-band EQ, oversampled exciter, multiband compression, noise gate, stereo widening, reverb, LUFS normalisation, limiter) and 13 spectrum styles, including a mini one in the mini player.
 
 ## Quick start
@@ -91,7 +91,7 @@ The web UI is its first client; the full list is in `docs/RELEASE_NOTES.md`.
 | GET | `/media/{id}`, `/cover/{id}` | Media stream (Range), cover |
 | GET | `/api/lyric/{id}`, `/api/lyric/{id}/candidates`, `/api/remote/lyric` | Lyrics and candidates |
 | GET | `/api/search`, `/api/search/lyrics` | Online track search (auto-caches 16 results), lyric-fragment search |
-| GET | `/api/charts`, `/api/trends`, `/api/stats/top` | Charts, search trends, most-played |
+| GET | `/api/charts`, `/api/trends`, `/api/stats/top`, `/api/stats/downloads` | Merged charts, search trends, most-played, most-downloaded |
 | POST | `/api/stats/play` | Record a play for the leaderboard |
 | GET/POST/DELETE | `/api/playlists`, `/api/favorites`, `/api/smartlists` | Playlists, favorites, smart lists |
 | GET/POST | `/api/scrape/status`, `/api/track/{id}/scrape`, `/api/library/scrape` | MusicBrainz/AcoustID scraping |

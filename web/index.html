@@ -8,7 +8,7 @@
 <title>mplay · 随身影音</title>
 <link rel="icon" href="/static/icon.png" type="image/png" sizes="64x64">
 <link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
-<link rel="stylesheet" href="/style.css?v=20261204p">
+<link rel="stylesheet" href="/style.css?v=20261204r">
 </head>
 <body>
 <header class="topbar">
@@ -40,38 +40,25 @@
   <!-- 发现（v3.5.0）：热门榜单 / 大家在搜 / 听歌榜 / 下载队列 -->
   <section class="view" id="view-discover" hidden>
     <div class="view-head">
-      <div class="head-text">
-        <h1>发现</h1>
-        <p class="sub" id="chart-meta">热门榜单 · 大家在搜 · 听歌榜</p>
-      </div>
-      <div class="head-actions">
-        <button class="btn ghost" id="btn-discover-refresh" type="button">
-          <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.4-5.7"/><path d="M20 4v5h-5"/></svg>
-          刷新榜单
-        </button>
-      </div>
+      <div class="head-text"><h1>发现</h1></div>
     </div>
     <div class="disc-grid">
       <section class="disc-panel disc-charts">
-        <div class="disc-panel-head">
-          <h2>热门榜单</h2>
-          <button class="btn tiny" id="btn-chart-cache" type="button" title="把当前榜单整榜加入后台下载，防止直链过期">缓存本榜</button>
-        </div>
         <div class="chart-tabs" id="chart-tabs" role="tablist"></div>
         <div class="chart-list" id="chart-list"></div>
       </section>
       <aside class="disc-side">
         <section class="disc-panel">
-          <div class="disc-panel-head"><h2>大家在搜</h2><span class="disc-note" id="trend-note"></span></div>
+          <div class="disc-panel-head"><h2>大家在搜</h2></div>
           <div class="trend-chips" id="trend-chips"></div>
         </section>
         <section class="disc-panel">
-          <div class="disc-panel-head"><h2>听歌榜</h2><span class="disc-note">本机播放次数</span></div>
-          <div id="top-played"></div>
+          <div class="disc-panel-head"><h2>听歌榜</h2></div>
+          <div class="rank-list" id="top-played"></div>
         </section>
         <section class="disc-panel">
-          <div class="disc-panel-head"><h2>下载</h2><span class="disc-note">后台队列 · 防链接失效</span></div>
-          <div id="dl-jobs"></div>
+          <div class="disc-panel-head"><h2>下载榜</h2></div>
+          <div class="rank-list" id="top-downloaded"></div>
         </section>
       </aside>
     </div>
@@ -616,7 +603,7 @@
           <label class="switch"><input type="checkbox" id="sw-gequbao"><i></i></label>
         </div>
         <div class="switch-row">
-          <div><b>搜索后自动后台缓存</b><p class="tiny">酷我 / 网易云 / 酷狗 / 歌曲宝的播放地址都有时效；开启后每次搜索会把前 16 首有效结果自动排进后台下载队列，落成「歌名(歌手).mp3」并入库。链接失效、平台限流、对端离线都不再影响收听，也会随对端曲库共享。</p></div>
+          <div><b>搜索后自动后台缓存</b><p class="tiny">开启后，每次搜索会把有效结果悄悄存进曲库（「歌名(歌手).mp3」）。链接失效、平台限流、对端离线都不再影响收听，也会随对端曲库共享。</p></div>
           <label class="switch"><input type="checkbox" id="sw-auto-dl"><i></i></label>
         </div>
         <div class="field-row">
@@ -906,8 +893,8 @@
 <script src="/favdl.js?v=20261204p"></script>
 <script src="/audiofx.js?v=20261203f"></script>
 <script src="/palette.js?v=20261203b"></script>
-<script src="/app.js?v=20261204p"></script>
-<script src="/discover.js?v=20261204a"></script>
+<script src="/app.js?v=20261204s"></script>
+<script src="/discover.js?v=20261204c"></script>
 <script src="/account.js?v=20261204n"></script>
 <script src="/libops.js?v=20261204n"></script>
 <script src="/media-session.js?v=20261204n"></script>

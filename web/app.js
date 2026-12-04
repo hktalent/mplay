@@ -500,6 +500,7 @@
     opts = opts || {};
     if (VIEWS.indexOf(view) < 0) view = 'library';
     S.view = view;
+    document.body.classList.toggle('view-discover', view === 'discover');
     VIEWS.forEach(function (v) {
       const el = $('view-' + v);
       if (el) el.hidden = (v !== view);
@@ -2131,7 +2132,7 @@
     });
     $('search-hint').textContent = S.searchMode === 'lyric'
       ? T('输入记得的一句歌词，从本地曲库、网易云和歌词库里反查歌曲；命中后可直接跳转到那句的时间点。')
-      : T('按歌名/歌手搜索在线音源；标「试听」的是 30 秒官方预览，标「完整」的可以完整播放。');
+      : T('按歌名/歌手搜索在线歌曲；标「试听」的是 30 秒预览，标「完整」的可以完整播放。');
   }
 
   async function runSearch(q) {
@@ -2205,11 +2206,8 @@
     a.textContent = [r.artist, r.year, r.duration ? fmtTime(r.duration) : ''].filter(Boolean).join(' · ');
     const tags = document.createElement('div');
     tags.className = 'tags';
-    const src = document.createElement('span');
-    src.className = 'badge';
-    src.textContent = r.sourceName || r.source || T('音源');
-    src.title = r.note || '';
-    tags.appendChild(src);
+    // 不展示音源名：搜索结果只告诉用户「能不能听、是否试听」，
+    // 从哪个站来的由服务端自己处理。
     if (/会员|付费/.test(r.note || '')) {
       const paid = document.createElement('span');
       paid.className = 'badge remote';
@@ -2548,12 +2546,9 @@
     const libItems = (lib && lib.items) || [];
     if (libItems.length) box.appendChild(renderLibraryHits(lib, data.query || S.lastQuery));
     window.__lastSongResults = results;
-    const sources = (data.sources || []).filter(function (x) { return !x || x.enabled !== false; })
-      .map(function (x) { return (x && (x.name || x.id)) || String(x); }).join(' · ');
     $('search-sub').textContent = '「' + esc(data.query || '') + '」' +
       (libItems.length ? T(' 曲库 ') + libItems.length + T(' 条 ·') : '') +
-      ' ' + results.length + T(' 条在线结果') + (sources ? T(' · 音源：') + sources : '') +
-      (data.autoCache ? T(' · 已后台缓存 ') + data.autoCache + T(' 首') : '');
+      ' ' + results.length + T(' 条在线结果');
 
     if (!results.length) {
       if (!libItems.length) {
@@ -2580,7 +2575,7 @@
     if (data.errors && data.errors.length) {
       const err = document.createElement('p');
       err.className = 'tiny';
-      err.textContent = T('部分音源失败：') + data.errors.join('；');
+      err.textContent = T('部分结果暂时取不到，已跳过');
       box.appendChild(err);
     }
   }

@@ -1,8 +1,9 @@
 // discover.go 是「发现页」的三个只读接口（v3.5.0）：
 //
-//	GET  /api/charts       热门榜单（网易云/酷狗/酷我，共 9 个榜，15 分钟缓存）
+//	GET  /api/charts       热门榜单（三家官方榜融合成热歌/新歌/飙升，10 分钟缓存）
 //	GET  /api/trends       大家在搜（本机近 7 天搜索词 Top N）
-//	GET  /api/stats/top    听歌榜（本机播放次数 Top N）
+//	GET  /api/stats/top      听歌榜（本机播放次数 Top N）
+//	GET  /api/stats/downloads 下载榜（本机入库次数 Top N）
 //	POST /api/stats/play   前端开始播放时上报一次
 //
 // 榜单失败不返回 5xx：单个平台挂了就在该榜的 error 字段里说明，其余照常。
@@ -12,7 +13,6 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
-	"time"
 )
 
 // seedTrends 是本机还没有搜索记录时的兜底热词，避免「大家在搜」一片空白。
@@ -30,11 +30,9 @@ func (s *Server) handleCharts(w http.ResponseWriter, r *http.Request) {
 		limit = 60
 	}
 	charts := s.o.Search.Charts(r.Context(), limit)
-	writeJSON(w, http.StatusOK, map[string]any{
-		"charts": charts,
-		"at":     time.Now().Unix(),
-		"ttl":    900,
-	})
+	writeJSON(w, http.StatusOK, map[string]any{"charts": charts})
+	// 页面拿到数据后再悄悄把每榜前 10 首入库；用户不需要知道「缓存」这回事。
+	go s.autoSaveCharts(charts)
 }
 
 func (s *Server) handleTrends(w http.ResponseWriter, r *http.Request) {
@@ -84,5 +82,11 @@ func (s *Server) handlePlayStat(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleTopPlayed(w http.ResponseWriter, r *http.Request) {
 	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
 	items := s.insights.Top(limit)
+	writeJSON(w, http.StatusOK, map[string]any{"items": items})
+}
+
+func (s *Server) handleTopDownloaded(w http.ResponseWriter, r *http.Request) {
+	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+	items := s.insights.Downloads(limit)
 	writeJSON(w, http.StatusOK, map[string]any{"items": items})
 }
