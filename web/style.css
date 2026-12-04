@@ -297,10 +297,6 @@ h1 { margin: 0; font-size: clamp(24px, 2.4vw, 30px); letter-spacing: -0.02em; fo
 .queue-count { margin: 0; padding: 0 2px; }
 .queue-empty { margin: 0; padding: 6px 2px; }
 
-/* 分页：「加载更多」按钮占一整行，滚到这里会自动翻页 */
-.more-row { display: flex; justify-content: center; padding: 14px 0 6px; }
-.more-row .btn { min-width: 220px; justify-content: center; }
-
 /* 缓存歌词进度：圆环 + 数字，鼠标悬停看百分比与明细（title 里带完整口径） */
 .cache-tag {
   display: inline-flex; align-items: center; gap: 8px;
@@ -2583,7 +2579,23 @@ main {
 #lib-scroll {
   flex: 1 1 auto; min-height: 0; overflow-y: auto; overflow-x: hidden;
   overscroll-behavior: contain; padding: 2px 2px 12px;
+  scrollbar-gutter: stable; scrollbar-width: thin;
+  scrollbar-color: rgba(var(--ink-rgb), 0.24) transparent;
 }
+#lib-scroll::-webkit-scrollbar { width: 8px; }
+#lib-scroll::-webkit-scrollbar-track { background: transparent; }
+#lib-scroll::-webkit-scrollbar-thumb {
+  background: rgba(var(--ink-rgb), 0.22); border-radius: 8px;
+  border: 2px solid transparent; background-clip: padding-box;
+}
+#lib-scroll::-webkit-scrollbar-thumb:hover { background: rgba(var(--ink-rgb), 0.38); background-clip: padding-box; }
+.lib-sentinel { grid-column: 1 / -1; width: 100%; height: 1px; min-height: 1px; }
+.lib-sentinel.is-loading::after {
+  content: ""; display: block; width: 22px; height: 2px; margin: 6px auto;
+  border-radius: 2px; background: var(--accent); opacity: .5;
+  animation: lib-sentinel-pulse .9s ease-in-out infinite alternate;
+}
+@keyframes lib-sentinel-pulse { from { opacity: .2; transform: scaleX(.6); } to { opacity: .7; transform: scaleX(1); } }
 #lib-scroll .empty { margin-top: 12px; }
 
 /* 收藏 / 单张列表：列表自己滚 */
@@ -2625,19 +2637,26 @@ main {
 #lib-list.cards-grid,
 #fav-list.cards-grid {
   display: grid; align-content: start;
-  grid-template-columns: repeat(auto-fill, minmax(292px, 1fr));
+  /* min(100%, …) 让容器比卡片最小宽度还窄时也不会横向溢出；
+     卡片宽度随视口收缩，不再在断点处突然跳变。 */
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr));
   gap: 10px;
+  width: 100%; min-width: 0;
 }
+#lib-list.cards-grid > *, #fav-list.cards-grid > * { min-width: 0; }
 .cards-grid .track-row {
-  grid-template-columns: 48px minmax(0, 1fr) auto;
-  gap: 9px; padding: 9px 10px;
+  grid-template-columns: clamp(42px, 4.2vw, 48px) minmax(0, 1fr) auto;
+  gap: clamp(7px, 0.8vw, 9px); padding: clamp(7px, 0.8vw, 9px) clamp(8px, 0.9vw, 10px);
   border: 1px solid var(--line);
   background: linear-gradient(180deg, rgba(var(--ink-rgb), 0.035), rgba(var(--ink-rgb), 0.015));
+  width: 100%; min-width: 0;
 }
 .cards-grid .track-row:hover { border-color: var(--line-strong); background: rgba(var(--ink-rgb), 0.06); }
-.cards-grid .track-row .thumb { width: 48px; height: 48px; border-radius: 10px; }
+.cards-grid .track-row .thumb {
+  width: clamp(42px, 4.2vw, 48px); height: clamp(42px, 4.2vw, 48px); border-radius: 10px;
+}
 .cards-grid .track-row .thumb .ph { font-size: 19px; }
-.cards-grid .track-row .track-title { font-size: 13.5px; }
+.cards-grid .track-row .track-title { font-size: clamp(12.5px, 1.05vw, 13.5px); }
 .cards-grid .track-row .track-sub { font-size: 11.5px; }
 .cards-grid .track-row .track-side { gap: 3px; }
 .cards-grid .track-row .track-dur { display: none; }
@@ -2677,8 +2696,7 @@ main {
 
 @media (max-width: 760px) {
   main { padding-left: 12px; padding-right: 12px; padding-top: calc(var(--header-h) + 8px); }
-  #lib-list.cards-grid, #fav-list.cards-grid { grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); }
-  .chart-list.cards-grid { grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); }
+  .chart-list.cards-grid { grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 1fr)); }
   #view-discover .disc-charts { min-height: 0; }
   .cards-grid .track-row { grid-template-columns: 44px minmax(0, 1fr) auto; gap: 8px; padding: 8px; }
   .cards-grid .track-row .thumb { width: 44px; height: 44px; }
@@ -2765,6 +2783,10 @@ main {
 /* ── 手机上歌曲列表回归单列一行一首 ───────────────────── */
 @media (max-width: 760px) {
   .cards-grid { grid-template-columns: 1fr !important; }
+  /* 曲库/收藏仍按 260px 自动排，窄窗口才落到一行一首，避免缩放时列数突跳 */
+  #lib-list.cards-grid, #fav-list.cards-grid {
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr)) !important;
+  }
   .cards-grid > * { min-width: 0; }
 }
 

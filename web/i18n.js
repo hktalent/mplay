@@ -298,7 +298,6 @@
     ["列表循环", "Repeat all"],
     ["单曲循环", "Repeat one"],
     ["顺序播放", "Play through, no repeat"],
-    ["加载更多：已显示 ", "Load more — showing "],
     ["加载中…", "Loading…"],
     ["正在重新扫描…", "Rescanning…"],
     ["扫描完成：新增 ", "Scan finished: "],

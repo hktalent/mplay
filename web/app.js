@@ -54,7 +54,7 @@
     config: null,
     desktop: false,
     lib: {
-      authErr: false, items: [], total: 0, stats: null, roots: [], pageSize: 300, loadingMore: false,
+      authErr: false, items: [], total: 0, stats: null, roots: [], pageSize: 20, loadingMore: false,
       chats: {}, watch: null },
     // v2.2.3 同曲聊天状态：只跟随当前播放这首，心跳 15s，服务端 60s 过期
     chat: { track: '', on: false, count: 0, self: false, timer: 0, lastToast: '' },
@@ -708,6 +708,9 @@
   async function loadLibrary(opts) {
     opts = opts || {};
     const more = !!opts.more;
+    // 切排序/筛选/搜索时作废旧请求，避免慢返回的旧分页混进新列表。
+    if (!more) S.lib.loadingMore = false;
+    const reqId = (S.lib.reqSeq = (S.lib.reqSeq || 0) + 1);
     const params = new URLSearchParams();
     if (S.q) params.set('q', S.q);
     if (S.filter === 'audio' || S.filter === 'video') params.set('kind', S.filter);
@@ -721,6 +724,7 @@
     try {
       data = await api('/api/library?' + params.toString());
     } catch (e) {
+      if (reqId !== S.lib.reqSeq) return null;
       // 没令牌时不要一直停在「正在加载曲库…」：给一个明确的空状态 + 去填写的入口。
       if (e && e.auth) {
         S.lib.authErr = true;
@@ -731,10 +735,13 @@
       }
       throw e;
     }
+    if (reqId !== S.lib.reqSeq) return data;
     S.lib.authErr = false;
     const page = data.items || [];
     S.lib.items = more ? S.lib.items.concat(page) : page;
     S.lib.total = data.total || 0;
+    // 后端已无下一页但 total 仍偏大时，停止哨兵，避免空页反复请求。
+    if (more && !page.length) S.lib.total = S.lib.items.length;
     S.lib.loaded = true;
     S.lib.stats = data.stats || {};
     S.lib.unplayable = typeof data.unplayable === 'number'
@@ -746,7 +753,8 @@
     S.lib.chats = data.chats || S.lib.chats || {};
     if (data.watch) { S.lib.watch = data.watch; paintWatchChip(data.watch); }
     S.lib.loadingMore = false;
-    renderLibrary();
+    if (more) appendLibraryItems(page);
+    else renderLibrary();
     updateNavCounts();
     renderSettingsDirs();
     // 每次整页刷新后主动探一次「文件还在不在」：发现打不开的就提示是否清除。
@@ -758,17 +766,66 @@
     return data;
   }
 
-  // 「加载更多」：一页一页往后翻，直到 total 全部拿到。
+  // 曲库无限滚动：默认一页 20 条，接近底部时提前拉下一页。
+  // 只追加 DOM，不整表重绘，避免滚动位置被重置。
   function loadMoreLibrary() {
     if (S.lib.loadingMore || S.lib.items.length >= S.lib.total) return;
+    if (String(S.localQ || '').trim()) return; // 列表内筛选只筛已加载的条目
     S.lib.loadingMore = true;
-    const btn = $('lib-more-btn');
-    if (btn) { btn.disabled = true; btn.textContent = T('加载中…'); }
+    const sentinel = $('lib-sentinel');
+    if (sentinel) sentinel.classList.add('is-loading');
     loadLibrary({ more: true }).catch(function (e) {
       S.lib.loadingMore = false;
+      const s = $('lib-sentinel');
+      if (s) s.classList.remove('is-loading');
       toastErr(e);
-      renderLibrary();
     });
+  }
+
+  function updateLibSentinel() {
+    const list = $('lib-list');
+    if (!list) return;
+    let s = $('lib-sentinel');
+    const need = !String(S.localQ || '').trim() && S.lib.items.length < S.lib.total;
+    if (!need) { if (s) s.remove(); return; }
+    if (!s) {
+      s = document.createElement('div');
+      s.id = 'lib-sentinel';
+      s.className = 'lib-sentinel';
+      s.setAttribute('aria-hidden', 'true');
+    }
+    if (s.parentNode !== list) list.appendChild(s);
+  }
+
+  function appendLibraryItems(page) {
+    const list = $('lib-list');
+    if (!list) return;
+    const frag = document.createDocumentFragment();
+    for (const e of page) frag.appendChild(trackRow(e));
+    const sentinel = $('lib-sentinel');
+    if (sentinel) sentinel.classList.remove('is-loading');
+    if (sentinel && sentinel.parentNode === list) list.insertBefore(frag, sentinel);
+    else list.appendChild(frag);
+    updateLibSentinel();
+    scheduleMaybeFillLibrary();
+  }
+
+  // 字体/布局稳定后再检查一次，避免 20 条刚好填满时误判成「已可滚动」。
+  function scheduleMaybeFillLibrary() {
+    requestAnimationFrame(function () {
+      maybeFillLibrary();
+      setTimeout(maybeFillLibrary, 220);
+    });
+  }
+
+  // 首屏 20 条在宽屏上可能还填不满容器：继续补页，直到出现可滚动高度。
+  function maybeFillLibrary() {
+    if (S.view !== 'library' || S.lib.loadingMore) return;
+    if (S.lib.items.length >= S.lib.total) return;
+    if (String(S.localQ || '').trim()) return;
+    const sc = $('lib-scroll');
+    if (!sc) return;
+    if (sc.scrollHeight <= sc.clientHeight + 8) loadMoreLibrary();
   }
 
   /* ── 无法播放的条目 ───────────────────────────────
@@ -852,20 +909,8 @@
     }
     list.appendChild(frag);
 
-    // 分页：曲库比一页多的时候，底部给一个「加载更多」，滚动到接近底部也会自动翻页。
-    const loaded = S.lib.items.length;
-    if (!localQ && loaded < S.lib.total) {
-      const row = document.createElement('div');
-      row.className = 'more-row';
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'btn ghost';
-      btn.id = 'lib-more-btn';
-      btn.textContent = T('加载更多：已显示 ') + loaded + ' / ' + S.lib.total;
-      btn.addEventListener('click', loadMoreLibrary);
-      row.appendChild(btn);
-      list.appendChild(row);
-    }
+    updateLibSentinel();
+    scheduleMaybeFillLibrary();
   }
 
   function lyricBadge(e) {
@@ -3847,17 +3892,22 @@
       });
     }
 
-    // 滚动到接近底部自动加载下一页（曲库上千条时不用一直点按钮）
-    let scrollBusy = false;
-    window.addEventListener('scroll', function () {
-      if (scrollBusy || S.view !== 'library') return;
-      if (S.lib.items.length >= S.lib.total) return;
-      const near = window.innerHeight + window.scrollY >= document.body.offsetHeight - 600;
-      if (!near) return;
-      scrollBusy = true;
-      setTimeout(function () { scrollBusy = false; }, 900);
-      loadMoreLibrary();
-    }, { passive: true });
+    // 曲库列表自己是滚动容器：监听它的 scroll，而不是不会滚动的 window。
+    // 距底部 700px 就提前拉下一页，滚动时几乎不会看到空档。
+    const libScroll = $('lib-scroll');
+    if (libScroll) {
+      libScroll.addEventListener('scroll', function () {
+        if (S.view !== 'library' || S.lib.loadingMore) return;
+        if (String(S.localQ || '').trim()) return;
+        if (S.lib.items.length >= S.lib.total) return;
+        const remain = libScroll.scrollHeight - libScroll.scrollTop - libScroll.clientHeight;
+        if (remain < 700) loadMoreLibrary();
+      }, { passive: true });
+    }
+    window.addEventListener('resize', function () {
+      setTimeout(maybeFillLibrary, 120);
+      setTimeout(maybeFillLibrary, 400);
+    });
 
     $('lib-sort').value = S.sort;
     $('lib-sort').addEventListener('change', function () {
