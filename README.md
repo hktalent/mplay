@@ -7,7 +7,13 @@
 [![license](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 <img width="800" src="https://github.com/user-attachments/assets/df8b8341-875b-4e41-a3e8-9f85d0b1d979" />
 
-A local-first audio/video player and media server: one Go binary (zero CGO, front end `go:embed`) serving the web UI (m.51pwn.com), desktop shells for macOS/Linux/Windows, Android/HarmonyOS shells, DLNA TVs and Subsonic clients. Packages on [Releases](https://github.com/hktalent/mplay/releases).
+Meet mplay — your self-hosted media library, anywhere.
+
+mplay is a local-first audio/video player and media server built with Go. Scan your own library, match lyrics and subtitles, and access it through the web UI, desktop/mobile shells, DLNA, or OpenSubsonic clients.
+
+Great for home servers, NAS setups, and people who want control over their own media library. Feedback and contributions are welcome.
+
+Demo/info: [m.51pwn.com](https://m.51pwn.com/) · Packages: [Releases](https://github.com/hktalent/mplay/releases)
 
 ## Features
 

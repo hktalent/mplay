@@ -7,7 +7,13 @@
 [![license](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 <img width="800" src="https://github.com/user-attachments/assets/df8b8341-875b-4e41-a3e8-9f85d0b1d979" />
 
-本地优先的音视频播放器 + 媒体服务器。一个 Go 单文件（零 CGO，前端 `go:embed`），同时供网页（m.51pwn.com）、macOS/Linux/Windows 桌面壳、Android/HarmonyOS 壳、DLNA 电视与 Subsonic 客户端使用。安装包见 [Releases](https://github.com/hktalent/mplay/releases)。
+认识 mplay —— 你的自托管媒体库，人在哪儿都能听。
+
+mplay 是用 Go 写的本地优先音视频播放器 + 媒体服务器：扫描自己的曲库，自动匹配歌词与字幕，再从网页、桌面/手机壳、DLNA 电视或 OpenSubsonic 客户端访问它。
+
+适合家庭服务器、NAS，以及想把媒体库攥在自己手里的人。欢迎反馈与贡献。
+
+演示/说明：[m.51pwn.com](https://m.51pwn.com/) · 安装包：[Releases](https://github.com/hktalent/mplay/releases)
 
 ## 特性
 
