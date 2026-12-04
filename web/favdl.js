@@ -226,11 +226,13 @@
   // 不能要求前端手上有一个能直接拉的公网 URL。
   function downloadReqOf(ref) {
     if (!ref) return null;
+    const id = String(ref.id || '');
     const base = {
       title: ref.title || '', artist: ref.artist || '', album: ref.album || '',
-      cover: ref.cover || '', duration: ref.duration || 0, source: ref.source || ''
+      cover: ref.cover || '', duration: ref.duration || 0, source: ref.source || '',
+      // 服务端换源要多候选时靠这个 key 找原曲；没有它就退化成单源下载。
+      key: String(ref.key || (id.match(/^[a-z]+:.+$/) ? id : ''))
     };
-    const id = String(ref.id || '');
     const stream = String(ref.stream || '');
     let m = id.match(/^kuwo:(.+)$/) || stream.match(/^\/api\/kuwo\/stream\/([^/?#]+)/) || id.match(/^\/api\/kuwo\/stream\/([^/?#]+)/);
     if (m) {
@@ -278,7 +280,7 @@
       } else {
         B.toast(res.existing
           ? T('曲库里已经有了：') + (entry.title || ref.title || '')
-          : T('已下载并入库：') + (entry.title || ref.title || '') + (entry.duration ? ' · ' + B.fmtTime(entry.duration) : ''));
+          : T('已下载并入库：') + (entry.title || ref.title || '') + (entry.duration ? ' · ' + B.fmtTime(entry.duration) : '') + (res.path ? T('（服务器文件：') + res.path + '）' : ''));
       }
       B.reloadLibrary();
     } catch (e) {

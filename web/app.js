@@ -2224,7 +2224,9 @@
 
   function batchable(r) {
     if (!r) return false;
-    if (r.source === 'kuwo' || String(r.key || '').indexOf('kuwo:') === 0) return true;
+    // 四个音源的本机代理流都能由服务端解析成直链再下载，不能只认酷我。
+    if (/^\/api\/(kuwo|kugou|netease|gequbao)\/stream\//.test(String(r.stream || ''))) return true;
+    if (r.source === 'kuwo' || /^(kuwo|kugou|netease|gequbao):/.test(String(r.key || ''))) return true;
     return /^https?:\/\//i.test(String(r.stream || ''));
   }
 
@@ -2232,7 +2234,7 @@
     // 单曲下载和批量下载共用同一套判定（酷我 rid / 本机代理流 / 公网直链），
     // 免得出现「单曲能下、勾选下载却没反应」这种两套逻辑的分叉。
     if (window.MPFav && window.MPFav.downloadReqOf) {
-      return window.MPFav.downloadReqOf({ id: r.key || r.id, title: r.title, artist: r.artist, album: r.album, cover: r.cover, duration: r.duration, source: r.source, stream: r.stream });
+      return window.MPFav.downloadReqOf({ key: r.key || r.id, id: r.key || r.id, title: r.title, artist: r.artist, album: r.album, cover: r.cover, duration: r.duration, source: r.source, stream: r.stream });
     }
     return null;
   }

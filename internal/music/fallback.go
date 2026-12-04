@@ -26,32 +26,131 @@ type Fallback struct {
 
 // FallbackStream 用搜索结果缓存里的 key 找回歌名/歌手，再去别的音源找可播版本。
 func (s *Searcher) FallbackStream(ctx context.Context, key string) (Fallback, error) {
+	orig, cands, err := s.fallbackCandidates(ctx, key)
+	if err != nil {
+		return Fallback{}, err
+	}
+	wantTitle := normTitle(orig.Title)
+	wantArtist := normTitle(orig.Artist)
+	tried := 0
+	for _, c := range cands {
+		if fallbackRank(c, wantTitle, wantArtist) < 0 {
+			continue
+		}
+		if tried >= 8 {
+			break
+		}
+		tried++
+		link, cacheKey, err := s.resolveForFallback(ctx, c)
+		if err != nil {
+			continue
+		}
+		return Fallback{Link: link, Source: c.SourceName, CacheKey: cacheKey}, nil
+	}
+	return Fallback{}, fmt.Errorf("其它音源也没找到可播版本")
+}
+
+// FallbackStreams 返回最多 limit 个可播候选。下载不能只拿第一个：
+// CDN 可能 403/断流/只给片段，拿到多个候选后可以逐个真下，直到落盘成功。
+func (s *Searcher) FallbackStreams(ctx context.Context, key string, limit int) ([]Fallback, error) {
+	orig, cands, err := s.fallbackCandidates(ctx, key)
+	if err != nil {
+		return nil, err
+	}
+	return s.collectFallbacks(ctx, orig, cands, limit)
+}
+
+// FallbackStreamsFor 不依赖搜索结果缓存，直接按歌名+歌手找多个可下载候选。
+// 榜单、收藏、历史记录里的歌不在搜索缓存里，只有这个入口才能给它们换源。
+func (s *Searcher) FallbackStreamsFor(ctx context.Context, title, artist string, limit int) ([]Fallback, error) {
+	title = strings.TrimSpace(title)
+	if title == "" {
+		return nil, fmt.Errorf("缺少歌名，无法换源")
+	}
+	orig := Result{Title: title, Artist: strings.TrimSpace(artist)}
+	cands, err := s.fallbackCandidatesFor(ctx, orig)
+	if err != nil {
+		return nil, err
+	}
+	return s.collectFallbacks(ctx, orig, cands, limit)
+}
+
+// collectFallbacks 把排好序的候选逐个解析成直链，最多返回 limit 个。
+func (s *Searcher) collectFallbacks(ctx context.Context, orig Result, cands []Result, limit int) ([]Fallback, error) {
+	if limit <= 0 {
+		limit = 6
+	}
+	if limit > 12 {
+		limit = 12
+	}
+	wantTitle := normTitle(orig.Title)
+	wantArtist := normTitle(orig.Artist)
+	out := make([]Fallback, 0, limit)
+	seen := map[string]bool{}
+	tried := 0
+	for _, c := range cands {
+		if len(out) >= limit {
+			break
+		}
+		if fallbackRank(c, wantTitle, wantArtist) < 0 {
+			continue
+		}
+		if tried >= 12 {
+			break
+		}
+		tried++
+		link, cacheKey, err := s.resolveForFallback(ctx, c)
+		if err != nil || link == "" || seen[link] {
+			continue
+		}
+		seen[link] = true
+		out = append(out, Fallback{Link: link, Source: c.SourceName, CacheKey: cacheKey})
+	}
+	if len(out) == 0 {
+		return nil, fmt.Errorf("其它音源也没找到可播版本")
+	}
+	return out, nil
+}
+
+// fallbackCandidates 并发搜其它音源，返回原曲与按「同歌名/同歌手 + 音源偏好」排好序的候选。
+func (s *Searcher) fallbackCandidates(ctx context.Context, key string) (Result, []Result, error) {
 	if s.cache == nil {
-		return Fallback{}, fmt.Errorf("没有可用的搜索结果缓存，无法换源")
+		return Result{}, nil, fmt.Errorf("没有可用的搜索结果缓存，无法换源")
 	}
 	orig, ok := s.cache.FindResult(key)
 	if !ok || strings.TrimSpace(orig.Title) == "" {
-		return Fallback{}, fmt.Errorf("缓存里找不到这首歌，无法换源")
+		return Result{}, nil, fmt.Errorf("缓存里找不到这首歌，无法换源")
 	}
+	cands, err := s.fallbackCandidatesFor(ctx, orig)
+	return orig, cands, err
+}
 
-	type cand struct {
-		r Result
-	}
-	var cands []cand
+// fallbackCandidatesFor 按给定原曲并发搜其它音源并排序。
+func (s *Searcher) fallbackCandidatesFor(ctx context.Context, orig Result) ([]Result, error) {
+	var cands []Result
 	var mu sync.Mutex
 	var wg sync.WaitGroup
-
+	add := func(rs []Result) {
+		mu.Lock()
+		cands = append(cands, rs...)
+		mu.Unlock()
+	}
 	query := strings.TrimSpace(orig.Title + " " + orig.Artist)
 	if s.cfg.EnableNeteaseSong {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
 			if rs, err := s.searchNetease(ctx, query, 12); err == nil {
-				mu.Lock()
-				for _, r := range rs {
-					cands = append(cands, cand{r})
-				}
-				mu.Unlock()
+				add(rs)
+			}
+		}()
+	}
+	if s.cfg.EnableKuwo {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if rs, err := s.searchKuwo(ctx, query, 12); err == nil {
+				add(rs)
 			}
 		}()
 	}
@@ -60,11 +159,7 @@ func (s *Searcher) FallbackStream(ctx context.Context, key string) (Fallback, er
 		go func() {
 			defer wg.Done()
 			if rs, err := s.searchKugou(ctx, query, 12); err == nil {
-				mu.Lock()
-				for _, r := range rs {
-					cands = append(cands, cand{r})
-				}
-				mu.Unlock()
+				add(rs)
 			}
 		}()
 	}
@@ -75,11 +170,7 @@ func (s *Searcher) FallbackStream(ctx context.Context, key string) (Fallback, er
 		go func() {
 			defer wg.Done()
 			if rs, err := s.searchGequbao(ctx, query, 12); err == nil {
-				mu.Lock()
-				for _, r := range rs {
-					cands = append(cands, cand{r})
-				}
-				mu.Unlock()
+				add(rs)
 			}
 		}()
 	}
@@ -87,66 +178,63 @@ func (s *Searcher) FallbackStream(ctx context.Context, key string) (Fallback, er
 
 	wantTitle := normTitle(orig.Title)
 	wantArtist := normTitle(orig.Artist)
-	rank := func(r Result) int {
-		if normTitle(r.Title) != wantTitle {
-			return -1
-		}
-		switch {
-		case wantArtist != "" && strings.Contains(normTitle(r.Artist), wantArtist):
-			return 0
-		case wantArtist != "" && strings.Contains(wantArtist, normTitle(r.Artist)):
-			return 1
-		default:
-			return 2
-		}
-	}
 	// 排序：先按「同歌名/同歌手」分档，同档内优先歌曲宝——
 	// 它给完整 128k，且不需要会员；网易云/酷狗常在这类歌上返回试听片段。
 	// 只按档位排会让「前 4 个候选全是网易云试听」把歌曲宝挤掉。
-	srcBias := func(src string) int {
-		switch src {
-		case "gequbao":
-			return 0
-		case "netease":
-			return 1
-		case "kugou":
-			return 2
-		}
-		return 3
-	}
-	score := func(r Result) int {
-		rk := rank(r)
-		if rk < 0 {
-			return 1 << 20
-		}
-		return rk*10 + srcBias(r.Source)
-	}
 	for i := 1; i < len(cands); i++ {
-		for j := i; j > 0 && score(cands[j].r) < score(cands[j-1].r); j-- {
+		for j := i; j > 0 && fallbackScore(cands[j], wantTitle, wantArtist) < fallbackScore(cands[j-1], wantTitle, wantArtist); j-- {
 			cands[j], cands[j-1] = cands[j-1], cands[j]
 		}
 	}
+	return cands, nil
+}
 
-	tried := 0
-	for _, c := range cands {
-		if rank(c.r) < 0 {
-			continue
-		}
-		if tried >= 8 {
-			break
-		}
-		tried++
-		link, cacheKey, err := s.resolveForFallback(ctx, c.r)
-		if err != nil {
-			continue
-		}
-		return Fallback{Link: link, Source: c.r.SourceName, CacheKey: cacheKey}, nil
+func fallbackRank(r Result, wantTitle, wantArtist string) int {
+	if normTitle(r.Title) != wantTitle {
+		return -1
 	}
-	return Fallback{}, fmt.Errorf("酷我这首只提供客户端提示音，其它音源也没找到可播版本")
+	switch {
+	case wantArtist != "" && strings.Contains(normTitle(r.Artist), wantArtist):
+		return 0
+	case wantArtist != "" && strings.Contains(wantArtist, normTitle(r.Artist)):
+		return 1
+	default:
+		return 2
+	}
+}
+
+func fallbackScore(r Result, wantTitle, wantArtist string) int {
+	rk := fallbackRank(r, wantTitle, wantArtist)
+	if rk < 0 {
+		return 1 << 20
+	}
+	bias := 3
+	switch r.Source {
+	case "gequbao":
+		bias = 0
+	case "kuwo":
+		bias = 4
+	case "netease":
+		bias = 1
+	case "kugou":
+		bias = 2
+	}
+	return rk*10 + bias
 }
 
 func (s *Searcher) resolveForFallback(ctx context.Context, r Result) (link, cacheKey string, err error) {
 	switch r.Source {
+	case "kuwo":
+		id := strings.TrimPrefix(r.Key, "kuwo:")
+		u, err := s.ResolveKuwo(ctx, id)
+		if err != nil {
+			return "", "", err
+		}
+		meta, perr := probeAudio(ctx, s.http, u, "https://www.kuwo.cn/")
+		if perr == nil && looksTruncated(meta) {
+			return "", "", fmt.Errorf("酷我只返回试听片段")
+		}
+		return u, "kuwo-" + id, nil
 	case "netease":
 		id := strings.TrimPrefix(r.Key, "netease:")
 		u, err := s.ResolveNetease(ctx, id)

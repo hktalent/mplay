@@ -55,6 +55,7 @@ var downloadClient = &http.Client{
 
 type downloadReq struct {
 	Kind     string  `json:"kind"` // kuwo | url
+	Key      string  `json:"key"`  // 搜索结果缓存 key（如 kuwo:228908），换源时用
 	RID      string  `json:"rid"`
 	URL      string  `json:"url"`
 	Title    string  `json:"title"`
@@ -112,7 +113,13 @@ var proxyStreamPrefix = []struct{ prefix, source string }{
 }
 
 // proxyStreamInfo 是代理流解析结果：真实直链对应的音源与需要告知用户的说明。
-type proxyStreamInfo struct{ source, note string }
+type proxyStreamInfo struct{ source, note, key string }
+
+// dlCandidate 是一份可尝试的音频地址：真实直链 + 需要告诉用户的换源说明。
+type dlCandidate struct {
+	url  string
+	note string
+}
 
 // resolveProxyStream 识别 /api/<source>/stream/<id> 这种本机代理地址，解析成真实直链。
 // 相对路径、以及指向本机/任意实例的同型路径都接受：路径里前缀后面的那段就是音源 ID，
@@ -147,7 +154,7 @@ func (s *Server) resolveProxyStream(ctx context.Context, raw string) (string, pr
 		if err != nil {
 			return "", proxyStreamInfo{}, false, fmt.Errorf("解析%s直链失败: %w", p.source, err)
 		}
-		return direct, proxyStreamInfo{source: p.source, note: note}, true, nil
+		return direct, proxyStreamInfo{source: p.source, note: note, key: p.source + ":" + id}, true, nil
 	}
 	return "", proxyStreamInfo{}, false, nil
 }
@@ -238,7 +245,7 @@ func (s *Server) downloadOneOpts(ctx context.Context, req downloadReq, allowQueu
 	if kind == "" {
 		kind = "url"
 	}
-	var srcURL, fallbackNote string
+	var srcURL, fallbackNote, srcKey string
 	var resolveErr error
 	switch kind {
 	case "kuwo":
@@ -251,6 +258,7 @@ func (s *Server) downloadOneOpts(ctx context.Context, req downloadReq, allowQueu
 		}
 		rctx, cancel := context.WithTimeout(ctx, 25*time.Second)
 		defer cancel()
+		srcKey = "kuwo:" + rid
 		u, note, err := s.resolveSourceWithFallback(rctx, "kuwo", rid)
 		if err != nil {
 			resolveErr = errors.New("解析酷我直链失败: " + err.Error())
@@ -275,9 +283,13 @@ func (s *Server) downloadOneOpts(ctx context.Context, req downloadReq, allowQueu
 		} else if ok {
 			srcURL = direct
 			fallbackNote = src.note
+			srcKey = src.key
 			if req.Source == "" {
 				req.Source = src.source
 			}
+		}
+		if req.Key == "" {
+			req.Key = srcKey
 		}
 	default:
 		return downloadOutcome{}, fmt.Errorf("不支持的下载类型: %s", kind)
@@ -288,7 +300,7 @@ func (s *Server) downloadOneOpts(ctx context.Context, req downloadReq, allowQueu
 	if req.Title != "" {
 		if e, ok := s.findExistingDownload(req.Title, req.Artist); ok {
 			s.insights.recordDownload(req.Title, req.Artist, req.Source)
-			return downloadOutcome{Entry: e, Path: e.Path, Existing: true}, nil
+			return downloadOutcome{Entry: e, Path: e.Path, Size: e.Size, Existing: true}, nil
 		}
 	}
 
@@ -299,21 +311,44 @@ func (s *Server) downloadOneOpts(ctx context.Context, req downloadReq, allowQueu
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return downloadOutcome{}, fmt.Errorf("创建下载目录失败: %w", err)
 	}
+	// 服务器上已经落地过、但还没进索引的文件也直接复用：扫描延迟、实例重启、
+	// 手工放进下载目录都会出现「文件在盘上，曲库还没有」的情况。
+	if e, ok := s.findLandedDownload(dir, req.Title, req.Artist); ok {
+		s.insights.recordDownload(req.Title, req.Artist, req.Source)
+		return downloadOutcome{Entry: e, Path: e.Path, Size: e.Size, Existing: true, Note: "服务器上已有这份文件，直接复用"}, nil
+	}
 
-	// 第一层：直连。
+	// 第一层：直连 + 多候选换源。解析出的第一个地址可能 403、断流，或只给片段；
+	// 不能停在第一个失败上，把其它音源/其它候选逐个真下，直到有一份完整落盘。
 	var directErr error
 	if resolveErr != nil {
 		directErr = resolveErr
-	} else {
-		if err := netguard.CheckURL(ctx, srcURL); err != nil {
-			directErr = errors.New("下载地址不可用: " + err.Error())
-		} else {
-			path, size, ext, err := s.fetchToFile(ctx, srcURL, dir, req.Title, req.Artist)
-			if err == nil {
-				return s.finishDownload(ctx, path, size, ext, req, kind, srcURL, fallbackNote)
-			}
-			directErr = fmt.Errorf("直连下载失败: %w", err)
+	}
+	cands := make([]dlCandidate, 0, 8)
+	if srcURL != "" {
+		cands = append(cands, dlCandidate{url: srcURL, note: fallbackNote})
+	}
+	tried := map[string]bool{}
+	out, err := s.tryDownloadCandidates(ctx, cands, tried, req, kind, dir)
+	if err == nil {
+		return out, nil
+	}
+	if err != nil && len(cands) > 0 {
+		directErr = err
+	}
+	key := strings.TrimSpace(req.Key)
+	if key == "" {
+		key = srcKey
+	}
+	if fb := s.fallbackDownloadCandidates(ctx, key, req.Title, req.Artist, tried); len(fb) > 0 {
+		out, err = s.tryDownloadCandidates(ctx, fb, tried, req, kind, dir)
+		if err == nil {
+			return out, nil
 		}
+		directErr = fmt.Errorf("%v；换源后仍失败: %w", directErr, err)
+	}
+	if directErr == nil {
+		directErr = errors.New("没有可用的音频地址")
 	}
 
 	// 第二层：P2P。别的客户端共享出来的同一首，本地文件是完整的，直接取字节即可，
@@ -370,7 +405,7 @@ func (s *Server) finishDownload(ctx context.Context, path string, size int64, ex
 	// 之后播放才发现不对。用搜索结果里的时长做一次粗校验：源时长明显超过
 	// 一分钟，而文件不足 60 秒，就判定为试听片段并删除，让队列把这条标成
 	// 可解释的失败（而不是静默存一份坏文件）。
-	if ext == ".mp3" && req.Duration > 120 {
+	if req.Duration > 120 {
 		if tags := media.ReadTags(path, ext); tags.Duration > 0 && tags.Duration < 60 {
 			_ = os.Remove(path)
 			return downloadOutcome{}, fmt.Errorf("只返回了 %.0f 秒试听片段（完整时长约 %.0f 秒），已丢弃，未入库", tags.Duration, req.Duration)
@@ -412,6 +447,137 @@ func (s *Server) finishDownload(ctx context.Context, path string, size int64, ex
 	}
 	s.insights.recordDownload(req.Title, req.Artist, req.Source)
 	return downloadOutcome{Entry: entry, Path: path, Size: size, Note: note}, nil
+}
+
+// refererForURL 给各音源 CDN 带上必须的 Referer：歌曲宝给的是酷我 CDN，
+// 不带 kuwo Referer 会 403；酷狗/网易云的部分地址也有同样的防盗链。
+func refererForURL(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return ""
+	}
+	host := strings.ToLower(u.Hostname())
+	switch {
+	case strings.Contains(host, "kuwo"):
+		return "https://www.kuwo.cn/"
+	case strings.Contains(host, "kugou"):
+		return "https://www.kugou.com/"
+	case strings.Contains(host, "163.com"), strings.Contains(host, "126.net"), strings.Contains(host, "127.net"):
+		return "https://music.163.com/"
+	case strings.Contains(host, "gequbao"):
+		return "https://www.gequbao.com/"
+	}
+	return ""
+}
+
+// tryDownloadCandidates 逐个候选真下，只有完整落盘并入库才返回成功。
+// 试听片段/403/断流都会删掉临时文件并继续下一个，避免「第一个候选失败=整首下载失败」。
+func (s *Server) tryDownloadCandidates(ctx context.Context, cands []dlCandidate, tried map[string]bool, req downloadReq, kind, dir string) (downloadOutcome, error) {
+	if tried == nil {
+		tried = map[string]bool{}
+	}
+	var last error
+	total := 0
+	for _, c := range cands {
+		if c.url == "" || tried[c.url] {
+			continue
+		}
+		tried[c.url] = true
+		total++
+		if err := netguard.CheckURL(ctx, c.url); err != nil {
+			last = fmt.Errorf("下载地址不可用: %w", err)
+			continue
+		}
+		path, size, ext, err := s.fetchToFile(ctx, c.url, dir, req.Title, req.Artist)
+		if err != nil {
+			last = fmt.Errorf("直连下载失败: %w", err)
+			continue
+		}
+		out, err := s.finishDownload(ctx, path, size, ext, req, kind, c.url, c.note)
+		if err == nil {
+			return out, nil
+		}
+		// 片段已在校验里删掉；换下一个候选，不把残片留在盘上。
+		last = err
+	}
+	if last != nil {
+		return downloadOutcome{}, last
+	}
+	if total == 0 {
+		return downloadOutcome{}, errors.New("没有可尝试的音频地址")
+	}
+	return downloadOutcome{}, errors.New("候选音频都不可用")
+}
+
+// fallbackDownloadCandidates 用原曲 key 去其它音源搜同曲，返回多个可尝试的直链。
+func (s *Server) fallbackDownloadCandidates(ctx context.Context, key, title, artist string, skip map[string]bool) []dlCandidate {
+	key = strings.TrimSpace(key)
+	if s.o.Search == nil {
+		return nil
+	}
+	rctx, cancel := context.WithTimeout(ctx, 60*time.Second)
+	defer cancel()
+	var fbs []music.Fallback
+	var err error
+	if key != "" {
+		fbs, err = s.o.Search.FallbackStreams(rctx, key, 6)
+	}
+	// 榜单/收藏/历史里的歌不在搜索结果缓存里，按歌名+歌手再找一遍。
+	if len(fbs) == 0 {
+		fbs, err = s.o.Search.FallbackStreamsFor(rctx, title, artist, 6)
+	}
+	if err != nil || len(fbs) == 0 {
+		return nil
+	}
+	out := make([]dlCandidate, 0, len(fbs))
+	for _, fb := range fbs {
+		if fb.Link == "" || (skip != nil && skip[fb.Link]) {
+			continue
+		}
+		label := fb.Source
+		if label == "" {
+			label = "其它音源"
+		}
+		out = append(out, dlCandidate{url: fb.Link, note: "原音源不可用，已改用" + label + "的版本"})
+	}
+	return out
+}
+
+// findLandedDownload 在下载目录里找已经落地、但可能还没进索引的同曲文件。
+// 先比标签，再退化为文件名包含歌名/歌手，命中后补进曲库直接复用，不重复下载。
+func (s *Server) findLandedDownload(dir, title, artist string) (media.Entry, bool) {
+	nt := normName(title)
+	if nt == "" || dir == "" {
+		return media.Entry{}, false
+	}
+	na := normName(artist)
+	items, err := os.ReadDir(dir)
+	if err != nil {
+		return media.Entry{}, false
+	}
+	for _, de := range items {
+		if de.IsDir() || strings.HasPrefix(de.Name(), ".") {
+			continue
+		}
+		ext := strings.ToLower(filepath.Ext(de.Name()))
+		switch ext {
+		case ".mp3", ".m4a", ".aac", ".flac", ".ogg", ".wav", ".opus":
+		default:
+			continue
+		}
+		path := filepath.Join(dir, de.Name())
+		tags := media.ReadTags(path, ext)
+		byTag := normName(tags.Title) == nt && (na == "" || normName(tags.Artist) == na)
+		base := normName(strings.TrimSuffix(de.Name(), ext))
+		byName := strings.Contains(base, nt) && (na == "" || strings.Contains(base, na))
+		if !byTag && !byName {
+			continue
+		}
+		if e, err := s.o.Lib.AddFile(path); err == nil {
+			return e, true
+		}
+	}
+	return media.Entry{}, false
 }
 
 // briefErr 把一段可能很长的错误压成适合放进提示语的一句话。
@@ -565,6 +731,9 @@ func (s *Server) fetchToFile(ctx context.Context, srcURL, dir, title, artist str
 	}
 	req.Header.Set("User-Agent", "Mozilla/5.0 (compatible; mplay/2.0; +https://m.51pwn.com)")
 	req.Header.Set("Accept", "audio/*,*/*;q=0.8")
+	if ref := refererForURL(srcURL); ref != "" {
+		req.Header.Set("Referer", ref)
+	}
 
 	resp, err := downloadClient.Do(req)
 	if err != nil {

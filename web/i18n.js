@@ -642,6 +642,7 @@
     ["点 ❤️ 收藏的歌都在这里，跨设备共享同一份收藏", "Every song you heart shows up here, shared across your devices"],
     [" 首 · 收藏跟着账号/实例走，任何一台设备都能看到", " tracks · favorites follow your instance, visible from any device"],
     ["已下载并入库：", "Downloaded into library: "],
+    ["（服务器文件：", " (server file: "],
     ["曲库里已经有了：", "Already in the library: "],
     ["开始下载：", "Downloading: "],
     ["（完成后自动入库）", " (it lands in the library when done)"],
