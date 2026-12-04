@@ -99,7 +99,7 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 		// 现搜成功就广播给对端（异步、带超时、失败仅记日志），
 		// 这样「搜过一次」这件事对所有实例都永久有效，而不是只有本机。
 		if len(results) > 0 {
-			go s.pushShared(q, music.SearchFetchLimit, music.PlayableResults(results), errs)
+			go s.pushShared(q, music.SearchFetchLimit, s.o.Search.FilterKuwoBlocked(music.PlayableResults(results)), errs)
 		}
 	}
 	// 旧缓存里可能还残留酷我漏转义的 "u0026"（歌手连接符），统一在响应前
@@ -114,6 +114,9 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 	// 合并去重后的完整结果集先过滤：没有地址、试听、会员/付费、无法直连、
 	// 十几秒片段的都不送到前端，也不参与分页计数。
 	all := music.PlayableResults(results)
+	// 已知「酷我客户端提示音」的条目直接出局；未知的酷我条目在下面按当前页
+	// 做一次真实解析确认，避免把 200 响应 + 11 秒提示音当成正常歌推给前端。
+	all = s.o.Search.FilterKuwoBlocked(all)
 	total := len(all)
 	totalPages := (total + pageSize - 1) / pageSize
 	if totalPages < 1 {
@@ -131,6 +134,9 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 		end = total
 	}
 	pageResults := all[start:end]
+	// 只对当前页做真实解析确认：酷我返回 200 但内容是 11 秒提示音的条目
+	// 在这里被剔除，前端连卡片都不会看到，更不会走到下载/播放。
+	pageResults = s.o.Search.FilterKuwoClientOnly(ctx, pageResults)
 
 	// 直链是临时签名，不写缓存、不广播；只有调用方显式 direct=1 才补。
 	// 注意 withDirectLinks 会返回副本，避免把 Direct 字段写进缓存里的切片。
@@ -179,7 +185,7 @@ func (s *Server) handleSearchShared(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"query": q, "cached": true, "results": music.PlayableResults(music.TrimEntry(e, limit)),
+		"query": q, "cached": true, "results": s.o.Search.FilterKuwoBlocked(music.PlayableResults(music.TrimEntry(e, limit))),
 		"errors": e.Errors, "at": e.At, "stamp": music.CacheStamp(s.o.Cfg),
 	})
 }

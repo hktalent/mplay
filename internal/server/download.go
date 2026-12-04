@@ -20,6 +20,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/hktalent/mplay/internal/media"
@@ -54,8 +55,9 @@ var downloadClient = &http.Client{
 }
 
 type downloadReq struct {
-	Kind     string  `json:"kind"` // kuwo | url
+	Kind     string  `json:"kind"` // kuwo | url | library
 	Key      string  `json:"key"`  // 搜索结果缓存 key（如 kuwo:228908），换源时用
+	ID       string  `json:"id"`   // library：曲库媒体 ID
 	RID      string  `json:"rid"`
 	URL      string  `json:"url"`
 	Title    string  `json:"title"`
@@ -104,6 +106,48 @@ func (s *Server) handleDownload(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// handleDownloadPrepare 是浏览器「另存为」的统一入口：
+// 先跑完全部取源（本地曲库 / 各音源 / P2P），拿到一份已经校验可播放的本地文件，
+// 再把媒体 ID 和一次性下载地址交给前端。前端用 File System Access API 直接流式写入
+// 用户选好的文件，浏览器不支持时退回带 Content-Disposition: attachment 的地址。
+func (s *Server) handleDownloadPrepare(w http.ResponseWriter, r *http.Request) {
+	var req downloadReq
+	if err := decodeBody(r, &req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "请求体格式错误: " + err.Error()})
+		return
+	}
+	out, err := s.downloadOne(r.Context(), req)
+	if err != nil {
+		writeJSON(w, http.StatusBadGateway, map[string]any{"error": err.Error()})
+		return
+	}
+	if out.Queued {
+		writeJSON(w, http.StatusAccepted, map[string]any{
+			"ok": true, "queued": true, "jobId": out.JobID, "note": out.Note,
+		})
+		return
+	}
+	e := out.Entry
+	if e.ID == "" {
+		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": "已取到文件但没有可下载的媒体 ID"})
+		return
+	}
+	name := e.Name
+	if name == "" {
+		name = suggestName(req.Title, req.Artist, e.Ext)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":       true,
+		"id":       e.ID,
+		"url":      "/media/" + url.PathEscape(e.ID) + "?download=1",
+		"name":     name,
+		"ext":      e.Ext,
+		"size":     out.Size,
+		"existing": out.Existing,
+		"note":     out.Note,
+	})
+}
+
 // proxyStreamPrefix 把「本机代理流」前缀映射到音源名。
 var proxyStreamPrefix = []struct{ prefix, source string }{
 	{"/api/kuwo/stream/", "kuwo"},
@@ -119,6 +163,7 @@ type proxyStreamInfo struct{ source, note, key string }
 type dlCandidate struct {
 	url  string
 	note string
+	peer *peerHit
 }
 
 // resolveProxyStream 识别 /api/<source>/stream/<id> 这种本机代理地址，解析成真实直链。
@@ -233,10 +278,9 @@ func (s *Server) downloadOneNoQueue(ctx context.Context, req downloadReq) (downl
 }
 
 // downloadOneOpts 的取源顺序，对应「当前模式取不到就别硬失败」这件事：
-//  1. 曲库里已有同曲 → 直接复用，不重复落盘；
-//  2. 解析直链（含换源）能取到 → 正常下载；
-//  3. 直连取不到（付费、只给提示音、源站抽风）→ 到 P2P 对端的共享曲库里找同曲，直接从对端取文件；
-//  4. 仍然没有 → 交给后台队列排队重试，前端立刻看到「已排队」而不是一句生硬的失败。
+//  1. 曲库里已有同曲（按 ID，或同标题+歌手）→ 直接复用，不重复落盘；
+//  2. 三路并行：当前音源/直链、其它音源候选、在线对端共享曲库；
+//  3. 三路都取不到 → 交给后台队列排队重试，前端立刻看到「已排队」而不是一句生硬的失败。
 func (s *Server) downloadOneOpts(ctx context.Context, req downloadReq, allowQueue bool) (downloadOutcome, error) {
 	if s.o.Lib == nil {
 		return downloadOutcome{}, errors.New("当前实例没有曲库，无法下载入库")
@@ -245,62 +289,22 @@ func (s *Server) downloadOneOpts(ctx context.Context, req downloadReq, allowQueu
 	if kind == "" {
 		kind = "url"
 	}
-	var srcURL, fallbackNote, srcKey string
-	var resolveErr error
-	switch kind {
-	case "kuwo":
-		if !s.o.Cfg.EnableKuwo {
-			return downloadOutcome{}, errors.New("酷我音源已在设置里关闭")
-		}
-		rid, ok := music.KuwoRID(req.RID)
-		if !ok {
-			return downloadOutcome{}, errors.New("无效的酷我歌曲 ID")
-		}
-		rctx, cancel := context.WithTimeout(ctx, 25*time.Second)
-		defer cancel()
-		srcKey = "kuwo:" + rid
-		u, note, err := s.resolveSourceWithFallback(rctx, "kuwo", rid)
-		if err != nil {
-			resolveErr = errors.New("解析酷我直链失败: " + err.Error())
-		} else {
-			srcURL = u
-			fallbackNote = note
-		}
-		if req.Source == "" {
-			req.Source = "kuwo"
-		}
-	case "url":
-		srcURL = strings.TrimSpace(req.URL)
-		if srcURL == "" {
-			return downloadOutcome{}, errors.New("缺少下载地址")
-		}
-		// 搜索结果里的 stream 是本机代理地址（/api/kuwo/stream/<rid> 之类），
-		// 不是能直接拉的公网 URL——播放走代理没问题，下载必须先在服务端换成签名直链，
-		// 否则前端只能拿到一个相对路径，下载永远失败。
-		if direct, src, ok, err := s.resolveProxyStream(ctx, srcURL); err != nil {
-			resolveErr = err
-			srcURL = ""
-		} else if ok {
-			srcURL = direct
-			fallbackNote = src.note
-			srcKey = src.key
-			if req.Source == "" {
-				req.Source = src.source
+
+	// 本地曲库是第一优先级：按 ID 命中时不用解析、不用联网，直接拿现有文件。
+	if id := strings.TrimSpace(req.ID); id != "" {
+		if e, ok := s.o.Lib.Get(id); ok {
+			if st, err := os.Stat(e.Path); err == nil && !st.IsDir() {
+				s.insights.recordDownload(e.Title, e.Artist, req.Source)
+				return downloadOutcome{Entry: e, Path: e.Path, Size: e.Size, Existing: true, Note: "曲库里已有这份文件，直接复用"}, nil
 			}
 		}
-		if req.Key == "" {
-			req.Key = srcKey
-		}
-	default:
-		return downloadOutcome{}, fmt.Errorf("不支持的下载类型: %s", kind)
 	}
-
 	// 已经下过同一首（同标题+同歌手且文件还在）就直接复用：
 	// 在线搜索是「永久共享」的，没必要每次搜索都多存一份。
 	if req.Title != "" {
 		if e, ok := s.findExistingDownload(req.Title, req.Artist); ok {
 			s.insights.recordDownload(req.Title, req.Artist, req.Source)
-			return downloadOutcome{Entry: e, Path: e.Path, Size: e.Size, Existing: true}, nil
+			return downloadOutcome{Entry: e, Path: e.Path, Size: e.Size, Existing: true, Note: "曲库里已有这份文件，直接复用"}, nil
 		}
 	}
 
@@ -313,56 +317,86 @@ func (s *Server) downloadOneOpts(ctx context.Context, req downloadReq, allowQueu
 	}
 	// 服务器上已经落地过、但还没进索引的文件也直接复用：扫描延迟、实例重启、
 	// 手工放进下载目录都会出现「文件在盘上，曲库还没有」的情况。
-	if e, ok := s.findLandedDownload(dir, req.Title, req.Artist); ok {
-		s.insights.recordDownload(req.Title, req.Artist, req.Source)
-		return downloadOutcome{Entry: e, Path: e.Path, Size: e.Size, Existing: true, Note: "服务器上已有这份文件，直接复用"}, nil
+	if req.Title != "" {
+		if e, ok := s.findLandedDownload(dir, req.Title, req.Artist); ok {
+			s.insights.recordDownload(req.Title, req.Artist, req.Source)
+			return downloadOutcome{Entry: e, Path: e.Path, Size: e.Size, Existing: true, Note: "服务器上已有这份文件，直接复用"}, nil
+		}
 	}
 
-	// 第一层：直连 + 多候选换源。解析出的第一个地址可能 403、断流，或只给片段；
-	// 不能停在第一个失败上，把其它音源/其它候选逐个真下，直到有一份完整落盘。
-	var directErr error
-	if resolveErr != nil {
-		directErr = resolveErr
+	var (
+		first  func(context.Context) (dlCandidate, bool)
+		srcKey string
+	)
+	switch kind {
+	case "kuwo":
+		if !s.o.Cfg.EnableKuwo {
+			return downloadOutcome{}, errors.New("酷我音源已在设置里关闭")
+		}
+		rid, ok := music.KuwoRID(req.RID)
+		if !ok {
+			return downloadOutcome{}, errors.New("无效的酷我歌曲 ID")
+		}
+		srcKey = "kuwo:" + rid
+		if req.Source == "" {
+			req.Source = "kuwo"
+		}
+		first = func(rctx context.Context) (dlCandidate, bool) {
+			c, cancel := context.WithTimeout(rctx, 25*time.Second)
+			defer cancel()
+			u, note, err := s.resolveSourceWithFallback(c, "kuwo", rid)
+			if err != nil || u == "" {
+				return dlCandidate{}, false
+			}
+			return dlCandidate{url: u, note: note}, true
+		}
+	case "url":
+		raw := strings.TrimSpace(req.URL)
+		if raw == "" {
+			return downloadOutcome{}, errors.New("缺少下载地址")
+		}
+		srcKey = proxyStreamKey(raw)
+		if req.Key == "" {
+			req.Key = srcKey
+		}
+		if src := strings.TrimSpace(req.Source); src == "" && srcKey != "" {
+			req.Source = strings.SplitN(srcKey, ":", 2)[0]
+		}
+		first = func(rctx context.Context) (dlCandidate, bool) {
+			// 搜索结果里的 stream 是本机代理地址（/api/kuwo/stream/<rid> 之类），
+			// 播放走代理没问题，下载必须先在服务端换成签名直链。
+			if direct, info, ok, err := s.resolveProxyStream(rctx, raw); err == nil && ok {
+				return dlCandidate{url: direct, note: info.note}, true
+			}
+			if strings.HasPrefix(raw, "http://") || strings.HasPrefix(raw, "https://") {
+				return dlCandidate{url: raw}, true
+			}
+			return dlCandidate{}, false
+		}
+	case "library":
+		// 本地没命中时，用标题+歌手继续走其它音源/P2P；没有标题就无从找起。
+		if strings.TrimSpace(req.Title) == "" {
+			return downloadOutcome{}, errors.New("曲库里没有这首歌，且缺少歌名，无法换源")
+		}
+	default:
+		return downloadOutcome{}, fmt.Errorf("不支持的下载类型: %s", kind)
 	}
-	cands := make([]dlCandidate, 0, 8)
-	if srcURL != "" {
-		cands = append(cands, dlCandidate{url: srcURL, note: fallbackNote})
-	}
-	tried := map[string]bool{}
-	out, err := s.tryDownloadCandidates(ctx, cands, tried, req, kind, dir)
-	if err == nil {
-		return out, nil
-	}
-	if err != nil && len(cands) > 0 {
-		directErr = err
-	}
+
 	key := strings.TrimSpace(req.Key)
 	if key == "" {
 		key = srcKey
 	}
-	if fb := s.fallbackDownloadCandidates(ctx, key, req.Title, req.Artist, tried); len(fb) > 0 {
-		out, err = s.tryDownloadCandidates(ctx, fb, tried, req, kind, dir)
-		if err == nil {
-			return out, nil
-		}
-		directErr = fmt.Errorf("%v；换源后仍失败: %w", directErr, err)
+	title, artist := req.Title, req.Artist
+	fallback := func(rctx context.Context) []dlCandidate {
+		return s.fallbackDownloadCandidates(rctx, key, title, artist, nil)
 	}
-	if directErr == nil {
-		directErr = errors.New("没有可用的音频地址")
+	out, err := s.raceDownload(ctx, req, kind, dir, first, fallback, true)
+	if err == nil {
+		return out, nil
 	}
+	directErr := err
 
-	// 第二层：P2P。别的客户端共享出来的同一首，本地文件是完整的，直接取字节即可，
-	// 也不用再走一遍音源签名/换源。只认在线且正在共享的对端。
-	if hit, ok := s.findPeerCopy(req.Title, req.Artist, req.Duration); ok {
-		path, size, ext, perr := s.fetchPeerToFile(ctx, hit, dir, req.Title, req.Artist)
-		if perr == nil {
-			note := "直连取不到（" + briefErr(directErr) + "），已从对端「" + hit.peerName + "」的共享曲库取得"
-			return s.finishDownload(ctx, path, size, ext, req, kind, "", note)
-		}
-		directErr = fmt.Errorf("%s；从对端「%s」取也失败: %w", directErr.Error(), hit.peerName, perr)
-	}
-
-	// 第三层：后台排队。签名地址和网络都会恢复，用户不该为一次失败反复点。
+	// 后台排队：签名地址和网络都会恢复，用户不该为一次失败反复点。
 	if allowQueue && s.dl != nil {
 		// 同一首已经在排队/下载中就别再建一个任务，直接告诉用户在跑了。
 		if jobID, ok := s.dl.hasPending(req.Title, req.Artist, req.RID); ok {
@@ -384,9 +418,211 @@ func (s *Server) downloadOneOpts(ctx context.Context, req downloadReq, allowQueu
 	return downloadOutcome{}, directErr
 }
 
+// proxyStreamKey 只解析 /api/<source>/stream/<id> 的形式，不联网；
+// 给换源逻辑一个稳定 key，避免在并发闭包里改 req 造成数据竞争。
+func proxyStreamKey(raw string) string {
+	if i := strings.Index(raw, "://"); i >= 0 {
+		if u, err := url.Parse(raw); err == nil {
+			raw = u.EscapedPath()
+		}
+	}
+	if i := strings.IndexAny(raw, "?#"); i >= 0 {
+		raw = raw[:i]
+	}
+	for _, p := range proxyStreamPrefix {
+		if strings.HasPrefix(raw, p.prefix) {
+			id := strings.TrimPrefix(raw, p.prefix)
+			if id != "" && !strings.Contains(id, "/") {
+				return p.source + ":" + id
+			}
+		}
+	}
+	return ""
+}
+
+// dlAttempt 是一路取源的结果；只有完整、可播放的音频才会进入 finishDownload。
+type dlAttempt struct {
+	path   string
+	size   int64
+	ext    string
+	srcURL string
+	note   string
+	err    error
+}
+
+// raceDownload 同时启动三类来源：
+//   - first：当前音源或用户给的直链；
+//   - fallback：其它音源的同曲候选；
+//   - P2P：所有在线对端里同一首的共享文件。
+//
+// 哪一路先拿到「完整且可播放」的文件，就用哪一路；其余请求立刻取消并删除临时文件。
+// 这样不会出现「酷我解析卡 25 秒，其实对端早就有这份文件」的等待。
+func (s *Server) raceDownload(ctx context.Context, req downloadReq, kind, dir string, first func(context.Context) (dlCandidate, bool), fallback func(context.Context) []dlCandidate, peers bool) (downloadOutcome, error) {
+	rctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	ch := make(chan dlAttempt, 32)
+	var fetchWG, planWG sync.WaitGroup
+	var seenMu sync.Mutex
+	seen := map[string]bool{}
+
+	launch := func(c dlCandidate) {
+		key := c.url
+		if c.peer != nil {
+			key = "peer:" + c.peer.node.Config.URL + ":" + c.peer.id
+		}
+		if key == "" {
+			return
+		}
+		seenMu.Lock()
+		if seen[key] {
+			seenMu.Unlock()
+			return
+		}
+		seen[key] = true
+		seenMu.Unlock()
+
+		fetchWG.Add(1)
+		go func() {
+			defer fetchWG.Done()
+			if rctx.Err() != nil {
+				return
+			}
+			var path string
+			var size int64
+			var ext string
+			var err error
+			if c.peer != nil {
+				path, size, ext, err = s.fetchPeerToFile(rctx, *c.peer, dir, req.Title, req.Artist)
+			} else {
+				if err = netguard.CheckURL(rctx, c.url); err == nil {
+					path, size, ext, err = s.fetchToFile(rctx, c.url, dir, req.Title, req.Artist)
+				}
+			}
+			if err == nil {
+				if perr := checkPlayableDownload(path, ext, req.Duration); perr != nil {
+					_ = os.Remove(path)
+					err = perr
+				}
+			}
+			att := dlAttempt{path: path, size: size, ext: ext, srcURL: c.url, note: c.note, err: err}
+			select {
+			case ch <- att:
+			case <-rctx.Done():
+				if path != "" {
+					_ = os.Remove(path)
+				}
+			}
+		}()
+	}
+
+	if first != nil {
+		planWG.Add(1)
+		go func() {
+			defer planWG.Done()
+			if c, ok := first(rctx); ok {
+				launch(c)
+			}
+		}()
+	}
+	if fallback != nil {
+		planWG.Add(1)
+		go func() {
+			defer planWG.Done()
+			for _, c := range fallback(rctx) {
+				if rctx.Err() != nil {
+					return
+				}
+				launch(c)
+			}
+		}()
+	}
+	if peers {
+		planWG.Add(1)
+		go func() {
+			defer planWG.Done()
+			for _, hit := range s.findPeerCopies(req.Title, req.Artist, req.Duration, 8) {
+				h := hit
+				launch(dlCandidate{peer: &h, note: "已从对端「" + h.peerName + "」的共享曲库取得"})
+			}
+		}()
+	}
+	go func() {
+		planWG.Wait()
+		fetchWG.Wait()
+		close(ch)
+	}()
+
+	var last error
+	for att := range ch {
+		if att.err != nil {
+			last = att.err
+			continue
+		}
+		out, err := s.finishDownload(rctx, att.path, att.size, att.ext, req, kind, att.srcURL, att.note)
+		if err == nil {
+			cancel()
+			// 已经完成但还没被消费的候选文件也要删掉，不能留在下载目录里。
+			go func() {
+				for x := range ch {
+					if x.path != "" {
+						_ = os.Remove(x.path)
+					}
+				}
+			}()
+			return out, nil
+		}
+		_ = os.Remove(att.path)
+		last = err
+	}
+	if last == nil {
+		last = errors.New("所有取源方式都失败")
+	}
+	return downloadOutcome{}, last
+}
+
+// checkPlayableDownload 是「得到能够播放的文件」的判据：
+// 大小、文件头嗅探，以及在知道原曲时长时拒绝明显的试听残片。
+func checkPlayableDownload(path, ext string, want float64) error {
+	st, err := os.Stat(path)
+	if err != nil {
+		return err
+	}
+	if st.Size() < music.MinAudioBytes {
+		return fmt.Errorf("文件只有 %d KB，小于 200 KB，多半是提示音或试听残片", st.Size()/1024)
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	head := make([]byte, 4096)
+	n, _ := f.Read(head)
+	f.Close()
+	if !media.SniffAudio(head[:n]) {
+		switch strings.ToLower(ext) {
+		case ".mp4", ".m4v", ".mkv", ".webm", ".mov", ".avi", ".ts", ".flv", ".wmv":
+			// 视频文件不要求音频嗅探通过；大小和后续 ffprobe/标签校验会兜底。
+		default:
+			return errors.New("下载到的内容不是可识别的音频")
+		}
+	}
+	if want > 120 {
+		if tags := media.ReadTags(path, ext); tags.Duration > 0 && tags.Duration < 60 {
+			return fmt.Errorf("只返回了 %.0f 秒试听片段（完整时长约 %.0f 秒）", tags.Duration, want)
+		}
+	}
+	return nil
+}
+
 // finishDownload 是「文件已经在磁盘上」之后的统一收尾：试听片段校验、补标签、编进曲库。
 // 直连、P2P、后台任务三条路都走这里，避免某一条路忘了校验或忘了入库。
 func (s *Server) finishDownload(ctx context.Context, path string, size int64, ext string, req downloadReq, kind, srcURL, note string) (downloadOutcome, error) {
+	// 在线取源统一门槛：小于 200KB 的一律丢弃，避免提示音/试听残片入库。
+	// 直连、P2P、后台任务最后都会走到这里，放在最前面兜底。
+	if size < music.MinAudioBytes {
+		_ = os.Remove(path)
+		return downloadOutcome{}, fmt.Errorf("文件只有 %d KB，小于 200 KB，已丢弃", size/1024)
+	}
 	metaIn := media.ID3Meta{
 		Title:  strings.TrimSpace(req.Title),
 		Artist: strings.TrimSpace(req.Artist),
@@ -607,18 +843,19 @@ type peerHit struct {
 	entry    media.Entry
 }
 
-// findPeerCopy 在在线对端的共享曲库里找同一首（标题+歌手，时长相差不超过 15%）。
-// 时长这层校验是必要的：同名同歌手的现场版、翻唱版、伴奏版满天飞，只按标题抓
-// 很容易把别人的 1 分钟片段当成整首歌。
-func (s *Server) findPeerCopy(title, artist string, want float64) (peerHit, bool) {
-	if s.o.Peers == nil {
-		return peerHit{}, false
+// findPeerCopies 在在线对端的共享曲库里找同一首（标题+歌手，时长相差不超过 15%），
+// 返回最多 limit 份。下载会把这些候选和音源候选一起并发尝试，对端越多命中越快。
+func (s *Server) findPeerCopies(title, artist string, want float64, limit int) []peerHit {
+	if s.o.Peers == nil || limit <= 0 {
+		return nil
 	}
 	nt := normName(title)
 	if nt == "" {
-		return peerHit{}, false
+		return nil
 	}
 	na := normName(artist)
+	seen := map[string]bool{}
+	out := make([]peerHit, 0, limit)
 	for _, e := range s.o.Peers.Entries() {
 		if e.PeerOnline != nil && !*e.PeerOnline {
 			continue
@@ -642,13 +879,30 @@ func (s *Server) findPeerCopy(title, artist string, want float64) (peerHit, bool
 		if !ok || !node.Online {
 			continue
 		}
+		k := node.Config.URL + "|" + orig
+		if seen[k] {
+			continue
+		}
+		seen[k] = true
 		name := node.Config.Name
 		if node.Name != "" {
 			name = node.Name
 		}
-		return peerHit{node: node, id: orig, peerName: name, entry: e}, true
+		out = append(out, peerHit{node: node, id: orig, peerName: name, entry: e})
+		if len(out) >= limit {
+			break
+		}
 	}
-	return peerHit{}, false
+	return out
+}
+
+// findPeerCopy 保留单条命中的旧入口（其它调用/测试仍可能用）。
+func (s *Server) findPeerCopy(title, artist string, want float64) (peerHit, bool) {
+	hits := s.findPeerCopies(title, artist, want, 1)
+	if len(hits) == 0 {
+		return peerHit{}, false
+	}
+	return hits[0], true
 }
 
 // fetchPeerToFile 直接从对端取文件。这条链路不能过 netguard：对端常常是局域网

@@ -1047,6 +1047,13 @@
       heart.dataset.favId = e.id;
       if (window.MPFav.isFav(e.id)) heart.classList.add('is-on');
       acts.appendChild(heart);
+      // 本地曲库也走统一保存入口：服务端按媒体 ID 直接取文件，不再「本地不给下载」。
+      if (!e.missing) {
+        acts.appendChild(window.MPFav.iconBtn('ico', T('下载文件'), window.MPFav.icons.download, function (ev) {
+          ev.stopPropagation();
+          window.MPFav.download(ref);
+        }));
+      }
       acts.appendChild(window.MPFav.iconBtn('ico', T('查看所在列表'), window.MPFav.icons.list, function (ev) {
         ev.stopPropagation();
         window.MPFav.openLists(ref);
@@ -1128,7 +1135,7 @@
     return {
       id: e.id, title: e.title || e.name || '', artist: e.artist || '', album: e.album || '',
       duration: e.duration || 0, cover: e.hasCover ? '/cover/' + encodeURIComponent(e.id) : '',
-      source: e.peer ? 'peer' : 'library', mode: 'library', kind: e.kind
+      source: e.peer ? 'peer' : 'library', mode: 'library', kind: e.kind, ext: e.ext || ''
     };
   }
 
@@ -1146,7 +1153,7 @@
     if (item.mediaId) {
       return {
         id: item.mediaId, title: item.title || '', artist: item.artist || '', album: item.album || '',
-        duration: item.duration || 0, cover: item.cover || '', source: 'library', mode: 'library', kind: item.kind
+        duration: item.duration || 0, cover: item.cover || '', source: 'library', mode: 'library', kind: item.kind, ext: item.ext || ''
       };
     }
     if (item.remoteKey) {
@@ -1305,8 +1312,8 @@
     const ref = refFromItem(S.current);
     const dl = $('btn-download');
     if (dl) {
-      const can = !!ref && (ref.mode === 'remote') &&
-        ((ref.id || '').indexOf('kuwo:') === 0 || (ref.stream || '').indexOf('http') === 0);
+      // 本地/对端/在线都统一交给 MPFav.download；它会在服务端并行取源后弹出保存窗口。
+      const can = !!ref;
       dl.hidden = !can;
       dl.disabled = !can;
     }
@@ -2332,7 +2339,7 @@
       if (window.MPFav.isFav(ref.id)) heart.classList.add('is-on');
       acts.appendChild(heart);
       if (r.stream) {
-        acts.appendChild(window.MPFav.iconBtn('ico', T('下载到曲库'), window.MPFav.icons.download, function (ev) {
+        acts.appendChild(window.MPFav.iconBtn('ico', T('下载文件'), window.MPFav.icons.download, function (ev) {
           ev.stopPropagation();
           window.MPFav.download(ref);
         }));

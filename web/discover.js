@@ -141,7 +141,7 @@
     const dl = document.createElement('button');
     dl.type = 'button';
     dl.className = 'ico';
-    dl.title = T('下载到曲库');
+    dl.title = T('下载文件');
     dl.innerHTML = '<svg viewBox="0 0 24 24"><path d="M12 4v10"/><path d="M7 11l5 5 5-5"/><path d="M5 20h14"/></svg>';
     dl.addEventListener('click', function (ev) {
       ev.stopPropagation();
@@ -272,6 +272,16 @@
   }
 
   async function downloadSongs(songs) {
+    // 榜单/趋势都是单首入口：和其它页面共用「并行取源 + 浏览器另存为」。
+    if (songs.length === 1 && window.MPFav && window.MPFav.download) {
+      const s = songs[0];
+      window.MPFav.download({
+        id: s.key, title: s.title, artist: s.artist, album: s.album,
+        cover: s.cover, duration: s.duration, source: s.source, stream: s.stream,
+        mode: s.mode, kind: s.kind
+      });
+      return;
+    }
     const items = [];
     songs.forEach(function (s) {
       const req = window.MPFav && window.MPFav.downloadReqOf

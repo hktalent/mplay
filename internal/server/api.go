@@ -622,10 +622,15 @@ func (s *Server) handleMedia(w http.ResponseWriter, r *http.Request) {
 	if ct := contentTypes()[e.Ext]; ct != "" {
 		w.Header().Set("Content-Type", ct)
 	}
-	// 中文文件名用 RFC 5987 编码，Safari/Chrome 都能正确保存
-	disposition := mime.FormatMediaType("inline", map[string]string{"filename": e.Name})
+	// 中文文件名用 RFC 5987 编码，Safari/Chrome 都能正确保存。
+	// ?download=1 时改成 attachment，浏览器才会走「另存为/下载」而不是内联播放。
+	dispType := "inline"
+	if r.URL.Query().Get("download") == "1" {
+		dispType = "attachment"
+	}
+	disposition := mime.FormatMediaType(dispType, map[string]string{"filename": e.Name})
 	if disposition == "" {
-		disposition = "inline"
+		disposition = dispType
 	}
 	w.Header().Set("Content-Disposition", disposition)
 	w.Header().Set("Cache-Control", "private, max-age=600")

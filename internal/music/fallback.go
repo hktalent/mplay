@@ -41,7 +41,7 @@ func (s *Searcher) FallbackStream(ctx context.Context, key string) (Fallback, er
 			break
 		}
 		tried++
-		link, cacheKey, err := s.resolveForFallback(ctx, c)
+		link, cacheKey, err := s.resolveForFallback(ctx, c, shortTrack(orig, c))
 		if err != nil {
 			continue
 		}
@@ -99,7 +99,7 @@ func (s *Searcher) collectFallbacks(ctx context.Context, orig Result, cands []Re
 			break
 		}
 		tried++
-		link, cacheKey, err := s.resolveForFallback(ctx, c)
+		link, cacheKey, err := s.resolveForFallback(ctx, c, shortTrack(orig, c))
 		if err != nil || link == "" || seen[link] {
 			continue
 		}
@@ -222,7 +222,17 @@ func fallbackScore(r Result, wantTitle, wantArtist string) int {
 	return rk*10 + bias
 }
 
-func (s *Searcher) resolveForFallback(ctx context.Context, r Result) (link, cacheKey string, err error) {
+// shortTrack 判断候选本身是不是「本来就短」的曲目（如 47 秒的间奏/小品）。
+// 这类曲目文件天然小于 400KB，不能按试听残片丢弃；只有时长未知或
+// 原曲明显超过两分钟时，才用体积做残片判定。
+func shortTrack(orig, cand Result) bool {
+	if cand.Duration > 0 && cand.Duration <= 120 {
+		return true
+	}
+	return orig.Duration > 0 && orig.Duration <= 120
+}
+
+func (s *Searcher) resolveForFallback(ctx context.Context, r Result, allowShort bool) (link, cacheKey string, err error) {
 	switch r.Source {
 	case "kuwo":
 		id := strings.TrimPrefix(r.Key, "kuwo:")
@@ -231,7 +241,7 @@ func (s *Searcher) resolveForFallback(ctx context.Context, r Result) (link, cach
 			return "", "", err
 		}
 		meta, perr := probeAudio(ctx, s.http, u, "https://www.kuwo.cn/")
-		if perr == nil && looksTruncated(meta) {
+		if perr == nil && !allowShort && looksTruncated(meta) {
 			return "", "", fmt.Errorf("酷我只返回试听片段")
 		}
 		return u, "kuwo-" + id, nil
@@ -242,7 +252,7 @@ func (s *Searcher) resolveForFallback(ctx context.Context, r Result) (link, cach
 			return "", "", err
 		}
 		meta, perr := probeAudio(ctx, s.http, u, "https://music.163.com/")
-		if perr == nil && looksTruncated(meta) {
+		if perr == nil && !allowShort && looksTruncated(meta) {
 			return "", "", fmt.Errorf("网易云只返回试听片段")
 		}
 		return u, "netease-" + id, nil
@@ -253,7 +263,7 @@ func (s *Searcher) resolveForFallback(ctx context.Context, r Result) (link, cach
 			return "", "", err
 		}
 		meta, perr := probeAudio(ctx, s.http, u, "https://www.kugou.com/")
-		if perr == nil && looksTruncated(meta) {
+		if perr == nil && !allowShort && looksTruncated(meta) {
 			return "", "", fmt.Errorf("酷狗只返回试听片段")
 		}
 		return u, "kugou-" + hash, nil
@@ -265,7 +275,7 @@ func (s *Searcher) resolveForFallback(ctx context.Context, r Result) (link, cach
 		}
 		// 歌曲宝给的是酷我 CDN，Referer 必须是酷我域名（实测 gequbao 的会 403）。
 		meta, perr := probeAudio(ctx, s.http, u, "https://www.kuwo.cn/")
-		if perr == nil && looksTruncated(meta) {
+		if perr == nil && !allowShort && looksTruncated(meta) {
 			return "", "", fmt.Errorf("歌曲宝只返回试听片段")
 		}
 		return u, "gequbao-" + id, nil

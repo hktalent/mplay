@@ -149,9 +149,10 @@
     dur.textContent = it.duration ? B.fmtTime(it.duration) : '';
     side.appendChild(dur);
 
-    // 在线歌才给下载按钮（本地已存在的再下一份没有意义）。
-    if (playableRemote(it)) {
-      side.appendChild(iconBtn('ico', T('下载到曲库'), ICON_DL, function (ev) {
+    // 在线、本地曲库、对端共享都显示同一个下载入口；服务端统一并行取源，
+    // 本地已有文件就直接复用，不会再存一份。
+    if (it.mode === 'library' || playableRemote(it)) {
+      side.appendChild(iconBtn('ico', T('下载文件'), ICON_DL, function (ev) {
         ev.stopPropagation();
         MPFav.download(refOf(it));
       }));
@@ -227,17 +228,30 @@
   function downloadReqOf(ref) {
     if (!ref) return null;
     const id = String(ref.id || '');
+    const stream = String(ref.stream || '');
     const base = {
       title: ref.title || '', artist: ref.artist || '', album: ref.album || '',
-      cover: ref.cover || '', duration: ref.duration || 0, source: ref.source || '',
-      // 服务端换源要多候选时靠这个 key 找原曲；没有它就退化成单源下载。
-      key: String(ref.key || (id.match(/^[a-z]+:.+$/) ? id : ''))
+      cover: ref.cover || '', duration: ref.duration || 0, source: ref.source || '', ext: ref.ext || '',
+      // 服务端换源要多候选时靠这个 key 找原曲；没有它就退化成按歌名+歌手找。
+      key: String(ref.key || (id.match(/^[a-z]+:.+$/) ? id : '')),
+      id: id
     };
-    const stream = String(ref.stream || '');
     let m = id.match(/^kuwo:(.+)$/) || stream.match(/^\/api\/kuwo\/stream\/([^/?#]+)/) || id.match(/^\/api\/kuwo\/stream\/([^/?#]+)/);
     if (m) {
       base.kind = 'kuwo';
       base.rid = m[1];
+      return base;
+    }
+    // 本地曲库 / 对端共享条目：服务端先按媒体 ID 找本地文件，找不到再用标题+歌手
+    // 去所有音源和对端并行取。这样曲库、收藏、播放页、搜索结果走的是同一套入口。
+    const media = stream.match(/^\/media\/([^/?#]+)/);
+    if (media) {
+      base.kind = 'library';
+      base.id = decodeURIComponent(media[1]);
+      return base;
+    }
+    if (ref.mode === 'library' || ref.source === 'library' || ref.source === 'peer') {
+      base.kind = 'library';
       return base;
     }
     const proxy = /^\/api\/(kuwo|kugou|netease|gequbao)\/stream\//;
@@ -256,34 +270,90 @@
 
   MPFav.downloadReqOf = downloadReqOf;
 
+  function safeDownloadName(ref) {
+    const raw = String((ref && (ref.title || ref.artist)) || 'download');
+    const clean = raw.replace(/[\\/:*?"<>|\x00-\x1f]/g, '').trim().slice(0, 120) || 'download';
+    let ext = String((ref && ref.ext) || '').toLowerCase();
+    if (!/^\.[a-z0-9]{1,6}$/.test(ext)) ext = (ref && ref.kind === 'video') ? '.mp4' : '.mp3';
+    return clean + ext;
+  }
+
+  function downloadPickerTypes(ref) {
+    if (ref && ref.kind === 'video') {
+      return [{ description: '视频', accept: { 'video/*': ['.mp4', '.m4v', '.mkv', '.webm', '.mov'] } }];
+    }
+    return [{ description: '音频', accept: { 'audio/*': ['.mp3', '.m4a', '.flac', '.ogg', '.wav', '.opus'] } }];
+  }
+
+  function clickDownloadLink(url, name) {
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = name || 'download';
+    a.rel = 'noopener';
+    a.style.display = 'none';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  }
+
   MPFav.download = async function (ref) {
     if (!ref) return;
     if (busy) { B.toast(T('上一个下载还没完成，稍等一下')); return; }
+    const body = downloadReqOf(ref);
+    if (!body) { B.toast(T('这条结果没有可下载的地址（只提供试听或外链）')); return; }
+
+    // 先把「保存到哪」定下来：Chromium 系浏览器会立刻弹出系统保存窗口。
+    // 不支持 File System Access API 的浏览器退回隐藏 <a download>，仍由浏览器接管下载。
+    let handle = null;
     busy = true;
-    B.toast(T('开始下载：') + (ref.title || ref.id) + T('（完成后自动入库）'));
+    if (window.showSaveFilePicker) {
+      try {
+        handle = await window.showSaveFilePicker({
+          suggestedName: safeDownloadName(ref),
+          types: downloadPickerTypes(ref)
+        });
+      } catch (e) {
+        if (e && e.name === 'AbortError') {
+          busy = false;
+          return;
+        }
+        handle = null;
+      }
+    }
+
+    B.toast(T('正在并行取源：本地曲库 / 各音源 / P2P…'));
     try {
-      const body = downloadReqOf(ref);
-      if (!body) throw new Error(T('这条结果没有可下载的地址（只提供试听或外链）'));
-      const res = await B.api('/api/download', { method: 'POST', body: body });
-      const entry = res.entry || {};
+      const res = await B.api('/api/download/prepare', { method: 'POST', body: body });
       const note = String(res.note || '');
-      // 直连取不到、P2P 也没找到时，服务端会把任务排进后台队列并回 202：
-      // 这不是失败，但也还不是「已入库」，提示语必须如实说明。
+      // 三路都取不到时服务端会排后台任务；这时还没有可保存的文件。
       if (res.queued) {
+        if (handle && handle.remove) { try { await handle.remove(); } catch (e) {} }
         B.toast(note || T('已交给服务器后台下载，稍后会自动出现在曲库'));
         busy = false;
         return;
       }
-      // 源只给客户端提示音时，服务端会换源、或从对端共享曲库取；如实告诉用户拿到的是哪个版本。
-      if (!res.existing && (note.indexOf('已改用') >= 0 || note.indexOf('已从对端') >= 0)) {
-        B.toast(note);
+      if (!res.url) throw new Error(T('服务端没有返回可下载的文件'));
+      if (handle) {
+        B.toast(T('正在写入文件…'));
+        const fr = await fetch(res.url, { credentials: 'same-origin' });
+        if (!fr.ok) throw new Error(T('读取下载文件失败：HTTP ') + fr.status);
+        const writable = await handle.createWritable();
+        if (fr.body && fr.body.pipeTo) {
+          await fr.body.pipeTo(writable);
+        } else {
+          const blob = await fr.blob();
+          await writable.write(blob);
+          await writable.close();
+        }
+        B.toast(T('已保存：') + (res.name || safeDownloadName(ref)));
       } else {
-        B.toast(res.existing
-          ? T('曲库里已经有了：') + (entry.title || ref.title || '')
-          : T('已下载并入库：') + (entry.title || ref.title || '') + (entry.duration ? ' · ' + B.fmtTime(entry.duration) : '') + (res.path ? T('（服务器文件：') + res.path + '）' : ''));
+        clickDownloadLink(res.url, res.name || safeDownloadName(ref));
+        B.toast(T('浏览器下载已开始：') + (res.name || safeDownloadName(ref)));
       }
+      if (note) B.toast(note);
       B.reloadLibrary();
     } catch (e) {
+      if (handle && handle.remove) { try { await handle.remove(); } catch (x) {} }
       B.toastErr(e);
     }
     busy = false;
@@ -374,7 +444,7 @@
     return {
       id: it.id, title: it.title, artist: it.artist, album: it.album, duration: it.duration,
       cover: it.cover, stream: it.stream, page: it.page, source: it.source,
-      mode: it.mode, kind: it.kind
+      mode: it.mode, kind: it.kind, ext: it.ext || ''
     };
   }
 

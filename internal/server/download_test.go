@@ -65,3 +65,36 @@ func TestSuggestNameChineseStyle(t *testing.T) {
 		}
 	}
 }
+
+func TestCheckPlayableDownload(t *testing.T) {
+	dir := t.TempDir()
+	html := filepath.Join(dir, "bad.mp3")
+	if err := os.WriteFile(html, append([]byte("<html><body>403</body></html>"), make([]byte, 210<<10)...), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkPlayableDownload(html, ".mp3", 200); err == nil {
+		t.Fatal("HTML 错误页不应被判为可播放音频")
+	}
+	short := filepath.Join(dir, "short.mp3")
+	if err := os.WriteFile(short, []byte("ID3"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkPlayableDownload(short, ".mp3", 200); err == nil {
+		t.Fatal("过小文件不应被判为可播放音频")
+	}
+}
+
+func TestProxyStreamKey(t *testing.T) {
+	cases := map[string]string{
+		"/api/kuwo/stream/219226340?token=1": "kuwo:219226340",
+		"https://x/api/netease/stream/456#a": "netease:456",
+		"/api/kugou/stream/abcDEF":           "kugou:abcDEF",
+		"/media/abc":                         "",
+		"/api/kuwo/stream/":                  "",
+	}
+	for in, want := range cases {
+		if got := proxyStreamKey(in); got != want {
+			t.Errorf("proxyStreamKey(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

@@ -19,12 +19,16 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
 // ErrKuwoClientOnly 表示酷我只回了「请使用客户端播放」的提示音。
 // 这类曲目是版权/会员受限，换请求头也拿不到整首，只能换源或提示用户。
 var ErrKuwoClientOnly = errors.New("酷我只提供客户端提示音")
+
+// ErrAudioTooSmall 表示解析出来的音频小于 200KB，按残片/提示音处理，不播、不下载。
+var ErrAudioTooSmall = errors.New("音频小于 200 KB")
 
 const (
 	kuwoSearchBase = "https://search.kuwo.cn/r.s"
@@ -150,9 +154,17 @@ func (s *Searcher) ResolveKuwo(ctx context.Context, rid string) (string, error) 
 	// 关键校验：酷我对受限曲目也会给一个「能播」的地址，内容是 11 秒的
 	// 「请使用酷我客户端播放」提示音。只取 1 字节看指纹，命中就判定不可播，
 	// 让上层换源，而不是让用户听一句提示音还以为是播放失败。
-	if meta, perr := probeAudio(ctx, s.http, u, "https://www.kuwo.cn/"); perr == nil && isKuwoClientPrompt(meta) {
-		s.kuwoMarkBlocked(rid)
-		return "", ErrKuwoClientOnly
+	if meta, perr := probeAudio(ctx, s.http, u, "https://www.kuwo.cn/"); perr == nil {
+		if isKuwoClientPrompt(meta) {
+			s.kuwoMarkBlocked(rid)
+			return "", ErrKuwoClientOnly
+		}
+		// 小于 200KB 的一律按残片处理：客户端提示音、十几秒试听、损坏文件
+		// 都落在这一档，宁可换源也不要把垃圾送进播放器/曲库。
+		if meta.Total > 0 && meta.Total < MinAudioBytes {
+			s.kuwoMarkBlocked(rid)
+			return "", ErrAudioTooSmall
+		}
 	}
 	s.kuwoCachePut(rid, u)
 	return u, nil
@@ -183,6 +195,74 @@ func (s *Searcher) kuwoMarkBlocked(rid string) {
 		}
 	}
 	s.kuwoMu.Unlock()
+}
+
+// FilterKuwoBlocked 只丢掉「已经确认过是客户端提示音」的酷我结果，不联网。
+// 给共享搜索、广播这类高频出口用，避免把已知不可播的条目继续推给对端。
+func (s *Searcher) FilterKuwoBlocked(in []Result) []Result {
+	out := make([]Result, 0, len(in))
+	for _, r := range in {
+		if r.Source == "kuwo" {
+			rid, ok := KuwoRID(strings.TrimPrefix(r.Key, "kuwo:"))
+			if ok && s.kuwoRecentlyBlocked(rid) {
+				continue
+			}
+		}
+		out = append(out, r)
+	}
+	return out
+}
+
+// FilterKuwoClientOnly 在搜索结果出站前做一次「真实可播」确认：
+// 酷我对会员/版权曲目会返回 200 和一个 11 秒的「请使用客户端播放」提示音，
+// 搜索接口本身看不出区别（付费标志和正常曲目完全一样），所以只能解析一次
+// 直链并读 1 字节指纹；命中提示音或总大小不足 200KB 的条目直接从结果里删掉，
+// 不送到前端。
+//
+// 只对当前页的酷我结果做，最多 24 条、并发 6，单条 2.5 秒；失败/超时一律
+// 保留（fail-open），避免网络抖动把正常歌误删。解析成功的直链会进缓存，
+// 用户点播放时不用再解析。
+func (s *Searcher) FilterKuwoClientOnly(ctx context.Context, in []Result) []Result {
+	kept := s.FilterKuwoBlocked(in)
+	if len(kept) == 0 {
+		return kept
+	}
+	const maxProbe = 24
+	const workers = 6
+	drop := make([]bool, len(kept))
+	sem := make(chan struct{}, workers)
+	var wg sync.WaitGroup
+	probed := 0
+	for i := range kept {
+		if kept[i].Source != "kuwo" || probed >= maxProbe {
+			continue
+		}
+		rid, ok := KuwoRID(strings.TrimPrefix(kept[i].Key, "kuwo:"))
+		if !ok {
+			continue
+		}
+		probed++
+		wg.Add(1)
+		sem <- struct{}{}
+		go func(idx int, rid string) {
+			defer wg.Done()
+			defer func() { <-sem }()
+			pctx, cancel := context.WithTimeout(ctx, 2500*time.Millisecond)
+			defer cancel()
+			if _, err := s.ResolveKuwo(pctx, rid); err != nil &&
+				(errors.Is(err, ErrKuwoClientOnly) || errors.Is(err, ErrAudioTooSmall)) {
+				drop[idx] = true
+			}
+		}(i, rid)
+	}
+	wg.Wait()
+	out := make([]Result, 0, len(kept))
+	for i, r := range kept {
+		if !drop[i] {
+			out = append(out, r)
+		}
+	}
+	return out
 }
 
 // searchKuwo 调酷我搜索接口。失败只影响这一个源，不影响其它音源。

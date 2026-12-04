@@ -23,6 +23,11 @@ import (
 	"strings"
 )
 
+// MinAudioBytes 是「小于这个体积一律不作为在线音频」的硬门槛。
+// 酷我客户端提示音是 181521 字节，200KB 能覆盖它以及各种十几秒的残片；
+// 正常的 47 秒 128kbps 歌曲约 750KB，不会被误伤。
+const MinAudioBytes int64 = 200 << 10
+
 // kuwoPromptSize / kuwoPromptETag 是酷我客户端提示音的固定指纹。
 const (
 	kuwoPromptSize int64 = 181521

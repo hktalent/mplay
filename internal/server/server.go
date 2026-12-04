@@ -272,6 +272,7 @@ func New(o Options) *Server {
 	s.mux.HandleFunc("GET /api/gequbao/stream/{id}", s.handleGequbaoStream)
 	// 下载入库（v2.0.0）；批量任务后台异步跑（v2.4.0）
 	s.mux.HandleFunc("POST /api/download", s.handleDownload)
+	s.mux.HandleFunc("POST /api/download/prepare", s.handleDownloadPrepare)
 	s.mux.HandleFunc("POST /api/download/batch", s.handleDownloadBatch)
 	s.mux.HandleFunc("GET /api/download/batch/{id}", s.handleDownloadBatchStatus)
 	s.mux.HandleFunc("GET /api/downloads", s.handleDownloadJobs)
