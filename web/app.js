@@ -496,11 +496,52 @@
     return { view: VIEWS.indexOf(path) >= 0 ? path : 'library', params: params };
   }
 
+  // 曲库标题不再占一行：点顶部「曲库」浮出操作层（打开文件夹 / 重新扫描 / 识别未匹配）。
+  function toggleLibActions(open) {
+    const el = $('lib-actions');
+    if (!el) return;
+    const next = typeof open === 'boolean' ? open : el.hidden;
+    el.hidden = !next;
+  }
+
+  function bindLibActions() {
+    const panel = $('lib-actions');
+    const tabs = $('tabs');
+    if (!panel || !tabs) return;
+    tabs.addEventListener('click', function (ev) {
+      const a = ev.target.closest('a[data-tab="library"]');
+      if (!a) return;
+      if (S.view === 'library') {
+        ev.preventDefault();
+        toggleLibActions();
+      } else {
+        S.pendingLibActions = true;
+      }
+    });
+    panel.addEventListener('click', function (ev) {
+      if (ev.target.closest('.lib-actions-x') || ev.target.closest('.btn')) toggleLibActions(false);
+    });
+    document.addEventListener('click', function (ev) {
+      if (panel.hidden) return;
+      if (panel.contains(ev.target)) return;
+      if (ev.target.closest('#tabs a[data-tab="library"]')) return;
+      toggleLibActions(false);
+    });
+    document.addEventListener('keydown', function (ev) {
+      if (ev.key === 'Escape') toggleLibActions(false);
+    });
+  }
+
   function show(view, opts) {
     opts = opts || {};
     if (VIEWS.indexOf(view) < 0) view = 'library';
     S.view = view;
     document.body.classList.toggle('view-discover', view === 'discover');
+    if (view !== 'library') toggleLibActions(false);
+    if (view === 'library' && S.pendingLibActions) {
+      S.pendingLibActions = false;
+      toggleLibActions(true);
+    }
     VIEWS.forEach(function (v) {
       const el = $('view-' + v);
       if (el) el.hidden = (v !== view);
@@ -2061,7 +2102,7 @@
     });
     $('search-hint').textContent = S.searchMode === 'lyric'
       ? T('输入记得的一句歌词，从本地曲库、网易云和歌词库里反查歌曲；命中后可直接跳转到那句的时间点。')
-      : T('按歌名/歌手搜索在线歌曲；标「试听」的是 30 秒预览，标「完整」的可以完整播放。');
+      : T('按歌名/歌手搜索在线歌曲，结果均可直接播放。');
   }
 
   async function runSearch(q) {
@@ -2133,31 +2174,9 @@
     const a = document.createElement('div');
     a.className = 'artist';
     a.textContent = [r.artist, r.year, r.duration ? fmtTime(r.duration) : ''].filter(Boolean).join(' · ');
-    const tags = document.createElement('div');
-    tags.className = 'tags';
-    // 不展示音源名：搜索结果只告诉用户「能不能听、是否试听」，
-    // 从哪个站来的由服务端自己处理。
-    if (/会员|付费/.test(r.note || '')) {
-      const paid = document.createElement('span');
-      paid.className = 'badge remote';
-      paid.title = r.note || '';
-      paid.textContent = T('可能需会员');
-      tags.appendChild(paid);
-    }
-    if (r.preview) {
-      const p = document.createElement('span');
-      p.className = 'badge remote';
-      p.textContent = T('试听');
-      tags.appendChild(p);
-    } else if (r.stream) {
-      const p = document.createElement('span');
-      p.className = 'badge lyric';
-      p.textContent = T('完整');
-      tags.appendChild(p);
-    }
+    // 不展示音源名，也不提示「完整/试听」：能出现在这里的都能直接听完。
     meta.appendChild(t);
     meta.appendChild(a);
-    meta.appendChild(tags);
 
     const goBtn = document.createElement('button');
     goBtn.type = 'button';
@@ -2471,7 +2490,12 @@
     box.innerHTML = '';
     batchSel = new Map();
     batchBarEl = null;
-    const results = data.results || [];
+    // 只展示能完整播放的结果：30 秒预览、没有地址、标注要会员/付费或无法直连的一律不出现。
+    const results = (data.results || []).filter(function (r) {
+      if (!r || !r.stream || r.preview) return false;
+      if (r.duration && r.duration < 45) return false; // 十几秒的片段不算完整一首
+      return !/会员|付费|无法直接播放|无法播放/.test(r.note || '');
+    });
     const libItems = (lib && lib.items) || [];
     if (libItems.length) box.appendChild(renderLibraryHits(lib, data.query || S.lastQuery));
     window.__lastSongResults = results;
@@ -4688,6 +4712,7 @@
     applyAudioSettings();
     syncSegmented();
     syncFilters();
+    bindLibActions();
     defaultDirPlaceholder();
     footerFallback();
     setPlayIcon(false);

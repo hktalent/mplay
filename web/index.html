@@ -8,7 +8,7 @@
 <title>mplay · 随身影音</title>
 <link rel="icon" href="/static/icon.png" type="image/png" sizes="64x64">
 <link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
-<link rel="stylesheet" href="/style.css?v=20261204t">
+<link rel="stylesheet" href="/style.css?v=20261204x">
 </head>
 <body>
 <header class="topbar">
@@ -58,27 +58,6 @@
   <section class="view" id="view-library" hidden>
     <!-- v2.2.6：曲库页头、筛选、对端状态整块吸顶，滚动长列表时始终可见 -->
     <div class="lib-pin" id="lib-pin">
-    <div class="view-head">
-      <div class="head-text">
-        <h1>曲库</h1>
-      </div>
-      <div class="head-actions">
-        <button class="btn ghost" id="btn-open-files" type="button" title="选择一个本地文件夹加入曲库并扫描；单个文件也可以直接拖进窗口">
-          <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h5l2 2h9v9H4z"/><path d="M4 7v-2h4l2 2"/></svg>
-          打开本地文件夹
-        </button>
-        <span class="watch-chip" id="watch-chip" hidden></span>
-        <button class="btn ghost" id="btn-rescan" type="button">
-          <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.4-5.7"/><path d="M20 4v5h-5"/></svg>
-          重新扫描
-        </button>
-        <button class="btn ghost" id="btn-identify-batch" type="button" title="逐条识别缺歌名/歌手的曲目，命中后写回曲库">
-          <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6"/><path d="M16 16l5 5"/><path d="M11 8v6M8 11h6"/></svg>
-          识别未匹配
-        </button>
-      </div>
-    </div>
-
     <div class="stat-tiles" id="lib-tiles" role="group" aria-label="曲库概览与筛选">
       <div class="tile is-on" data-filter="all">
         <button class="tile-main" type="button" data-filter="all">
@@ -803,6 +782,27 @@
   </section>
 </main>
 
+<!-- 曲库操作：点顶部「曲库」时浮出，不占列表空间 -->
+<div class="lib-actions" id="lib-actions" hidden role="dialog" aria-label="曲库操作">
+  <div class="lib-actions-head">
+    <span>曲库操作</span>
+    <button class="lib-actions-x" id="lib-actions-close" type="button" aria-label="关闭">✕</button>
+  </div>
+  <button class="btn ghost" id="btn-open-files" type="button" title="选择一个本地文件夹加入曲库并扫描；单个文件也可以直接拖进窗口">
+    <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h5l2 2h9v9H4z"/><path d="M4 7v-2h4l2 2"/></svg>
+    打开本地文件夹
+  </button>
+  <span class="watch-chip" id="watch-chip" hidden></span>
+  <button class="btn ghost" id="btn-rescan" type="button">
+    <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.4-5.7"/><path d="M20 4v5h-5"/></svg>
+    重新扫描
+  </button>
+  <button class="btn ghost" id="btn-identify-batch" type="button" title="逐条识别缺歌名/歌手的曲目，命中后写回曲库">
+    <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6"/><path d="M16 16l5 5"/><path d="M11 8v6M8 11h6"/></svg>
+    识别未匹配
+  </button>
+</div>
+
 <!-- 迷你播放条（固定头尾之间浮起） -->
 <div class="mini" id="mini" hidden>
   <button class="mini-cover" id="mini-cover" type="button" aria-label="打开播放器"></button>
@@ -810,13 +810,13 @@
     <div class="mini-title" id="mini-title"></div>
     <div class="mini-artist" id="mini-artist"></div>
   </div>
-  <div class="mini-viz" id="mini-viz" aria-hidden="true"></div>
   <div class="mini-progress" id="mini-progress">
     <i id="mini-bar"></i>
     <input type="range" class="mini-seek" id="mini-seek" min="0" max="1000" value="0" step="1"
            aria-label="播放进度（迷你条）" title="点一下或拖动定位">
   </div>
   <div class="mini-time" id="mini-time">0:00</div>
+  <div class="mini-viz" id="mini-viz" aria-hidden="true"></div>
   <div class="mini-vol">
     <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9h4l5-4v14l-5-4H4z"/><path d="M17 8a6 6 0 0 1 0 8"/></svg>
     <input type="range" id="mini-volume" min="0" max="500" value="80" aria-label="音量" title="音量">
@@ -878,7 +878,7 @@
 <script src="/favdl.js?v=20261204p"></script>
 <script src="/audiofx.js?v=20261203f"></script>
 <script src="/palette.js?v=20261203b"></script>
-<script src="/app.js?v=20261204t"></script>
+<script src="/app.js?v=20261204x"></script>
 <script src="/discover.js?v=20261204d"></script>
 <script src="/account.js?v=20261204n"></script>
 <script src="/libops.js?v=20261204n"></script>
