@@ -256,15 +256,22 @@ func (s *Searcher) liveSearch(ctx context.Context, q string, limit int) ([]Resul
 }
 
 // Age 返回某条缓存结果的年龄；没有缓存时返回 0。
-func (s *Searcher) Age(q string) time.Duration {
+// CacheAge 返回缓存时间；第二个返回值表示是否真的有缓存。
+// Age 只给展示用，拿不到缓存时也返回 0，夜间任务不能用它判断「已经预热过」。
+func (s *Searcher) CacheAge(q string) (time.Duration, bool) {
 	if s.cache == nil {
-		return 0
+		return 0, false
 	}
 	e, ok := s.cache.Get(q)
 	if !ok {
-		return 0
+		return 0, false
 	}
-	return time.Since(time.Unix(e.At, 0))
+	return time.Since(time.Unix(e.At, 0)), true
+}
+
+func (s *Searcher) Age(q string) time.Duration {
+	age, _ := s.CacheAge(q)
+	return age
 }
 
 // trimEntry 让缓存里的结果按本次请求的 limit 截断（缓存按 query 存，不按 limit）。

@@ -1,13 +1,14 @@
 // harvest.go 是「夜间热词预热」的调度层。
 //
 // 每天本地时间 03:30 左右跑一次：
-//  1. 调 music.HarvestKeywords 采集酷我、歌曲宝与三平台榜单的热门/搜索词；
-//  2. 在进程内对每个词走一次完整搜索（全部已启用音源、过滤、写搜索缓存）；
+//  1. 调 music.HarvestKeywords 采集酷我、歌曲宝四榜（含分页）与三平台榜单；
+//  2. 跳过 72 小时内已预热过的词，每晚补 420 个新词走完整搜索、过滤、写缓存；
 //  3. 把有结果的关键词合并进「大家在搜」，只保留最近 5 天。
 //
 // 设计取舍：
 //   - 任务只在后台跑，接口最多告诉前端「在跑/上次结果」，不阻塞任何请求；
-//   - 一晚最多 48 个词、同时只跑 2 个，词间留间隔，避免把音源打爆；
+//   - 一晚最多 420 个新词、同时只跑 3 个，词间留间隔，避免把音源打爆；
+//     歌曲宝四榜全量一千多条，几晚分批覆盖，之后按 72 小时窗口轮换刷新；
 //   - 状态落盘到缓存目录 harvest.json，重启后能补跑当天错过的任务；
 //   - 失败只记录，不影响白天的正常搜索。
 package server
@@ -28,11 +29,13 @@ import (
 const (
 	harvestHour        = 3
 	harvestMinute      = 30
-	harvestMaxKeywords = 48
-	harvestWorkers     = 2
+	harvestMaxKeywords = 2000
+	harvestRunLimit    = 420
+	harvestWorkers     = 3
 	harvestKeywordWait = 250 * time.Millisecond
-	harvestJobTimeout  = 30 * time.Minute
+	harvestJobTimeout  = 45 * time.Minute
 	harvestPerKeyword  = 20 * time.Second
+	harvestCacheFresh  = 72 * time.Hour
 )
 
 type harvestRun struct {
@@ -40,6 +43,7 @@ type harvestRun struct {
 	StartedAt  int64                 `json:"startedAt"`
 	EndedAt    int64                 `json:"endedAt,omitempty"`
 	Collected  int                   `json:"collected"`
+	Skipped    int                   `json:"skipped,omitempty"` // 已有新鲜缓存，本轮不再重复打音源
 	Attempted  int                   `json:"attempted"`
 	WithResult int                   `json:"withResult"`
 	Errors     []string              `json:"errors,omitempty"`
@@ -187,10 +191,26 @@ func (h *harvestJob) run(trigger string) {
 	}
 	log.Printf("[mplay] 夜间热词采集：%d 个候选，%d 路来源", len(cands), len(sources))
 
+	// 歌曲宝四个榜单全量超过一千条，一晚跑完会把音源和任务时间拖爆。
+	// 已经预热过、且缓存还新鲜的词直接跳过；每晚补 420 个新词，几晚覆盖全量，
+	// 之后按 72 小时窗口轮换刷新。
+	runCands := make([]music.HarvestCandidate, 0, harvestRunLimit)
+	for _, c := range cands {
+		if age, ok := h.srv.o.Search.CacheAge(c.Text); ok && age < harvestCacheFresh {
+			r.Skipped++
+			continue
+		}
+		if len(runCands) >= harvestRunLimit {
+			break
+		}
+		runCands = append(runCands, c)
+	}
+	log.Printf("[mplay] 夜间热词本轮：跳过已缓存 %d，待预热 %d", r.Skipped, len(runCands))
+
 	sem := make(chan struct{}, harvestWorkers)
 	var wg sync.WaitGroup
 	var mu sync.Mutex
-	for _, c := range cands {
+	for _, c := range runCands {
 		c := c
 		select {
 		case <-ctx.Done():
@@ -232,8 +252,8 @@ func (h *harvestJob) run(trigger string) {
 	h.last = r
 	h.mu.Unlock()
 	h.save(r)
-	log.Printf("[mplay] 夜间热词任务结束：采集 %d，预热 %d，有结果 %d，耗时 %s",
-		r.Collected, r.Attempted, r.WithResult, time.Since(started).Round(time.Second))
+	log.Printf("[mplay] 夜间热词任务结束：采集 %d，跳过缓存 %d，预热 %d，有结果 %d，耗时 %s",
+		r.Collected, r.Skipped, r.Attempted, r.WithResult, time.Since(started).Round(time.Second))
 }
 
 // status 给 /api/harvest/status 用。

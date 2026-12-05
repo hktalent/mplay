@@ -4,9 +4,10 @@
 // 走一次完整搜索，把结果写进搜索缓存；白天用户输入同样的词就能直接命中。
 //
 // 采集优先级：
-//  1. 酷我官网搜索框的「热门搜索」与联想词（用户明确点名）；
-//  2. 歌曲宝首页的搜索排行链接（用户明确点名，站点风控时允许失败）；
-//  3. 三平台官方热歌/新歌/飙升榜的曲名（网易云、酷狗、酷我），
+//  1. 歌曲宝四个榜单：热门音乐、周下载榜、周搜索榜、热词页（含分页，用户重点要求）；
+//  2. 酷我官网搜索框的「热门搜索」与联想词；
+//  3. 歌曲宝首页的搜索排行链接（作为四榜之外的补充）；
+//  4. 三平台官方热歌/新歌/飙升榜的曲名（网易云、酷狗、酷我），
 //     这一路复用现有 Charts，等于让没有独立搜索词接口的音源也能贡献热词。
 //
 // 全部采集失败不报错到前台：夜间任务只写日志，白天搜索照常工作。
@@ -18,6 +19,7 @@ import (
 	"html"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 )
 
@@ -35,17 +37,34 @@ type HarvestSource struct {
 }
 
 const (
-	harvestMaxKeywords  = 48
+	// 歌曲宝四个榜单全量会超过一千条，这里只做采集上限保护；
+	// 真正的预热由服务端按「未命中缓存」分批推进，几晚可以覆盖全量。
+	harvestMaxKeywords  = 2000
 	harvestKeywordRunes = 24
+
+	// 歌曲宝榜单分页上限：hot-music 一共 5 页；周榜每页 10 条、共 50 页，
+	// 全部翻完，漏页由服务端下一轮继续补齐。
+	gequbaoHotMusicPages = 5
+	gequbaoWeekPages     = 50
+	gequbaoHotWordsPages = 1
 )
 
 // HarvestKeywords 采集各音源官网的热门/搜索词，按优先级合并去重。
 func (s *Searcher) HarvestKeywords(ctx context.Context, max int) ([]HarvestCandidate, []HarvestSource) {
-	if max <= 0 || max > 100 {
+	if max <= 0 || max > 2000 {
 		max = harvestMaxKeywords
 	}
 	c := &keywordCollector{seen: map[string]bool{}, max: max}
 	var sources []HarvestSource
+
+	// 歌曲宝的四个榜单是这一版的重点：热歌、周搜索、周下载、热词。
+	// 先采它们，避免被酷我热词占满预算；每个榜单内部按分页抓取并去重。
+	sources = append(sources,
+		s.harvestGequbaoSource(ctx, c, "gequbao-hot-music", "/hot-music", gequbaoHotMusicPages, parseGequbaoMusicHTML),
+		s.harvestGequbaoSource(ctx, c, "gequbao-week-download", "/top/week-download", gequbaoWeekPages, parseGequbaoMusicHTML),
+		s.harvestGequbaoSource(ctx, c, "gequbao-week-search", "/top/week-search", gequbaoWeekPages, parseGequbaoSearchHTML),
+		s.harvestGequbaoSource(ctx, c, "gequbao-hot-words", "/hot-words", gequbaoHotWordsPages, parseGequbaoSearchHTML),
+	)
 
 	// 酷我：官网搜索框热词 + 前几个热词的联想词。
 	var kuwoSeeds []string
@@ -81,8 +100,7 @@ func (s *Searcher) HarvestKeywords(ctx context.Context, max int) ([]HarvestCandi
 		sources = append(sources, HarvestSource{ID: "kuwo-suggest", Count: c.len() - before})
 	}
 
-	// 歌曲宝：首页「昨日搜索排行」等链接。站点有 Cloudflare/限流，
-	// 失败只记状态，不影响其它来源。
+	// 歌曲宝首页「昨日搜索排行」等链接，作为四个榜单之外的补充。
 	before := c.len()
 	if words, err := s.gequbaoHotWords(ctx); err != nil {
 		sources = append(sources, HarvestSource{ID: "gequbao-hot", Error: err.Error()})
@@ -243,7 +261,9 @@ func kuwoRelword(s string) string {
 	return strings.TrimPrefix(strings.TrimSpace(line), "RELWORD=")
 }
 
-var gequbaoHotRe = regexp.MustCompile(`<a[^>]+href="/(?:s|search)/([^"#?]+)"[^>]*>(.*?)</a>`)
+var gequbaoSearchLinkRe = regexp.MustCompile(`(?s)<a\s+[^>]*href="(?:https?://(?:www\.)?gequbao\.com)?/(?:s|search)/([^"#?]+)"[^>]*>(.*?)</a>`)
+var gequbaoMusicLinkRe = regexp.MustCompile(`(?s)<a\s+[^>]*href="/music/(\d+)"[^>]*\btitle="([^"]+)"`)
+var gequbaoPageMaxRe = regexp.MustCompile(`(?s)(?:max="(\d+)"|<b>\d+</b>\s*/\s*(\d+))`)
 
 // gequbaoHotWords 从歌曲宝首页解析搜索排行链接。站点是服务端渲染 HTML，
 // 热词通常就是 /s/<关键词> 的链接；解析不到就返回错误让任务记录状态。
@@ -252,31 +272,140 @@ func (s *Searcher) gequbaoHotWords(ctx context.Context) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	out := parseGequbaoHotHTML(string(buf))
+	out := parseGequbaoSearchHTML(string(buf))
 	if len(out) == 0 {
 		return nil, fmt.Errorf("歌曲宝首页没有解析到热词链接")
 	}
 	return out, nil
 }
 
-func parseGequbaoHotHTML(body string) []string {
+// harvestGequbaoSource 抓一个榜单（含分页），把解析出的关键词加入收集器。
+// 某页失败时保留已抓到的词，并把错误写进来源状态，方便夜间任务日志排查。
+func (s *Searcher) harvestGequbaoSource(ctx context.Context, c *keywordCollector, id, path string, maxPages int, parse func(string) []string) HarvestSource {
+	words, err := s.gequbaoPagedWords(ctx, path, maxPages, parse)
+	before := c.len()
+	for _, w := range words {
+		c.add(w, id)
+	}
+	src := HarvestSource{ID: id, Count: c.len() - before}
+	if err != nil {
+		src.Error = err.Error()
+	}
+	return src
+}
+
+func (s *Searcher) gequbaoPagedWords(ctx context.Context, path string, maxPages int, parse func(string) []string) ([]string, error) {
+	if maxPages <= 0 {
+		maxPages = 1
+	}
 	var out []string
-	for _, m := range gequbaoHotRe.FindAllStringSubmatch(body, 200) {
-		raw := m[1]
-		if u, uerr := url.PathUnescape(raw); uerr == nil {
-			raw = u
+	var firstErr error
+	pages := 0
+	for page := 1; page <= maxPages; page++ {
+		if pages > 0 && page > pages {
+			break
 		}
-		if w := cleanHarvestKeyword(raw); w != "" {
-			out = append(out, w)
+		pageURL := gequbaoBase + path
+		if page > 1 {
+			pageURL += "?page=" + strconv.Itoa(page)
+		}
+		buf, _, err := s.gequbaoFetch(ctx, "GET", pageURL, gequbaoBase+path, nil)
+		if err != nil {
+			if firstErr == nil {
+				firstErr = fmt.Errorf("第 %d 页: %w", page, err)
+			}
+			if page == 1 {
+				break
+			}
 			continue
 		}
-		// 链接本身不可读时（例如被编码成拼音或带路径），退回链接文字。
-		text := stripHTMLTags(m[2])
-		if w := cleanHarvestKeyword(text); w != "" {
+		body := string(buf)
+		if page == 1 {
+			pages = parseGequbaoMaxPage(body)
+			if pages > maxPages {
+				pages = maxPages
+			}
+		}
+		out = append(out, parse(body)...)
+	}
+	if len(out) == 0 {
+		if firstErr != nil {
+			return nil, firstErr
+		}
+		return nil, fmt.Errorf("歌曲宝 %s 没有解析到关键词", path)
+	}
+	return out, firstErr
+}
+
+// parseGequbaoMaxPage 从分页器读取总页数。歌曲宝同时输出 max="N" 和
+// 「1 / N」，优先取较大的值；没有分页器时按 1 页处理。
+func parseGequbaoMaxPage(body string) int {
+	maxPage := 1
+	for _, m := range gequbaoPageMaxRe.FindAllStringSubmatch(body, -1) {
+		for i := 1; i < len(m); i++ {
+			if m[i] == "" {
+				continue
+			}
+			n, err := strconv.Atoi(m[i])
+			if err == nil && n > maxPage {
+				maxPage = n
+			}
+		}
+	}
+	return maxPage
+}
+
+// parseGequbaoMusicHTML 解析榜单里的歌曲行。每首歌有两个 /music/<id> 链接：
+// 第一个 title 是「歌名 - 歌手」，第二个是「下载/播放」，按 id 去重即可。
+func parseGequbaoMusicHTML(body string) []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, m := range gequbaoMusicLinkRe.FindAllStringSubmatch(body, 400) {
+		id, raw := m[1], html.UnescapeString(strings.TrimSpace(m[2]))
+		if raw == "" || raw == "下载/播放" || seen[id] {
+			continue
+		}
+		seen[id] = true
+		// 搜索用歌名，不带歌手；歌手放在「 - 」后面，歌名本身也可能带括号。
+		name := strings.TrimSpace(strings.SplitN(raw, " - ", 2)[0])
+		if w := cleanHarvestKeyword(name); w != "" {
 			out = append(out, w)
 		}
 	}
 	return out
+}
+
+// parseGequbaoSearchHTML 解析 /s/<关键词> 或 /search/<关键词> 链接。
+// 热词页面有时用绝对 URL、有时用相对 URL，链接文字还可能带「搜索」按钮，
+// 所以优先用 URL 里的关键词，失败再退回链接文字。
+func parseGequbaoSearchHTML(body string) []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, m := range gequbaoSearchLinkRe.FindAllStringSubmatch(body, 400) {
+		raw := m[1]
+		if u, err := url.PathUnescape(raw); err == nil {
+			raw = u
+		}
+		candidates := []string{raw, stripHTMLTags(m[2])}
+		for _, cand := range candidates {
+			w := cleanHarvestKeyword(cand)
+			if w == "" {
+				continue
+			}
+			k := strings.ToLower(w)
+			if !seen[k] {
+				seen[k] = true
+				out = append(out, w)
+			}
+			break
+		}
+	}
+	return out
+}
+
+// parseGequbaoHotHTML 保留给首页热词测试与旧调用。
+func parseGequbaoHotHTML(body string) []string {
+	return parseGequbaoSearchHTML(body)
 }
 
 var htmlTagRe = regexp.MustCompile(`<[^>]+>`)
