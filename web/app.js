@@ -40,6 +40,12 @@
   if (PAL) PAL.boot();
   if (document.documentElement) document.documentElement.lang = bootLang === 'zh' ? 'zh-CN' : 'en';
 
+  // v3.6.0 宇宙星海成为默认频谱：旧版本默认 neon 或没有值的一次性迁移
+  (function migrateVizStyle() {
+    const saved = LS.get('vizStyle', '');
+    if (!saved || saved === 'neon') LS.set('vizStyle', 'cosmos');
+  })();
+
   const S = {
     lang: bootLang,
     view: 'library',
@@ -87,7 +93,7 @@
     ktv: LS.get('ktv', false),
     eq: LS.get('eq', { low: 0, mid: 0, high: 0 }),
     space: LS.get('space', 'off'),
-    vizStyle: LS.get('vizStyle', 'neon'),
+    vizStyle: LS.get('vizStyle', 'cosmos'),
     vizColor: LS.get('vizColor', 'amber'),
     // v2.4.1：音质增强默认值集中由播放引擎提供（见 player.js 的 MPPlay.FX_DEFAULTS）。
     fx: LS.get('fx', null)
@@ -4384,7 +4390,7 @@
     // 频谱双击：循环切换样式（霓虹 → 竖条 → 镜像 → 圆点 → 三段）
     const cycleViz = function (ev) {
       ev.preventDefault();
-      const list = ['wspark', 'wwater', 'worb', 'wfog', 'wbloomsel', 'wbloom', 'wlinks', 'neon', 'sand', 'scope', 'led', 'waterfall', 'radar', 'vu', 'lissajous', 'ripples', 'speaker', 'bars', 'mirror', 'dots', 'bands3'];
+      const list = ['cosmos', 'wspark', 'wwater', 'worb', 'wfog', 'wbloomsel', 'wbloom', 'wlinks', 'neon', 'sand', 'scope', 'led', 'waterfall', 'radar', 'vu', 'lissajous', 'ripples', 'speaker', 'bars', 'mirror', 'dots', 'bands3'];
       const i = list.indexOf(S.vizStyle);
       const next = list[(i + 1) % list.length];
       setVizStyle(next);

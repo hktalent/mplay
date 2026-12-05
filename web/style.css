@@ -1725,6 +1725,18 @@ body.pick-on #lib-list, body.pick-on #sr-list, body.pick-on #track-list { paddin
 }
 .art .viz.art-viz.viz-sand canvas { border-radius: 0; }
 
+/* 宇宙星海：让频谱成为真正的背景星海，压掉封面自身的模糊辉光 */
+.stage.viz-cosmos-on .art-glow { opacity: 0.10; }
+.stage.viz-cosmos-on .art .viz.art-viz {
+  opacity: 1;
+  mix-blend-mode: normal;
+  background: #02040a;
+}
+.stage.viz-cosmos-on .art::after {
+  background: radial-gradient(85% 80% at 50% 42%, transparent 38%, rgba(0, 0, 0, 0.42) 100%),
+    linear-gradient(180deg, rgba(0, 0, 0, 0.06), rgba(0, 0, 0, 0.52));
+}
+
 /* 沙盘模式下让沙盘成为主角：封面让位，标题保持浅色叠在暗色托盘上 */
 .stage.viz-sand-on .art-inner { opacity: 0; visibility: hidden; }
 .stage.viz-sand-on .art-glow { opacity: 0.2; }

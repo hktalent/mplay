@@ -13,9 +13,9 @@
 
   MPFX.boot = function (bridge) { B = bridge; };
 
-  const STYLES = ['wspark', 'wwater', 'worb', 'wfog', 'wbloomsel', 'wbloom', 'wlinks', 'neon', 'sand', 'scope', 'led', 'waterfall', 'radar', 'vu', 'lissajous', 'ripples', 'speaker', 'bars', 'mirror', 'dots', 'bands3'];
+  const STYLES = ['cosmos', 'wspark', 'wwater', 'worb', 'wfog', 'wbloomsel', 'wbloom', 'wlinks', 'neon', 'sand', 'scope', 'led', 'waterfall', 'radar', 'vu', 'lissajous', 'ripples', 'speaker', 'bars', 'mirror', 'dots', 'bands3'];
   const STYLE_LABEL = {
-    neon: '霓虹光晕', scope: '示波器（波形）', led: 'LED 峰值', waterfall: '频谱瀑布',
+    cosmos: '宇宙星海（默认）', neon: '霓虹光晕', scope: '示波器（波形）', led: 'LED 峰值', waterfall: '频谱瀑布',
     radar: '雷达扫描', vu: 'VU 指针表', lissajous: '李萨如', ripples: '涟漪',
     speaker: '双音箱（一拖二）', bars: '竖条', mirror: '镜像', dots: '圆点', bands3: '三段',
     sand: '沙盘（克拉尼沙纹）',

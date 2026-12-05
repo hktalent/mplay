@@ -1735,7 +1735,8 @@
     if (main) {
       let r;
       const glStyles = global.MPWebGLViz ? global.MPWebGLViz.STYLES : [];
-      if (style === 'neon') r = new Neon(main, VIZ_N);
+      if (style === 'cosmos' && global.MPCosmos) r = new global.MPCosmos.Cosmos(main, VIZ_N);
+      else if (style === 'neon') r = new Neon(main, VIZ_N);
       else if (style === 'sand') r = new Sand(main, VIZ_N);
       else if (glStyles.indexOf(style) >= 0) {
         r = new global.MPWebGLViz(main, VIZ_N, style);
@@ -1753,7 +1754,10 @@
       this.bars.push(r);
     }
     const stage = global.document && global.document.getElementById('stage');
-    if (stage) stage.classList.toggle('viz-3d-on', is3d);
+    if (stage) {
+      stage.classList.toggle('viz-3d-on', is3d);
+      stage.classList.toggle('viz-cosmos-on', style === 'cosmos');
+    }
   };
 
   Spectrum.prototype.setColor = function (name) {
@@ -1828,7 +1832,11 @@
     this.levelClear();
     this.anElStop();
     const isAudio = !!(item && item.kind !== 'video');
-    this.bars.forEach(function (r) { r.setVisible(isAudio); r.clear(); r.setFake(false); });
+    this.bars.forEach(function (r) {
+      r.setVisible(isAudio); r.clear();
+      if (r.resetScene) r.resetScene();
+      r.setFake(false);
+    });
   };
 
   Spectrum.prototype.levelClear = function () {
