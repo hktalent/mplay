@@ -289,13 +289,70 @@
       });
     }
 
-    function choose(id) {
+    function rowList() {
+      return Array.prototype.slice.call(menu.querySelectorAll('[data-viz-id]'));
+    }
+
+    function apply(id) {
       if (!id) return;
       el.value = id;
       sync();
-      close();
       el.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+
+    function choose(id) {
+      if (!id) return;
+      apply(id);
+      close();
       btn.focus();
+    }
+
+    function selectedIndex() {
+      const list = rowList();
+      for (let i = 0; i < list.length; i++) {
+        if (list[i].classList.contains('is-on')) return i;
+      }
+      return -1;
+    }
+
+    /* 只滚菜单自身，绝不调用 scrollIntoView：后者会把整个页面一起滚动，
+       滚动事件又反过来把下拉关掉，表现就是“无故自动关闭”。 */
+    /* 只滚菜单自身，并且不把焦点移到行上：切换样式会重建菜单，
+       焦点跟着被删的行一起丢掉，后续上下键就失效了。焦点始终留在触发按钮。 */
+    function scrollRow(index) {
+      const list = rowList();
+      if (!list.length) return;
+      const i = ((index % list.length) + list.length) % list.length;
+      const row = list[i];
+      const top = row.offsetTop;
+      const h = row.offsetHeight;
+      if (top < menu.scrollTop) menu.scrollTop = top;
+      else if (top + h > menu.scrollTop + menu.clientHeight) menu.scrollTop = top + h - menu.clientHeight;
+    }
+
+    /* 上下键直接切换频谱效果；菜单打开时保持打开，连续按可连续换。 */
+    function step(dir) {
+      const list = rowList();
+      if (!list.length) return;
+      let i = selectedIndex();
+      if (i < 0) i = dir > 0 ? -1 : 0;
+      i = (i + dir + list.length) % list.length;
+      const id = list[i].getAttribute('data-viz-id');
+      apply(id);
+      if (!menu.hidden) scrollRow(i);
+      if (doc.activeElement !== btn) btn.focus({ preventScroll: true });
+    }
+
+    function openMenu(dir) {
+      if (!menu.hidden) return;
+      rebuild();
+      menu.hidden = false;
+      btn.setAttribute('aria-expanded', 'true');
+      wrap.classList.add('is-open');
+      place();
+      let i = selectedIndex();
+      if (i < 0) i = dir < 0 ? rowList().length - 1 : 0;
+      scrollRow(i);
     }
 
     function rebuild() {
@@ -324,6 +381,7 @@
       row.type = 'button';
       row.className = 'viz-select-row';
       row.setAttribute('role', 'option');
+      row.setAttribute('tabindex', '-1');
       row.setAttribute('data-viz-id', o.value);
       row.innerHTML = '<img src="/viz/previews/' + encodeURIComponent(o.value) + '.jpg" alt="" width="44" height="28" loading="lazy" decoding="async">' +
         '<span class="viz-select-row-txt">' + esc(o.textContent) + '</span>' +
@@ -333,17 +391,8 @@
     }
 
     function toggle() {
-      if (menu.hidden) {
-        rebuild();
-        menu.hidden = false;
-        btn.setAttribute('aria-expanded', 'true');
-        wrap.classList.add('is-open');
-        place();
-        const on = menu.querySelector('[data-viz-id].is-on');
-        if (on && on.scrollIntoView) on.scrollIntoView({ block: 'nearest' });
-      } else {
-        close();
-      }
+      if (menu.hidden) openMenu(0);
+      else close();
     }
 
     function onDocClick(e) {
@@ -351,19 +400,46 @@
       if (wrap.contains(e.target) || menu.contains(e.target)) return;
       close();
     }
+    /* 菜单打开时在文档层接管键盘：不依赖焦点停在按钮或某一行上，
+       因为切换样式会重建菜单，焦点很容易丢。 */
     function onKey(e) {
-      if (e.key === 'Escape' && !menu.hidden) {
+      if (menu.hidden || e.defaultPrevented) return;
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        step(e.key === 'ArrowDown' ? 1 : -1);
+      } else if (e.key === 'Home' || e.key === 'End') {
+        e.preventDefault();
+        const list = rowList();
+        const i = e.key === 'Home' ? 0 : list.length - 1;
+        if (list[i]) {
+          apply(list[i].getAttribute('data-viz-id'));
+          scrollRow(i);
+        }
+      } else if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        const i = selectedIndex();
+        if (i >= 0) choose(rowList()[i].getAttribute('data-viz-id'));
+      } else if (e.key === 'Escape') {
         close();
         btn.focus();
+      }
+    }
+    function onTriggerKey(e) {
+      if (menu.hidden && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+        e.preventDefault();
+        step(e.key === 'ArrowDown' ? 1 : -1);
       }
     }
     function onResize() { if (!menu.hidden) close(); }
     function onScroll(e) {
       if (menu.hidden || menu.contains(e.target)) return;
-      close();
+      const r = btn.getBoundingClientRect();
+      if (r.bottom < 0 || r.top > global.innerHeight) { close(); return; }
+      place();
     }
 
     btn.addEventListener('click', toggle);
+    btn.addEventListener('keydown', onTriggerKey);
     doc.addEventListener('click', onDocClick, true);
     doc.addEventListener('keydown', onKey);
     doc.addEventListener('scroll', onScroll, true);
