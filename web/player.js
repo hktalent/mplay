@@ -48,8 +48,20 @@
     this.lufs = 0;
     this.fx = null;
     this.fxActive = false;
+    // 记录“用户想播放”的意图：页面被系统挂起后，可见时只在意图仍为播放时恢复，
+    // 不会把用户主动按下的暂停又自己播起来。
+    this._intentPlay = false;
+    this.setAudioSession();
     this._bind();
   }
+
+  /* iOS/Safari 的音频会话分类：playback 表示这是音乐/媒体，不是提示音，
+     锁屏或切到后台时系统按媒体会话处理，而不是按短音效立即挂起。 */
+  Player.prototype.setAudioSession = function () {
+    try {
+      if (navigator.audioSession) navigator.audioSession.type = 'playback';
+    } catch (e) { /* 浏览器不支持 audioSession 时静默跳过 */ }
+  };
 
   Player.prototype.on = function (name, fn) {
     (this.handlers[name] = this.handlers[name] || []).push(fn);
@@ -78,9 +90,13 @@
       self.emit('time', el.currentTime);
     });
     el.addEventListener('seeking', function () { self.emit('time', el.currentTime); });
-    el.addEventListener('play', function () { self.resumeFX(); self.emit('playstate', true); });
-    el.addEventListener('pause', function () { self.emit('playstate', false); });
-    el.addEventListener('ended', function () { self.emit('ended'); });
+    el.addEventListener('play', function () { self._intentPlay = true; self.setAudioSession(); self.resumeFX(); self.emit('playstate', true); });
+    el.addEventListener('pause', function () {
+      // 后台被系统暂停时不要清掉播放意图；只有用户在前台主动暂停才清。
+      if (!document.hidden && !el.ended) self._intentPlay = false;
+      self.emit('playstate', false);
+    });
+    el.addEventListener('ended', function () { self._intentPlay = false; self.emit('ended'); });
     el.addEventListener('waiting', function () { self.emit('waiting', true); });
     el.addEventListener('playing', function () { self.emit('waiting', false); });
     el.addEventListener('canplay', function () { self.emit('waiting', false); });
@@ -96,6 +112,18 @@
     el.addEventListener('dblclick', function () {
       if (self.isVideo) self.requestFullscreen();
     });
+
+    // 只做“恢复”，不做“隐藏就暂停”。音乐一旦开始播，切后台/最小化继续走；
+    // 若系统仍把媒体挂起，回到前台且原本处于播放意图时再续播。
+    const resumeIfWanted = function () {
+      if (!document.hidden && self._intentPlay && self.el.paused && !self.el.ended) {
+        const p = self.el.play();
+        if (p && p.catch) p.catch(function () {});
+      }
+      self.resumeFX();
+    };
+    document.addEventListener('visibilitychange', resumeIfWanted);
+    window.addEventListener('pageshow', resumeIfWanted);
   };
 
   Player.prototype.errorText = function () {
@@ -164,13 +192,15 @@
   };
 
   Player.prototype.play = function () {
+    this._intentPlay = true;
+    this.setAudioSession();
     const p = this.el.play();
     if (p && p.catch) {
       const self = this;
       p.catch(function (e) { self.emit('blocked', e && e.name ? e.name : 'NotAllowedError'); });
     }
   };
-  Player.prototype.pause = function () { this.el.pause(); };
+  Player.prototype.pause = function () { this._intentPlay = false; this.el.pause(); };
   Player.prototype.toggle = function () {
     if (!this.item) return;
     if (this.el.paused) this.play(); else this.pause();

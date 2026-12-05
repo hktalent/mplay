@@ -20,7 +20,7 @@
 <title>mplay 随身影音 · 本地曲库与在线搜歌播放器</title>
 <link rel="icon" href="/static/icon.png" type="image/png" sizes="64x64">
 <link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
-<link rel="stylesheet" href="/style.min.css?v=20261205z90">
+<link rel="stylesheet" href="/style.min.css?v=20261205z91">
 <meta property="og:locale" content="zh_CN">
 <meta property="og:locale:alternate" content="en_US">
 <meta property="og:type" content="website">
@@ -65,8 +65,8 @@
   ]
 }
 </script>
-<link rel="preload" href="/app.bundle.js?v=20261205z90" as="script">
-<script defer src="/app.bundle.js?v=20261205z90"></script>
+<link rel="preload" href="/app.bundle.js?v=20261205z91" as="script">
+<script defer src="/app.bundle.js?v=20261205z91"></script>
 </head>
 <body>
 <header class="topbar">
@@ -750,6 +750,14 @@
               <!-- 选项由 window.MPViz 注册表自动填充，内置与第三方频谱插件共用 -->
             </select>
           </div>
+          <div class="viz-preview" id="viz-preview">
+            <img id="viz-preview-img" class="viz-preview-img" src="/viz/previews/solar.jpg" alt="" width="168" height="108" loading="lazy" decoding="async">
+            <div class="viz-preview-copy">
+              <b id="viz-preview-name">太阳系 · 3D 漫游</b>
+              <span id="viz-preview-desc">可拖拽、可滚轮缩放的太阳系。</span>
+              <button class="mini-btn" id="btn-viz-gallery" type="button">查看全部频谱效果</button>
+            </div>
+          </div>
         </div>
         <div class="field-row">
           <label for="in-viz-color">频谱配色</label>
@@ -938,6 +946,22 @@
       </button>
     </header>
     <div class="modal-body" id="modal-body"></div>
+  </div>
+</div>
+
+<!-- 频谱效果图库：只在设置里预览，不替换播放页的动态频谱 -->
+<div class="viz-gallery" id="viz-gallery" hidden>
+  <div class="viz-gallery-panel" role="dialog" aria-modal="true" aria-labelledby="viz-gallery-title">
+    <header class="viz-gallery-head">
+      <div>
+        <h2 id="viz-gallery-title">频谱效果</h2>
+        <p class="tiny">点一张效果图即可切换；播放页里的频谱仍然是实时动画。</p>
+      </div>
+      <button class="ico" id="viz-gallery-close" type="button" aria-label="关闭">
+        <svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6l-12 12"/></svg>
+      </button>
+    </header>
+    <div class="viz-gallery-grid" id="viz-gallery-grid"></div>
   </div>
 </div>
 

@@ -170,16 +170,68 @@
     updateVizIcon();
   }
 
+  function vizLangIsEn() {
+    return String((I18N && I18N.getLang && I18N.getLang()) || '').indexOf('en') === 0;
+  }
+  function vizLabel(p) {
+    return (vizLangIsEn() && p.labelEn) ? p.labelEn : (p.label || p.id);
+  }
+  function vizPreviewSrc(p) {
+    return '/viz/previews/' + encodeURIComponent(p.id) + '.jpg';
+  }
+  function vizDesc(p) {
+    return p.description || (vizLangIsEn() ? (p.groupEn || p.group || '') : (p.group || ''));
+  }
   function updateVizIcon() {
     const img = $('viz-icon');
     if (!img || !VIZ) return;
     const cur = VIZ.resolve(S.vizStyle);
     if (!cur) return;
     img.src = cur.icon || '';
-    img.alt = cur.label || '';
+    img.alt = vizLabel(cur);
+    const big = $('viz-preview-img');
+    if (big) {
+      big.src = vizPreviewSrc(cur);
+      big.alt = vizLabel(cur) + ' 效果预览';
+    }
+    const name = $('viz-preview-name');
+    if (name) name.textContent = vizLabel(cur);
+    const desc = $('viz-preview-desc');
+    if (desc) desc.textContent = vizDesc(cur);
+  }
+
+  /* 设置里的效果图库：展示每个插件的一张实拍预览；点选只切换样式，
+     播放页 #viz 仍然由插件实时绘制，不会把预览图塞进频谱位置。 */
+  function renderVizGallery() {
+    const grid = $('viz-gallery-grid');
+    if (!grid || !VIZ) return;
+    grid.innerHTML = VIZ.list().map(function (p) {
+      const on = p.id === (VIZ.resolve(S.vizStyle) || {}).id ? ' is-on' : '';
+      return '<button class="viz-card' + on + '" type="button" data-viz-id="' + esc(p.id) + '">' +
+        '<img src="' + esc(vizPreviewSrc(p)) + '" alt="" loading="lazy" decoding="async">' +
+        '<span class="viz-card-txt"><b>' + esc(vizLabel(p)) + '</b><span>' + esc(vizDesc(p)) + '</span></span>' +
+        '</button>';
+    }).join('');
+  }
+  function openVizGallery() {
+    const box = $('viz-gallery');
+    if (!box) return;
+    renderVizGallery();
+    box.hidden = false;
+    const close = $('viz-gallery-close');
+    if (close) close.focus();
+  }
+  function closeVizGallery() {
+    const box = $('viz-gallery');
+    if (box) box.hidden = true;
   }
   refreshVizSelects();
 
+  /* 告诉 iOS/Safari：这是音乐播放会话，不是短提示音。支持 audioSession 的
+     浏览器会按媒体类型处理锁屏/后台；不支持时静默跳过。 */
+  try {
+    if (navigator.audioSession) navigator.audioSession.type = 'playback';
+  } catch (e) { /* 不影响播放 */ }
   const player = new window.MPPlay.Player($('video'));
   bootViz();
   player.setFx(S.fx);
@@ -192,6 +244,7 @@
         setVizStyle(S.vizStyle);
       }
       refreshVizSelects();
+      if ($('viz-gallery') && !$('viz-gallery').hidden) renderVizGallery();
     });
   }
   const LV = new L.LyricView($('lyrics'), {
@@ -4660,6 +4713,30 @@
       $('in-viz-color').value = S.vizColor;
       $('in-viz-color').addEventListener('change', function () { setVizColor(this.value); });
     }
+    if ($('btn-viz-gallery')) {
+      $('btn-viz-gallery').addEventListener('click', openVizGallery);
+    }
+    if ($('viz-gallery')) {
+      $('viz-gallery').addEventListener('click', function (e) {
+        if (e.target === this) closeVizGallery();
+      });
+    }
+    if ($('viz-gallery-close')) {
+      $('viz-gallery-close').addEventListener('click', closeVizGallery);
+    }
+    if ($('viz-gallery-grid')) {
+      $('viz-gallery-grid').addEventListener('click', function (e) {
+        const card = e.target.closest ? e.target.closest('[data-viz-id]') : null;
+        if (!card) return;
+        const id = card.getAttribute('data-viz-id');
+        if (!id) return;
+        setVizStyle(id);
+        closeVizGallery();
+      });
+    }
+    document.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape') closeVizGallery();
+    });
     // 音质增强卡片（与弹出面板共享同一份状态）
     renderFxSettings();
     [['sw-upsample', 'upsample'], ['sw-loudness', 'loudness'], ['sw-comp', 'comp'], ['sw-gate', 'gate']].forEach(function (p) {

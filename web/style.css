@@ -3479,6 +3479,80 @@ body[data-song-view="list"] #search-results .cards-grid .track-row:hover .track-
   object-fit: cover; background: #05070b; border: 1px solid var(--line);
 }
 
+/* 设置里的频谱效果预览：只用于挑选，播放页仍是实时动画 */
+.viz-preview {
+  display: flex; align-items: center; gap: 12px; margin-top: 10px;
+  padding: 10px; border: 1px solid var(--line); border-radius: 12px;
+  background: color-mix(in srgb, var(--panel2) 72%, transparent);
+}
+.viz-preview-img {
+  flex: 0 0 auto; width: 150px; aspect-ratio: 16 / 10; height: auto;
+  object-fit: cover; border-radius: 8px; border: 1px solid var(--line);
+  background: #05070b;
+}
+.viz-preview-copy { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.viz-preview-copy b { font-size: 14px; line-height: 1.35; }
+.viz-preview-copy span {
+  color: var(--muted); font-size: 12px; line-height: 1.5;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.viz-preview-copy .mini-btn { align-self: flex-start; margin-top: 3px; }
+
+/* 全部频谱效果图库 */
+.viz-gallery {
+  position: fixed; inset: 0; z-index: 1200; display: flex;
+  align-items: center; justify-content: center; padding: 28px;
+  background: rgba(3, 10, 14, 0.82);
+  -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px);
+}
+.viz-gallery-panel {
+  width: min(1040px, 100%); max-height: min(84vh, 760px);
+  display: flex; flex-direction: column;
+  background: var(--panel); border: 1px solid var(--line-strong);
+  border-radius: var(--radius); box-shadow: 0 24px 70px rgba(0, 0, 0, 0.48);
+  overflow: hidden;
+}
+.viz-gallery-head {
+  display: flex; align-items: flex-start; justify-content: space-between; gap: 16px;
+  padding: 18px 20px 12px; border-bottom: 1px solid var(--line);
+}
+.viz-gallery-head h2 { margin: 0; font-size: 17px; }
+.viz-gallery-head p { margin: 4px 0 0; }
+.viz-gallery-grid {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(168px, 1fr));
+  gap: 12px; padding: 16px 20px 20px; overflow: auto;
+  align-content: start; grid-auto-rows: max-content;
+}
+.viz-card {
+  display: flex; flex-direction: column; padding: 0; overflow: hidden;
+  text-align: left; color: var(--text); cursor: pointer;
+  background: var(--panel2); border: 1px solid var(--line);
+  border-radius: 12px; transition: border-color .18s, transform .18s, box-shadow .18s;
+}
+.viz-card:hover { transform: translateY(-2px); border-color: var(--accent); box-shadow: 0 8px 22px rgba(0,0,0,.28); }
+.viz-card.is-on { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
+.viz-card img {
+  flex: 0 0 auto; display: block; width: 100%; aspect-ratio: 16 / 10;
+  object-fit: cover; background: #05070b;
+}
+.viz-card-txt { display: flex; flex-direction: column; gap: 3px; padding: 9px 10px 10px; }
+.viz-card-txt b { font-size: 13px; line-height: 1.35; }
+.viz-card-txt span {
+  color: var(--muted); font-size: 11px; line-height: 1.4;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+}
+
+@media (max-width: 520px) {
+  .viz-preview { gap: 9px; padding: 8px; }
+  .viz-preview-img { width: 104px; }
+  .viz-preview-copy b { font-size: 13px; }
+  .viz-gallery { padding: 10px; }
+  .viz-gallery-head { padding: 14px 14px 10px; }
+  .viz-gallery-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; padding: 12px 14px 16px; }
+  .viz-card-txt { padding: 7px 8px 8px; }
+}
+
 @media (max-width: 520px) {
   .art-inner > img, .art-inner > .art-letter,
   body.view-player .art-inner > img, body.view-player .art-inner > .art-letter {

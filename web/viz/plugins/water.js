@@ -12,7 +12,7 @@
     order: 40,
     stageClass: 'viz-embed-on',
     source: 'plugin',
-    description: '频谱与底鼓在水面随机位置、随机方向砸出大涟漪；可拖拽旋转视角',
+    description: '频谱与底鼓在水面点出细小涟漪；可拖拽旋转视角，画布铺满舞台',
     create: function (el) {
       return global.MPVizEmbed.create(el, {
         type: 'mp-water',

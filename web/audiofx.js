@@ -36,6 +36,17 @@
       lang: window.MPI && window.MPI.getLang ? window.MPI.getLang() : ''
     });
   }
+  function vizPreviewHtml(selected) {
+    const V = vizApi();
+    const p = V && V.resolve(selected);
+    if (!p) return '';
+    const lang = window.MPI && window.MPI.getLang ? window.MPI.getLang() : '';
+    const name = String(lang).indexOf('en') === 0 && p.labelEn ? p.labelEn : p.label;
+    const desc = p.description || p.group || '';
+    return '<div class="viz-preview" id="fx-viz-preview">' +
+      '<img class="viz-preview-img" src="/viz/previews/' + encodeURIComponent(p.id) + '.jpg" alt="" loading="lazy" decoding="async">' +
+      '<div class="viz-preview-copy"><b>' + esc(name) + '</b><span>' + esc(desc) + '</span></div></div>';
+  }
 
   function row(label, control) {
     return '<div class="field-row fx-row"><label>' + esc(label) + '</label>' + control + '</div>';
@@ -94,6 +105,7 @@
           return '<option value="' + k + '"' + (S.vizColor === k ? ' selected' : '') + '>' + esc(T(COLOR_LABEL[k])) + '</option>';
         }).join('') + '</select>') +
       row(T('频谱样式'), '<select id="fx-viz" class="select">' + vizOptions(S.vizStyle) + '</select>') +
+      vizPreviewHtml(S.vizStyle) +
       '<p class="tiny">' + esc(T('频谱上双击也能循环切换样式')) + '</p>' +
       '</div>' +
 
@@ -180,6 +192,8 @@
     });
     const viz = $('fx-viz');
     if (viz) viz.addEventListener('change', function () {
+      const box = $('fx-viz-preview');
+      if (box) box.outerHTML = vizPreviewHtml(this.value);
       B.setVizStyle(this.value);
     });
     // v2.2.4：面板里的配色下拉漏了监听，选了不生效。和设置页共用 setVizColor。
