@@ -2,7 +2,7 @@
    - 只缓存应用壳（/、带版本号的 JS/CSS、图标），不缓存 API 和音频流。
    - 每次发版同步更新 CACHE 名；activate 会删掉旧缓存。
 */
-const CACHE = 'mplay-shell-v7';
+const CACHE = 'mplay-shell-v8';
 
 function assetUrls(html) {
   const out = new Set();

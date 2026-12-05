@@ -13,16 +13,6 @@
 
   MPFX.boot = function (bridge) { B = bridge; };
 
-  const STYLES = ['cosmos', 'wspark', 'wwater', 'worb', 'wfog', 'wbloomsel', 'wbloom', 'wlinks', 'neon', 'sand', 'scope', 'led', 'waterfall', 'radar', 'vu', 'lissajous', 'ripples', 'speaker', 'bars', 'mirror', 'dots', 'bands3'];
-  const STYLE_LABEL = {
-    cosmos: '宇宙星海（默认）', neon: '霓虹光晕', scope: '示波器（波形）', led: 'LED 峰值', waterfall: '频谱瀑布',
-    radar: '雷达扫描', vu: 'VU 指针表', lissajous: '李萨如', ripples: '涟漪',
-    speaker: '双音箱（一拖二）', bars: '竖条', mirror: '镜像', dots: '圆点', bands3: '三段',
-    sand: '沙盘（克拉尼沙纹）',
-    wspark: '节奏跳舞 1 · 霓虹舞台', wwater: '节奏跳舞 2 · 水光舞台',
-    worb: '酷波球（流体球）', wfog: '节奏云雾（体积雾）',
-    wbloomsel: '选择性辉光', wbloom: '电影泛光', wlinks: '粒子链（连动星链）'
-  };
   const EQ_PRESETS = {
     '平坦': { low: 0, mid: 0, high: 0 },
     '人声': { low: -1, mid: 3, high: 1 },
@@ -36,6 +26,16 @@
     off: '关闭（原声）', room: '录音棚', ktv: 'KTV', hall: '音乐厅',
     mall: '商场', square: '广场', stadium: '体育场'
   };
+
+  function vizApi() { return window.MPViz || null; }
+  function vizOptions(selected) {
+    const V = vizApi();
+    if (!V) return '';
+    return V.optionsHtml(selected, {
+      translate: T,
+      lang: window.MPI && window.MPI.getLang ? window.MPI.getLang() : ''
+    });
+  }
 
   function row(label, control) {
     return '<div class="field-row fx-row"><label>' + esc(label) + '</label>' + control + '</div>';
@@ -93,10 +93,7 @@
         COLORS.map(function (k) {
           return '<option value="' + k + '"' + (S.vizColor === k ? ' selected' : '') + '>' + esc(T(COLOR_LABEL[k])) + '</option>';
         }).join('') + '</select>') +
-      row(T('频谱样式'), '<select id="fx-viz" class="select">' +
-        STYLES.map(function (k) {
-          return '<option value="' + k + '"' + (S.vizStyle === k ? ' selected' : '') + '>' + esc(T(STYLE_LABEL[k])) + '</option>';
-        }).join('') + '</select>') +
+      row(T('频谱样式'), '<select id="fx-viz" class="select">' + vizOptions(S.vizStyle) + '</select>') +
       '<p class="tiny">' + esc(T('频谱上双击也能循环切换样式')) + '</p>' +
       '</div>' +
 
@@ -201,7 +198,7 @@
       B.saveEQ(eq);
       player.setSpace('off');
       B.saveSpace('off');
-      B.setVizStyle('neon');
+      B.setVizStyle(window.MPViz ? window.MPViz.defaultId : 'cosmos');
       B.toast(T('已恢复默认音效'));
       MPFX.open();
     });
@@ -210,6 +207,15 @@
     // 关闭面板（右上角 × / Esc）不会丢任何设置。
   }
 
-  MPFX.label = function (style) { return STYLE_LABEL[style] || style; };
-  MPFX.STYLES = STYLES;
+  MPFX.label = function (style) {
+    const V = vizApi();
+    return V ? V.label(style) : style;
+  };
+  Object.defineProperty(MPFX, 'STYLES', {
+    enumerable: true,
+    get: function () {
+      const V = vizApi();
+      return V ? V.list().map(function (p) { return p.id; }) : [];
+    }
+  });
 })(window);

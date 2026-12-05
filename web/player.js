@@ -1791,6 +1791,9 @@
         if (r.setColor) r.setColor(this.color || 'amber');
         this.bars.push(r);
         this.pluginId = plugin ? plugin.id : '';
+      } else {
+        main.innerHTML = '';
+        plugin = null;
       }
     }
 
@@ -2578,8 +2581,8 @@
   };
 
   Player.prototype.setVizStyle = function (style) {
-    if (!this.spectrum) return;
-    this.spectrum.setStyle(style);
+    if (!this.spectrum) return null;
+    return this.spectrum.setStyle(style);
   };
 
   Player.prototype.setVizColor = function (name) {
@@ -2591,5 +2594,8 @@
   M.Sand = Sand;
   M.Viz = Spectrum;
   M.Bars = Bars;
+  // 内置插件通过这些绘制引擎实现；自定义插件不依赖它们，直接从零画即可。
+  M.VizRenderers = { Bars: Bars, Neon: Neon, Phosphor: Phosphor, Sand: Sand };
+  M.VIZ_N = VIZ_N;
   M.SPACES = SPACES;
 })(window);

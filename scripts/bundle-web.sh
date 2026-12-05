@@ -9,7 +9,20 @@ WEB="$ROOT/web"
 cd "$ROOT"
 
 JS_ORDER=(
-  footer.js thumb.js trackrow.js i18n.js viz3d.js cosmos.js lyrics.js player.js
+  viz/registry.js footer.js thumb.js trackrow.js i18n.js viz3d.js lyrics.js player.js
+  viz/builtin-bars.js viz/builtin-neon.js viz/builtin-phosphor.js viz/builtin-sand.js
+  viz/builtin-webgl.js cosmos.js viz/builtin-cosmos.js
+)
+
+# 第三方频谱插件：把 .js 放进 web/viz/plugins/ 即自动打进 bundle，
+# 无需修改本脚本；文件名按字典序加载。
+if [ -d "$WEB/viz/plugins" ]; then
+  while IFS= read -r f; do
+    [ -n "$f" ] && JS_ORDER+=("viz/plugins/$(basename "$f")")
+  done < <(find "$WEB/viz/plugins" -maxdepth 1 -type f -name '*.js' | sort)
+fi
+
+JS_ORDER+=(
   playlists.js favdl.js audiofx.js palette.js app.js discover.js account.js
   libops.js media-session.js gapless.js smart.js transcode.js desktop-lyric.js
 )

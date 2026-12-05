@@ -10,6 +10,7 @@
   const T = I18N.T;
   const $ = function (id) { return document.getElementById(id); };
   const $$ = function (sel, root) { return Array.prototype.slice.call((root || document).querySelectorAll(sel)); };
+  const VIZ = window.MPViz || null;
 
   const LS = {
     get: function (k, d) {
@@ -40,11 +41,16 @@
   if (PAL) PAL.boot();
   if (document.documentElement) document.documentElement.lang = bootLang === 'zh' ? 'zh-CN' : 'en';
 
-  // v3.6.0 宇宙星海成为默认频谱：旧版本默认 neon 或没有值的一次性迁移
+  // 频谱插件化：旧版本默认 neon 或没有值的一次性迁移到注册表默认。
   (function migrateVizStyle() {
+    if (!VIZ) return;
     const saved = LS.get('vizStyle', '');
-    if (!saved || saved === 'neon') LS.set('vizStyle', 'cosmos');
+    if (!saved || (saved === 'neon' && VIZ.has('cosmos'))) {
+      LS.set('vizStyle', VIZ.defaultId || 'cosmos');
+    }
   })();
+
+  const SAVED_VIZ = LS.get('vizStyle', 'cosmos');
 
   const S = {
     lang: bootLang,
@@ -93,7 +99,7 @@
     ktv: LS.get('ktv', false),
     eq: LS.get('eq', { low: 0, mid: 0, high: 0 }),
     space: LS.get('space', 'off'),
-    vizStyle: LS.get('vizStyle', 'cosmos'),
+    vizStyle: (VIZ && VIZ.has(SAVED_VIZ)) ? SAVED_VIZ : (VIZ ? VIZ.defaultId : 'cosmos'),
     vizColor: LS.get('vizColor', 'amber'),
     // v2.4.1：音质增强默认值集中由播放引擎提供（见 player.js 的 MPPlay.FX_DEFAULTS）。
     fx: LS.get('fx', null)
@@ -119,10 +125,29 @@
     LS.set('listenCid', S.listenCid);
   }
 
+  function refreshVizSelects() {
+    if (!VIZ) return;
+    const opts = { translate: T, lang: I18N.getLang() };
+    VIZ.fillSelect($('in-viz'), S.vizStyle, opts);
+    if ($('fx-viz')) VIZ.fillSelect($('fx-viz'), S.vizStyle, opts);
+  }
+  refreshVizSelects();
+
   const player = new window.MPPlay.Player($('video'));
   player.setupViz($('viz'), $('mini-viz'), S.vizStyle);
   player.setVizColor(S.vizColor);
   player.setFx(S.fx);
+  // 运行时加载的第三方插件注册后，下拉框立即出现；被卸载的当前插件自动退回默认。
+  if (VIZ) {
+    document.addEventListener('mpviz:change', function () {
+      if (!VIZ.has(S.vizStyle)) {
+        S.vizStyle = VIZ.defaultId;
+        LS.set('vizStyle', S.vizStyle);
+        player.setVizStyle(S.vizStyle);
+      }
+      refreshVizSelects();
+    });
+  }
   const LV = new L.LyricView($('lyrics'), {
     onSeek: function (t) { player.seekTo(t); },
     getTime: function () { return (player.el && player.el.currentTime) || 0; }
@@ -2118,10 +2143,12 @@
     if ($('in-space')) $('in-space').value = S.space;
   }
   function setVizStyle(style) {
-    S.vizStyle = style;
-    LS.set('vizStyle', style);
-    player.setVizStyle(style);
-    if ($('in-viz')) $('in-viz').value = style;
+    const wanted = (VIZ && VIZ.has(style)) ? style : (VIZ ? VIZ.defaultId : 'neon');
+    const actual = player.setVizStyle(wanted) || wanted;
+    S.vizStyle = actual;
+    LS.set('vizStyle', actual);
+    if ($('in-viz')) $('in-viz').value = actual;
+    if ($('fx-viz')) $('fx-viz').value = actual;
   }
   function setVizColor(color) {
     S.vizColor = color || 'amber';
@@ -4387,14 +4414,17 @@
 
     // 播放器
     if ($('btn-eq')) $('btn-eq').addEventListener('click', function () { window.MPFX.open(); });
-    // 频谱双击：循环切换样式（霓虹 → 竖条 → 镜像 → 圆点 → 三段）
+    // 频谱双击：按注册表当前顺序循环切换；第三方插件也会自动加入循环。
     const cycleViz = function (ev) {
       ev.preventDefault();
-      const list = ['cosmos', 'wspark', 'wwater', 'worb', 'wfog', 'wbloomsel', 'wbloom', 'wlinks', 'neon', 'sand', 'scope', 'led', 'waterfall', 'radar', 'vu', 'lissajous', 'ripples', 'speaker', 'bars', 'mirror', 'dots', 'bands3'];
+      const list = VIZ ? VIZ.list().map(function (p) { return p.id; }) :
+        ['cosmos', 'neon', 'bars', 'mirror', 'dots', 'bands3'];
+      if (!list.length) return;
       const i = list.indexOf(S.vizStyle);
       const next = list[(i + 1) % list.length];
       setVizStyle(next);
-      const label = window.MPFX && window.MPFX.label ? window.MPFX.label(next) : next;
+      const label = VIZ ? VIZ.label(next, I18N.getLang()) :
+        (window.MPFX && window.MPFX.label ? window.MPFX.label(next) : next);
       toast(T('频谱样式：') + T(label));
     };
     ['viz', 'mini-viz'].forEach(function (id) {
@@ -4564,6 +4594,7 @@
       });
     }
     if ($('in-viz')) {
+      refreshVizSelects();
       $('in-viz').value = S.vizStyle;
       $('in-viz').addEventListener('change', function () { setVizStyle(this.value); });
     }

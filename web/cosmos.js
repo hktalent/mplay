@@ -364,6 +364,13 @@
 
   Cosmos.prototype.setFake = function (fake) { this.fake = !!fake; };
 
+  Cosmos.prototype.destroy = function () {
+    this.playing = false;
+    if (this.raf) { cancelAnimationFrame(this.raf); this.raf = 0; }
+    if (this.ro) { this.ro.disconnect(); this.ro = null; }
+    if (this.el) this.el.innerHTML = '';
+  };
+
   Cosmos.prototype.clear = function () {
     this.levels = new Array(this.n).fill(0);
     this.bands = new Array(48).fill(0);

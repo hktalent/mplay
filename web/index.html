@@ -15,7 +15,7 @@
 <title>mplay 随身影音 · 本地曲库与在线搜歌播放器</title>
 <link rel="icon" href="/static/icon.png" type="image/png" sizes="64x64">
 <link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
-<link rel="stylesheet" href="/style.min.css?v=20261205z77">
+<link rel="stylesheet" href="/style.min.css?v=20261205z78">
 <meta property="og:locale" content="zh_CN">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="mplay 随身影音">
@@ -59,8 +59,8 @@
   ]
 }
 </script>
-<link rel="preload" href="/app.bundle.js?v=20261205z77" as="script">
-<script defer src="/app.bundle.js?v=20261205z77"></script>
+<link rel="preload" href="/app.bundle.js?v=20261205z78" as="script">
+<script defer src="/app.bundle.js?v=20261205z78"></script>
 </head>
 <body>
 <header class="topbar">
@@ -739,32 +739,7 @@
         <div class="field-row">
           <label for="in-viz">频谱样式</label>
           <select id="in-viz" class="select">
-            <optgroup label="WebGL 3D · 音频驱动">
-              <option value="wspark">节奏跳舞 1 · 霓虹舞台</option>
-              <option value="wwater">节奏跳舞 2 · 水光舞台</option>
-              <option value="worb">酷波球 · 流体球</option>
-              <option value="wfog">节奏云雾 · 体积雾</option>
-              <option value="wbloomsel">选择性辉光</option>
-              <option value="wbloom">电影泛光</option>
-              <option value="wlinks">粒子链 · 连动星链</option>
-            </optgroup>
-            <optgroup label="Canvas 频谱">
-            <option value="cosmos">宇宙星海（默认）· 太阳系到拉尼亚凯亚</option>
-            <option value="neon">霓虹光晕</option>
-            <option value="scope">示波器 · 真实波形</option>
-            <option value="led">LED · 峰值保持</option>
-            <option value="waterfall">频谱瀑布</option>
-            <option value="radar">雷达扫描</option>
-            <option value="vu">VU 指针表</option>
-            <option value="lissajous">李萨如</option>
-            <option value="ripples">涟漪</option>
-            <option value="sand">沙盘 · 克拉尼沙纹</option>
-            <option value="speaker">双音箱 · 一拖二</option>
-            <option value="bars">竖条</option>
-            <option value="mirror">镜像 · 从中间向上下</option>
-            <option value="dots">圆点 · 呼吸感</option>
-            <option value="bands3">三段 · 低 / 中 / 高</option>
-            </optgroup>
+            <!-- 选项由 window.MPViz 注册表自动填充，内置与第三方频谱插件共用 -->
           </select>
         </div>
         <div class="field-row">
