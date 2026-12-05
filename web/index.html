@@ -15,7 +15,7 @@
 <title>mplay 随身影音 · 本地曲库与在线搜歌播放器</title>
 <link rel="icon" href="/static/icon.png" type="image/png" sizes="64x64">
 <link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
-<link rel="stylesheet" href="/style.min.css?v=20261205z73">
+<link rel="stylesheet" href="/style.min.css?v=20261205z74">
 <meta property="og:locale" content="zh_CN">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="mplay 随身影音">
@@ -59,8 +59,8 @@
   ]
 }
 </script>
-<link rel="preload" href="/app.bundle.js?v=20261205z73" as="script">
-<script defer src="/app.bundle.js?v=20261205z73"></script>
+<link rel="preload" href="/app.bundle.js?v=20261205z74" as="script">
+<script defer src="/app.bundle.js?v=20261205z74"></script>
 </head>
 <body>
 <header class="topbar">
@@ -287,13 +287,15 @@
             <span class="nl-trans" id="nl-trans"></span>
           </div>
           <div class="seek-row">
-            <span class="time" id="t-cur">0:00</span>
+            <div class="seek-times">
+              <span class="time" id="t-cur">0:00</span>
+              <span class="time" id="t-dur">0:00</span>
+            </div>
             <div class="seek-wrap">
               <canvas id="seek-wave" class="seek-wave" aria-hidden="true"></canvas>
               <span class="seek-hint" id="seek-hint" hidden>0:00</span>
               <input type="range" class="seek" id="seek" min="0" max="1000" value="0" step="1" aria-label="播放进度">
             </div>
-            <span class="time" id="t-dur">0:00</span>
             <div class="vol-inline">
               <button class="vol-mute" id="btn-mute" type="button" aria-label="静音" title="静音 / 取消静音（M）">
                 <svg viewBox="0 0 24 24" id="ico-vol"><path d="M4 9h4l5-4v14l-5-4H4z"/><path d="M17 8a6 6 0 0 1 0 8"/></svg>

@@ -2270,7 +2270,9 @@
     const item = S.current;
     const visible = !!(item && S.view !== 'player');
     mini.hidden = !visible;
-    document.documentElement.style.setProperty('--mini-h', visible ? '58px' : '0px');
+    // 小屏迷你条改成两行（进度条独占一行），高度要跟着放大，避免被列表压住。
+    const miniH = window.matchMedia('(max-width: 520px)').matches ? '74px' : '58px';
+    document.documentElement.style.setProperty('--mini-h', visible ? miniH : '0px');
     if (!item) return;
     $('mini-title').textContent = item.title || '';
     $('mini-artist').textContent = item.artist || (item.kind === 'video' ? T('视频') : '');
@@ -5149,6 +5151,7 @@
     window.addEventListener('pagehide', function () { saveSession(true); chatUnload(); });
     window.addEventListener('beforeunload', function () { saveSession(true); chatUnload(); });
     window.addEventListener('resize', measureBars);
+    window.addEventListener('resize', renderMini);
     window.addEventListener('resize', scheduleSettingsMasonry);
     if (window.ResizeObserver) {
       const ro = new ResizeObserver(measureBars);
