@@ -1,3 +1,13 @@
+## QQ音乐榜单/歌手/分类页采集
+
+- **新增三路采集源**：`qq-toplist`、`qq-singers`、`qq-category`，分别对应 `toplist/4`（流行指数榜）、`singer_list`、`category`，全部走 `u.y.qq.com/cgi-bin/musicu.fcg` 的公开只读接口，不登录、不绕付费。
+- **分页处理**：榜单按 `offset/num` 翻 4 页取全榜 100 首；歌手库按 `sin/cur_page` 翻页（本版取首页 80 位），再取前 8 位歌手各 10 首热门歌；分类页按 `GetAllTag` 取分类目录，前 3 个可用分类各翻 2 页歌单，再取前 5 个歌单各 30 首曲目。
+- **歌名 + 歌手名双候选**：每首歌同时把歌名和歌手名加入预热队列；`周深/薛之谦`、`A feat. B` 这类并列歌手会拆成独立搜索词。
+- **接口与模块**：`musicToplist.ToplistInfoServer/GetDetail`、`music.musichallSinger.SingerList/GetSingerListIndex`、`musichall.song_list_server/GetSingerSongList`、`music.playlist.PlaylistSquare/GetAllTag`、`music.playlist.PlayListCategory/get_category_content`、`music.srfDissInfo.aiDissInfo/uniform_get_Dissinfo`。
+- **限速保护**：每次请求间隔 120ms，单请求 20 秒超时，5xx/风控码自动退避重试一次；采集失败只写来源错误，不影响白天搜索。
+- **实测**：三路单独采集 4.65 秒，192 + 159 + 211 个候选；并入全量夜间任务后总候选 1741 个、约 68 秒，`qq-toplist` 150、`qq-singers` 43、`qq-category` 191（与歌曲宝/酷我去重后）。
+- 候选继续按原有 72 小时缓存窗口、每晚 420 个分批预热，有结果的词合并进「大家在搜」。
+
 ## 酷我榜单/歌手/歌单采集 · 歌曲列表区块/列表切换
 
 - **酷我三个页面接入夜间采集**：`kuwo-rank`（rankList）、`kuwo-singers`（singers）、`kuwo-playlists`（playlists）。页面本身只有目录，歌曲通过酷我 Web API 取：`bang/bang/bangMenu` + `bang/bang/musicList`、`artist/artistInfo` + `artist/artistMusic`、`classify/playlist/getRcmPlayList` + `playlist/playListInfo`，全部带分页。

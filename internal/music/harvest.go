@@ -5,8 +5,9 @@
 //
 // 采集优先级：
 //  1. 歌曲宝四个榜单：热门音乐、周下载榜、周搜索榜、热词页（含分页，用户重点要求）；
-//  2. 酷我 rankList / singers / playlists 三个页面（含分页）里的歌曲名；
-//  3. 酷我官网搜索框的「热门搜索」与联想词；
+//  2. QQ音乐 toplist / singer_list / category 三个页面（含分页）的歌曲名、歌手名；
+//  3. 酷我 rankList / singers / playlists 三个页面（含分页）里的歌曲名；
+//  4. 酷我官网搜索框的「热门搜索」与联想词；
 //  4. 歌曲宝首页的搜索排行链接（作为四榜之外的补充）；
 //  5. 三平台官方热歌/新歌/飙升榜的曲名（网易云、酷狗、酷我），
 //     这一路复用现有 Charts，等于让没有独立搜索词接口的音源也能贡献热词。
@@ -65,6 +66,14 @@ func (s *Searcher) HarvestKeywords(ctx context.Context, max int) ([]HarvestCandi
 		s.harvestGequbaoSource(ctx, c, "gequbao-week-download", "/top/week-download", gequbaoWeekPages, parseGequbaoMusicHTML),
 		s.harvestGequbaoSource(ctx, c, "gequbao-week-search", "/top/week-search", gequbaoWeekPages, parseGequbaoSearchHTML),
 		s.harvestGequbaoSource(ctx, c, "gequbao-hot-words", "/hot-words", gequbaoHotWordsPages, parseGequbaoSearchHTML),
+	)
+
+	// QQ音乐三个页面：榜单取全榜 100 首（分页），歌手库取首页歌手名并补头部
+	// 歌手热门歌，分类页取分类歌单再取曲目；歌名和歌手名都进候选。
+	sources = append(sources,
+		s.HarvestQQToplist(ctx, c),
+		s.HarvestQQSingers(ctx, c),
+		s.HarvestQQCategory(ctx, c),
 	)
 
 	// 酷我三个页面：rankList 取全部榜单曲名，singers 取头部歌手的热门歌，
