@@ -215,7 +215,188 @@
     el.innerHTML = optionsHtml(selected, opts);
     const p = resolve(selected);
     if (p) el.value = p.id;
+    if (el.__vizPicker) el.__vizPicker.rebuild();
     return p;
+  }
+
+  /* 把原生 select 增强成带预览缩略图的自定义下拉。原生 select 保留在 DOM 里，
+     value / change 事件照旧可用，其它代码不需要改。 */
+  function enhanceSelect(el, opts) {
+    if (!el || !global.document) return null;
+    if (el.__vizPicker) return el.__vizPicker;
+    const doc = global.document;
+    const wrap = doc.createElement('div');
+    wrap.className = 'viz-select';
+    el.parentNode.insertBefore(wrap, el);
+    wrap.appendChild(el);
+    el.classList.add('viz-select-native');
+
+    const btn = doc.createElement('button');
+    btn.type = 'button';
+    btn.className = 'viz-select-btn';
+    btn.setAttribute('aria-haspopup', 'listbox');
+    btn.setAttribute('aria-expanded', 'false');
+    btn.innerHTML = '<img class="viz-select-thumb" alt="" width="40" height="26" decoding="async">' +
+      '<span class="viz-select-label"></span><span class="viz-select-arrow" aria-hidden="true">▾</span>';
+    wrap.appendChild(btn);
+
+    const thumb = btn.querySelector('.viz-select-thumb');
+    const label = btn.querySelector('.viz-select-label');
+    const menu = doc.createElement('div');
+    menu.className = 'viz-select-menu';
+    menu.hidden = true;
+    menu.setAttribute('role', 'listbox');
+    doc.body.appendChild(menu);
+
+    let destroyed = false;
+
+    function close() {
+      if (menu.hidden) return;
+      menu.hidden = true;
+      btn.setAttribute('aria-expanded', 'false');
+      wrap.classList.remove('is-open');
+    }
+
+    function place() {
+      const r = btn.getBoundingClientRect();
+      const width = Math.max(248, Math.min(380, r.width));
+      menu.style.width = width + 'px';
+      menu.style.left = Math.max(8, Math.min(r.left, global.innerWidth - width - 8)) + 'px';
+      const below = global.innerHeight - r.bottom - 12;
+      const above = r.top - 12;
+      if (below < 190 && above > below) {
+        menu.style.top = 'auto';
+        menu.style.bottom = (global.innerHeight - r.top + 6) + 'px';
+        menu.style.maxHeight = Math.min(360, Math.max(160, above)) + 'px';
+      } else {
+        menu.style.bottom = 'auto';
+        menu.style.top = (r.bottom + 6) + 'px';
+        menu.style.maxHeight = Math.min(360, Math.max(160, below)) + 'px';
+      }
+    }
+
+    function sync() {
+      const opt = el.selectedIndex >= 0 ? el.options[el.selectedIndex] : null;
+      const id = opt ? opt.value : '';
+      label.textContent = opt ? opt.textContent : '';
+      thumb.src = id ? '/viz/previews/' + encodeURIComponent(id) + '.jpg' : '';
+      thumb.alt = opt ? opt.textContent : '';
+      thumb.style.visibility = id ? 'visible' : 'hidden';
+      Array.prototype.forEach.call(menu.querySelectorAll('[data-viz-id]'), function (row) {
+        const on = row.getAttribute('data-viz-id') === id;
+        row.classList.toggle('is-on', on);
+        row.setAttribute('aria-selected', on ? 'true' : 'false');
+      });
+    }
+
+    function choose(id) {
+      if (!id) return;
+      el.value = id;
+      sync();
+      close();
+      el.dispatchEvent(new Event('change', { bubbles: true }));
+      btn.focus();
+    }
+
+    function rebuild() {
+      menu.innerHTML = '';
+      const groups = el.querySelectorAll('optgroup');
+      if (!groups.length) {
+        const head = doc.createElement('div');
+        head.className = 'viz-select-group';
+        head.textContent = '';
+        menu.appendChild(head);
+        Array.prototype.forEach.call(el.options, function (o) { addRow(o); });
+      } else {
+        Array.prototype.forEach.call(groups, function (g) {
+          const head = doc.createElement('div');
+          head.className = 'viz-select-group';
+          head.textContent = g.label || '';
+          menu.appendChild(head);
+          Array.prototype.forEach.call(g.querySelectorAll('option'), function (o) { addRow(o); });
+        });
+      }
+      sync();
+    }
+
+    function addRow(o) {
+      const row = doc.createElement('button');
+      row.type = 'button';
+      row.className = 'viz-select-row';
+      row.setAttribute('role', 'option');
+      row.setAttribute('data-viz-id', o.value);
+      row.innerHTML = '<img src="/viz/previews/' + encodeURIComponent(o.value) + '.jpg" alt="" width="44" height="28" loading="lazy" decoding="async">' +
+        '<span class="viz-select-row-txt">' + esc(o.textContent) + '</span>' +
+        '<span class="viz-select-check" aria-hidden="true">✓</span>';
+      row.addEventListener('click', function () { choose(o.value); });
+      menu.appendChild(row);
+    }
+
+    function toggle() {
+      if (menu.hidden) {
+        rebuild();
+        menu.hidden = false;
+        btn.setAttribute('aria-expanded', 'true');
+        wrap.classList.add('is-open');
+        place();
+        const on = menu.querySelector('[data-viz-id].is-on');
+        if (on && on.scrollIntoView) on.scrollIntoView({ block: 'nearest' });
+      } else {
+        close();
+      }
+    }
+
+    function onDocClick(e) {
+      if (menu.hidden) return;
+      if (wrap.contains(e.target) || menu.contains(e.target)) return;
+      close();
+    }
+    function onKey(e) {
+      if (e.key === 'Escape' && !menu.hidden) {
+        close();
+        btn.focus();
+      }
+    }
+    function onResize() { if (!menu.hidden) close(); }
+    function onScroll(e) {
+      if (menu.hidden || menu.contains(e.target)) return;
+      close();
+    }
+
+    btn.addEventListener('click', toggle);
+    doc.addEventListener('click', onDocClick, true);
+    doc.addEventListener('keydown', onKey);
+    doc.addEventListener('scroll', onScroll, true);
+    global.addEventListener('resize', onResize);
+
+    const picker = {
+      rebuild: rebuild,
+      sync: sync,
+      close: close,
+      open: toggle,
+      destroy: function () {
+        if (destroyed) return;
+        destroyed = true;
+        close();
+        doc.removeEventListener('click', onDocClick, true);
+        doc.removeEventListener('keydown', onKey);
+        doc.removeEventListener('scroll', onScroll, true);
+        global.removeEventListener('resize', onResize);
+        if (menu.parentNode) menu.parentNode.removeChild(menu);
+        delete el.__vizPicker;
+      }
+    };
+    el.__vizPicker = picker;
+    rebuild();
+    return picker;
+  }
+
+  function syncSelect(el) {
+    if (el && el.__vizPicker) el.__vizPicker.sync();
+  }
+
+  function destroySelect(el) {
+    if (el && el.__vizPicker) el.__vizPicker.destroy();
   }
 
   function onChange(fn) {
@@ -245,6 +426,9 @@
     pluginVersion: function (id) { return String(PLUGIN_VERSIONS[id] || BUILD); },
     optionsHtml: optionsHtml,
     fillSelect: fillSelect,
+    enhanceSelect: enhanceSelect,
+    syncSelect: syncSelect,
+    destroySelect: destroySelect,
     onChange: onChange,
     esc: esc
   };

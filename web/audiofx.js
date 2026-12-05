@@ -114,8 +114,17 @@
       '</span><button class="btn ghost" id="fx-reset" type="button">' + esc(T('恢复默认')) + '</button></div>' +
       '</div>';
 
+    const oldViz = document.getElementById('fx-viz');
+    if (oldViz && window.MPViz && window.MPViz.destroySelect) window.MPViz.destroySelect(oldViz);
     B.openModal(T('音效与频谱'), html);
     bind();
+    const vizSel = document.getElementById('fx-viz');
+    if (vizSel && window.MPViz && window.MPViz.enhanceSelect) {
+      window.MPViz.enhanceSelect(vizSel, {
+        translate: T,
+        lang: window.MPI && window.MPI.getLang ? window.MPI.getLang() : ''
+      });
+    }
     MPFX._timer = setInterval(function () {
       const el = document.getElementById('fx-lufs');
       if (!el) { clearInterval(MPFX._timer); return; }

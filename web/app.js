@@ -166,7 +166,11 @@
     if (!VIZ) return;
     const opts = { translate: T, lang: I18N.getLang() };
     VIZ.fillSelect($('in-viz'), S.vizStyle, opts);
-    if ($('fx-viz')) VIZ.fillSelect($('fx-viz'), S.vizStyle, opts);
+    if (VIZ.enhanceSelect) VIZ.enhanceSelect($('in-viz'), opts);
+    if ($('fx-viz')) {
+      VIZ.fillSelect($('fx-viz'), S.vizStyle, opts);
+      if (VIZ.enhanceSelect) VIZ.enhanceSelect($('fx-viz'), opts);
+    }
     updateVizIcon();
   }
 
@@ -204,12 +208,14 @@
       (vizLangIsEn() ? (p.groupEn || p.group || '') : (p.group || ''));
   }
   function updateVizIcon() {
-    const img = $('viz-icon');
-    if (!img || !VIZ) return;
+    if (!VIZ) return;
     const cur = VIZ.resolve(S.vizStyle);
     if (!cur) return;
-    img.src = cur.icon || '';
-    img.alt = vizLabel(cur);
+    const img = $('viz-icon');
+    if (img) {
+      img.src = cur.icon || '';
+      img.alt = vizLabel(cur);
+    }
     const big = $('viz-preview-img');
     if (big) {
       big.src = vizPreviewSrc(cur);
@@ -219,6 +225,10 @@
     if (name) name.textContent = vizLabel(cur);
     const desc = $('viz-preview-desc');
     if (desc) desc.textContent = vizDesc(cur);
+    if (VIZ.syncSelect) {
+      VIZ.syncSelect($('in-viz'));
+      VIZ.syncSelect($('fx-viz'));
+    }
   }
 
   /* 设置里的效果图库：展示每个插件的一张实拍预览；点选只切换样式，
