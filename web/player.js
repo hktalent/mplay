@@ -1727,37 +1727,92 @@
     this.slots = { main: mainEl, mini: miniEl };
   };
 
+  function classList(value) {
+    return String(value || '').split(/\s+/).filter(Boolean);
+  }
+
+  /* 所有频谱都从 MPViz 注册表取。插件只拿到容器、频段数和只读上下文，
+     分析器、节拍检测、暂停冻结仍由 Spectrum 统一负责。 */
   Spectrum.prototype.build = function (style) {
-    if (!this.slots) return;
+    if (!this.slots) return null;
     this.bars = [];
+    this.pluginId = '';
+    const self = this;
     const main = this.slots.main;
-    let is3d = false;
-    if (main) {
-      let r;
-      const glStyles = global.MPWebGLViz ? global.MPWebGLViz.STYLES : [];
-      if (style === 'cosmos' && global.MPCosmos) r = new global.MPCosmos.Cosmos(main, VIZ_N);
-      else if (style === 'neon') r = new Neon(main, VIZ_N);
-      else if (style === 'sand') r = new Sand(main, VIZ_N);
-      else if (glStyles.indexOf(style) >= 0) {
-        r = new global.MPWebGLViz(main, VIZ_N, style);
-        if (r.failed) { main.innerHTML = ''; r = new Neon(main, VIZ_N); }
-        else is3d = true;
+    const reg = global.MPViz || null;
+    const requested = reg ? reg.resolve(style) : null;
+    let plugin = requested;
+    let r = null;
+
+    const dispose = function (obj) {
+      if (!obj) return;
+      try { if (obj.destroy) obj.destroy(); } catch (e) { /* 插件清理失败不阻塞切换 */ }
+    };
+    const tryMount = function (p) {
+      if (!p || !main) return null;
+      try {
+        const inst = p.create(main, VIZ_N, {
+          spectrum: self,
+          player: self.player,
+          color: self.color || 'amber',
+          plugin: p
+        });
+        if (!inst || inst.failed) { dispose(inst); return null; }
+        return inst;
+      } catch (e) {
+        console.error('[MPViz] 插件 ' + p.id + ' 创建失败', e);
+        return null;
       }
-      else if (style === 'scope' || style === 'led' || style === 'waterfall' || style === 'radar' || style === 'speaker' ||
-        style === 'vu' || style === 'lissajous' || style === 'ripples') r = new Phosphor(main, VIZ_N, style);
-      else r = new Bars(main, VIZ_N, style);
-      if (r.setColor) r.setColor(this.color || 'amber');
-      this.bars.push(r);
+    };
+
+    if (main) {
+      r = tryMount(plugin);
+      if (!r) {
+        // 插件缺失 / WebGL 初始化失败 / create 抛错：依次回退默认、霓虹、第一个可用插件。
+        const tried = Object.create(null);
+        if (plugin) tried[plugin.id] = true;
+        const fallbacks = [];
+        if (reg) {
+          const def = reg.resolve('');
+          if (def) fallbacks.push(def);
+          const neon = reg.get('neon');
+          if (neon) fallbacks.push(neon);
+          reg.list().forEach(function (p) { fallbacks.push(p); });
+        }
+        for (let i = 0; i < fallbacks.length && !r; i++) {
+          if (tried[fallbacks[i].id]) continue;
+          tried[fallbacks[i].id] = true;
+          main.innerHTML = '';
+          plugin = fallbacks[i];
+          r = tryMount(plugin);
+        }
+      }
+      if (r) {
+        if (r.setColor) r.setColor(this.color || 'amber');
+        this.bars.push(r);
+        this.pluginId = plugin ? plugin.id : '';
+      }
     }
+
     if (this.slots.mini) {
-      const r = new Bars(this.slots.mini, 12, style === 'bands3' ? 'bands3' : 'bars');
-      this.bars.push(r);
+      const miniStyle = (plugin && plugin.id === 'bands3') ? 'bands3' : 'bars';
+      this.bars.push(new Bars(this.slots.mini, 12, miniStyle));
     }
+
     const stage = global.document && global.document.getElementById('stage');
     if (stage) {
-      stage.classList.toggle('viz-3d-on', is3d);
-      stage.classList.toggle('viz-cosmos-on', style === 'cosmos');
+      // 先摘掉注册表里所有插件的舞台类，避免自定义插件卸载后残留。
+      if (reg) {
+        reg.list().forEach(function (p) {
+          classList(p.stageClass).forEach(function (c) { stage.classList.remove(c); });
+        });
+      }
+      classList(this._stageClass).forEach(function (c) { stage.classList.remove(c); });
+      const nextClass = plugin ? plugin.stageClass : '';
+      classList(nextClass).forEach(function (c) { stage.classList.add(c); });
+      this._stageClass = nextClass;
     }
+    return this.pluginId || null;
   };
 
   Spectrum.prototype.setColor = function (name) {
@@ -1768,24 +1823,25 @@
 
   Spectrum.prototype.setStyle = function (style) {
     const alive = this.playing;
-    // 样式切换会重建 DOM；先停掉旧渲染器自己的 rAF，避免沙盘对象被换下后
-    // 还在后台画一块已经脱离页面的 canvas。
+    // 样式切换会重建 DOM。优先让插件自己释放 rAF / ResizeObserver / WebGL 资源；
+    // 老插件没有 destroy 时再做一次兼容清理。
     this.bars.forEach(function (r) {
+      try { if (r.destroy) r.destroy(); } catch (e) { /* 插件清理失败不阻塞切换 */ }
       if (r.el) r.el.hidden = true;
       if (r.raf) { cancelAnimationFrame(r.raf); r.raf = 0; }
       if (r.ro) { r.ro.disconnect(); r.ro = null; }
       if (r.setPlaying) r.setPlaying(false);
     });
     if (this.slots && this.slots.main) this.slots.main.innerHTML = '';
-    this.build(style || 'neon');
+    const wanted = style || (global.MPViz ? global.MPViz.defaultId : 'neon');
+    const actual = this.build(wanted) || wanted;
     const isAudio = this.player.item ? this.player.item.kind !== 'video' : true;
     this.bars.forEach(function (r) {
       r.setVisible(isAudio);
       r.setPlaying(alive);
       r.draw(this.levels, this.timeData, this.beatEnv, this.features);
     }, this);
-    const stage = global.document && global.document.getElementById('stage');
-    if (stage) stage.classList.toggle('viz-sand-on', style === 'sand');
+    return actual;
   };
 
   Spectrum.prototype.attach = function (renderer) {
@@ -2502,8 +2558,6 @@
     this.on('load', function (item) { self.spectrum.reset(item); });
     this.on('playstate', function (playing) { if (playing) self.spectrum.start(); else self.spectrum.pause(); });
     this.on('ended', function () { self.spectrum.pause(); });
-    const stage = global.document && global.document.getElementById('stage');
-    if (stage) stage.classList.toggle('viz-sand-on', style === 'sand');
     return { main: main, mini: mini };
   };
 
