@@ -100,10 +100,8 @@ CHUNK_NAMES=(
 for name in "${CHUNK_NAMES[@]}"; do
   if [ -f "$TMPDIR/factory-$name.js" ]; then
     src="$TMPDIR/factory-$name.js"
-  elif [ -f "$WEB/viz/plugins/$name.js" ]; then
-    src="$WEB/viz/plugins/$name.js"
   else
-    src="$WEB/viz/builtin-$name.js"
+    src="$WEB/viz/plugins/$name.js"
   fi
   [ -f "$src" ] || { echo "[web] missing viz plugin source: $name" >&2; exit 1; }
   out="$DIST/plugins/$name.js"
