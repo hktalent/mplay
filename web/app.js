@@ -179,8 +179,29 @@
   function vizPreviewSrc(p) {
     return '/viz/previews/' + encodeURIComponent(p.id) + '.jpg';
   }
+  /* 首屏清单为了省流量不带 description，图库需要 28 条完整文案，
+     打开时补拉一次 /viz-manifest.json 并缓存。 */
+  let vizMeta = null;
+  let vizMetaLoading = null;
+  function loadVizMeta() {
+    if (vizMeta) return Promise.resolve(vizMeta);
+    if (!vizMetaLoading) {
+      vizMetaLoading = fetch('/viz-manifest.json', { cache: 'no-cache' })
+        .then(function (r) { return r.ok ? r.json() : []; })
+        .then(function (arr) {
+          const map = {};
+          (arr || []).forEach(function (x) { if (x && x.id) map[x.id] = x; });
+          vizMeta = map;
+          return map;
+        })
+        .catch(function () { vizMetaLoading = null; return null; });
+    }
+    return vizMetaLoading;
+  }
   function vizDesc(p) {
-    return p.description || (vizLangIsEn() ? (p.groupEn || p.group || '') : (p.group || ''));
+    const meta = vizMeta && vizMeta[p.id];
+    return p.description || (meta && meta.description) ||
+      (vizLangIsEn() ? (p.groupEn || p.group || '') : (p.group || ''));
   }
   function updateVizIcon() {
     const img = $('viz-icon');
@@ -220,6 +241,9 @@
     box.hidden = false;
     const close = $('viz-gallery-close');
     if (close) close.focus();
+    loadVizMeta().then(function () {
+      if (!box.hidden) renderVizGallery();
+    });
   }
   function closeVizGallery() {
     const box = $('viz-gallery');
