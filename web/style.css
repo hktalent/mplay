@@ -2524,9 +2524,15 @@ input:disabled, select:disabled, textarea:disabled {
   height: min(76vh, 860px); min-height: 420px;
   padding: 10px 12px 0; overflow: hidden;
 }
+.chart-bar {
+  flex: none; display: flex; align-items: center; gap: 8px;
+  padding: 0 0 9px;
+}
+.chart-bar .view-switch { height: 28px; padding: 1px; }
+.chart-bar .view-switch button { width: 27px; height: 24px; }
 .chart-tabs {
-  flex: none; display: flex; gap: 6px; overflow-x: auto;
-  padding: 0 0 9px; scrollbar-width: none;
+  flex: 1 1 auto; min-width: 0; display: flex; gap: 6px; overflow-x: auto;
+  padding: 0; scrollbar-width: none;
 }
 .chart-tabs::-webkit-scrollbar { display: none; }
 .chart-tab {
@@ -3030,15 +3036,20 @@ html.layout-auto #view-settings .cards { align-items: stretch; }
   background: var(--accent-soft);
   box-shadow: inset 0 0 0 1px rgba(var(--accent-rgb), .38);
 }
+.list-tools {
+  flex: none; display: flex; align-items: center; justify-content: flex-end;
+  padding: 0 0 8px;
+}
+.head-actions .view-switch { margin-right: 2px; }
 
-body[data-song-view="list"] #lib-list.cards-grid,
+body[data-song-view="list"] :is(#lib-list, #chart-list).cards-grid,
 body[data-song-view="list"] #fav-list.cards-grid,
 body[data-song-view="list"] #pld-list.cards-grid,
 body[data-song-view="list"] #search-results .cards-grid {
   display: flex; flex-direction: column; gap: 2px;
   align-content: stretch;
 }
-body[data-song-view="list"] #lib-list.cards-grid .track-row,
+body[data-song-view="list"] :is(#lib-list, #chart-list).cards-grid .track-row,
 body[data-song-view="list"] #fav-list.cards-grid .track-row,
 body[data-song-view="list"] #pld-list.cards-grid .track-row,
 body[data-song-view="list"] #search-results .cards-grid .track-row {
@@ -3048,56 +3059,57 @@ body[data-song-view="list"] #search-results .cards-grid .track-row {
   border-radius: 0; background: transparent;
   box-shadow: none;
 }
-body[data-song-view="list"] #lib-list.cards-grid .track-row:first-child,
+body[data-song-view="list"] #chart-list.cards-grid .track-row { flex: 0 0 auto; }
+body[data-song-view="list"] :is(#lib-list, #chart-list).cards-grid .track-row:first-child,
 body[data-song-view="list"] #fav-list.cards-grid .track-row:first-child,
 body[data-song-view="list"] #pld-list.cards-grid .track-row:first-child,
 body[data-song-view="list"] #search-results .cards-grid .track-row:first-child {
   border-top: 1px solid var(--line);
 }
-body[data-song-view="list"] #lib-list.cards-grid .track-row:hover,
+body[data-song-view="list"] :is(#lib-list, #chart-list).cards-grid .track-row:hover,
 body[data-song-view="list"] #fav-list.cards-grid .track-row:hover,
 body[data-song-view="list"] #pld-list.cards-grid .track-row:hover,
 body[data-song-view="list"] #search-results .cards-grid .track-row:hover {
   background: rgba(var(--accent-rgb), .075);
   border-color: rgba(var(--accent-rgb), .28);
 }
-body[data-song-view="list"] #lib-list.cards-grid .track-row .thumb,
+body[data-song-view="list"] :is(#lib-list, #chart-list).cards-grid .track-row .thumb,
 body[data-song-view="list"] #fav-list.cards-grid .track-row .thumb,
 body[data-song-view="list"] #pld-list.cards-grid .track-row .thumb,
 body[data-song-view="list"] #search-results .cards-grid .track-row .thumb {
   width: 30px; height: 30px; border-radius: 8px;
 }
-body[data-song-view="list"] #lib-list.cards-grid .track-row .thumb .ph,
+body[data-song-view="list"] :is(#lib-list, #chart-list).cards-grid .track-row .thumb .ph,
 body[data-song-view="list"] #fav-list.cards-grid .track-row .thumb .ph,
 body[data-song-view="list"] #pld-list.cards-grid .track-row .thumb .ph,
 body[data-song-view="list"] #search-results .cards-grid .track-row .thumb .ph {
   font-size: 13px;
 }
-body[data-song-view="list"] #lib-list.cards-grid .track-row .track-title,
+body[data-song-view="list"] :is(#lib-list, #chart-list).cards-grid .track-row .track-title,
 body[data-song-view="list"] #fav-list.cards-grid .track-row .track-title,
 body[data-song-view="list"] #pld-list.cards-grid .track-row .track-title,
 body[data-song-view="list"] #search-results .cards-grid .track-row .track-title {
   font-size: 13px;
 }
-body[data-song-view="list"] #lib-list.cards-grid .track-row .track-sub,
+body[data-song-view="list"] :is(#lib-list, #chart-list).cards-grid .track-row .track-sub,
 body[data-song-view="list"] #fav-list.cards-grid .track-row .track-sub,
 body[data-song-view="list"] #pld-list.cards-grid .track-row .track-sub,
 body[data-song-view="list"] #search-results .cards-grid .track-row .track-sub {
   font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
-body[data-song-view="list"] #lib-list.cards-grid .track-row .track-dur,
+body[data-song-view="list"] :is(#lib-list, #chart-list).cards-grid .track-row .track-dur,
 body[data-song-view="list"] #fav-list.cards-grid .track-row .track-dur,
 body[data-song-view="list"] #pld-list.cards-grid .track-row .track-dur,
 body[data-song-view="list"] #search-results .cards-grid .track-row .track-dur {
   display: inline;
 }
-body[data-song-view="list"] #lib-list.cards-grid .track-row .track-acts,
+body[data-song-view="list"] :is(#lib-list, #chart-list).cards-grid .track-row .track-acts,
 body[data-song-view="list"] #fav-list.cards-grid .track-row .track-acts,
 body[data-song-view="list"] #pld-list.cards-grid .track-row .track-acts,
 body[data-song-view="list"] #search-results .cards-grid .track-row .track-acts {
   opacity: .55;
 }
-body[data-song-view="list"] #lib-list.cards-grid .track-row:hover .track-acts,
+body[data-song-view="list"] :is(#lib-list, #chart-list).cards-grid .track-row:hover .track-acts,
 body[data-song-view="list"] #fav-list.cards-grid .track-row:hover .track-acts,
 body[data-song-view="list"] #pld-list.cards-grid .track-row:hover .track-acts,
 body[data-song-view="list"] #search-results .cards-grid .track-row:hover .track-acts {
@@ -3105,14 +3117,15 @@ body[data-song-view="list"] #search-results .cards-grid .track-row:hover .track-
 }
 @media (max-width: 760px) {
   .view-switch { flex: 0 0 auto; }
-  body[data-song-view="list"] #lib-list.cards-grid .track-row,
+  .song-view-switch, .list-tools { display: none !important; }
+  body[data-song-view="list"] :is(#lib-list, #chart-list).cards-grid .track-row,
   body[data-song-view="list"] #fav-list.cards-grid .track-row,
   body[data-song-view="list"] #pld-list.cards-grid .track-row,
   body[data-song-view="list"] #search-results .cards-grid .track-row {
     grid-template-columns: 30px minmax(0, 1fr) auto;
     gap: 8px; padding: 5px 7px;
   }
-  body[data-song-view="list"] #lib-list.cards-grid .track-row .thumb,
+  body[data-song-view="list"] :is(#lib-list, #chart-list).cards-grid .track-row .thumb,
   body[data-song-view="list"] #fav-list.cards-grid .track-row .thumb,
   body[data-song-view="list"] #pld-list.cards-grid .track-row .thumb,
   body[data-song-view="list"] #search-results .cards-grid .track-row .thumb {

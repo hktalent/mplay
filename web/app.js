@@ -4153,28 +4153,41 @@
 
 
   // 歌曲列表视图：区块 / 列表，记住用户选择，和文件管理器一样可切换。
+  // 手机端固定条目模式，不受桌面端保存的区块偏好影响。
   let songView = LS.get('songView', 'grid') === 'list' ? 'list' : 'grid';
+  const songViewMQ = window.matchMedia ? window.matchMedia('(max-width: 760px)') : { matches: false };
   function applySongView(v) {
-    songView = v === 'list' ? 'list' : 'grid';
-    LS.set('songView', songView);
-    document.body.setAttribute('data-song-view', songView);
-    $$('#song-view-switch [data-song-view]').forEach(function (b) {
-      const on = b.dataset.songView === songView;
+    if (v) {
+      songView = v === 'list' ? 'list' : 'grid';
+      LS.set('songView', songView);
+    }
+    const effective = songViewMQ.matches ? 'list' : songView;
+    document.body.setAttribute('data-song-view', effective);
+    $$('.song-view-switch [data-song-view]').forEach(function (b) {
+      const on = b.dataset.songView === effective;
       b.classList.toggle('is-on', on);
       b.setAttribute('aria-pressed', on ? 'true' : 'false');
     });
   }
 
+  function fillSongViewSwitches() {
+    const proto = $('song-view-switch');
+    if (!proto) return;
+    $$('.song-view-switch').forEach(function (box) {
+      if (!box.querySelector('[data-song-view]')) box.innerHTML = proto.innerHTML;
+    });
+  }
+
   function bind() {
-    const songViewSwitch = $('song-view-switch');
-    if (songViewSwitch) {
-      songViewSwitch.addEventListener('click', function (ev) {
-        const btn = ev.target.closest('[data-song-view]');
-        if (!btn) return;
-        applySongView(btn.dataset.songView);
-      });
-    }
-    applySongView(songView);
+    fillSongViewSwitches();
+    document.addEventListener('click', function (ev) {
+      const btn = ev.target.closest('.song-view-switch [data-song-view]');
+      if (!btn) return;
+      applySongView(btn.dataset.songView);
+    });
+    if (songViewMQ.addEventListener) songViewMQ.addEventListener('change', function () { applySongView(); });
+    else if (songViewMQ.addListener) songViewMQ.addListener(function () { applySongView(); });
+    applySongView();
     $('search-form').addEventListener('submit', function (ev) {
       ev.preventDefault();
       submitSearch($('q').value, S.searchMode);

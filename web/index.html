@@ -15,7 +15,7 @@
 <title>mplay 随身影音 · 本地曲库与在线搜歌播放器</title>
 <link rel="icon" href="/static/icon.png" type="image/png" sizes="64x64">
 <link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
-<link rel="stylesheet" href="/style.min.css?v=20261205z74">
+<link rel="stylesheet" href="/style.min.css?v=20261205z75">
 <meta property="og:locale" content="zh_CN">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="mplay 随身影音">
@@ -59,8 +59,8 @@
   ]
 }
 </script>
-<link rel="preload" href="/app.bundle.js?v=20261205z74" as="script">
-<script defer src="/app.bundle.js?v=20261205z74"></script>
+<link rel="preload" href="/app.bundle.js?v=20261205z75" as="script">
+<script defer src="/app.bundle.js?v=20261205z75"></script>
 </head>
 <body>
 <header class="topbar">
@@ -122,7 +122,10 @@
         </div>
       </div>
       <section class="disc-panel disc-charts">
-        <div class="chart-tabs" id="chart-tabs" role="tablist"></div>
+        <div class="chart-bar">
+          <div class="chart-tabs" id="chart-tabs" role="tablist"></div>
+          <div class="view-switch song-view-switch" role="group" aria-label="歌曲列表呈现方式"></div>
+        </div>
         <div class="chart-list cards-grid" id="chart-list"></div>
         <div class="pager" id="chart-pager"></div>
       </section>
@@ -141,7 +144,7 @@
                  title="输入即在本已加载的列表里模糊筛选；回车则在整库范围内搜">
         </div>
         <span class="cache-tag" id="cache-chip" hidden></span>
-        <div class="view-switch" id="song-view-switch" role="group" aria-label="歌曲列表呈现方式">
+        <div class="view-switch song-view-switch" id="song-view-switch" role="group" aria-label="歌曲列表呈现方式">
           <button type="button" data-song-view="grid" title="区块视图" aria-label="区块视图" aria-pressed="true">
             <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="6.5" height="6.5" rx="1.2"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.2"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.2"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.2"/></svg>
           </button>
@@ -217,6 +220,7 @@
         <p class="sub"><strong id="pld-name">列表</strong></p>
       </div>
       <div class="head-actions">
+        <div class="view-switch song-view-switch" role="group" aria-label="歌曲列表呈现方式"></div>
         <button class="btn" id="btn-pld-play" type="button" title="从第一首开始，按这张列表的顺序播放">
           <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5l11 7-11 7z"/></svg>
           播放全部
@@ -232,6 +236,7 @@
 
   <!-- 收藏 -->
   <section class="view" id="view-favorites" hidden>
+    <div class="list-tools"><div class="view-switch song-view-switch" role="group" aria-label="歌曲列表呈现方式"></div></div>
     <div class="list cards-grid" id="fav-list" aria-live="polite"></div>
     <div class="empty" id="fav-empty" hidden>
       <div class="empty-art">♥</div>
@@ -242,6 +247,7 @@
 
   <!-- 搜索 -->
   <section class="view" id="view-search" hidden>
+    <div class="list-tools"><div class="view-switch song-view-switch" role="group" aria-label="歌曲列表呈现方式"></div></div>
     <div id="search-results" class="results" aria-live="polite"></div>
     <div class="pager search-pager" id="search-pager" hidden></div>
   </section>
