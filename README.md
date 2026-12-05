@@ -32,7 +32,7 @@ Demo/info: [m.51pwn.com](https://m.51pwn.com/) · Packages: [Releases](https://g
 
 ## Spectrum plugins
 
-Every visual is an independent plugin, 28 in total. Plugin code is split into 12 minified chunks (lightweight plugins in the same renderer family share one chunk), each with a content-hash URL, fetched only when a plugin in that chunk is selected and cached by version. The five heavy engines (5D fountain, solar system, fluid, water, ocean) additionally run inside versioned iframes. The settings page shows each plugin's icon, generated from its own stage screenshot.
+Every visual is an independent plugin, 28 in total. Every plugin has its own minified file and content-hash URL (28 separate files in total); only the selected plugin is downloaded, and each file is cached by version. The five heavy engines (5D fountain, solar system, fluid, water, ocean) additionally run inside versioned iframes. The settings page shows each plugin's icon, generated from its own stage screenshot.
 
 Five integrated engines:
 
@@ -42,7 +42,7 @@ Five integrated engines:
 | Solar System 3D | Full-speed draggable solar system, default visual |
 | Fluid | Audio-triggered random fluid bursts |
 | Water | Audio-triggered random ripples |
-| Ocean | Spectrum-driven bouncing boxes on a Three.js ocean |
+| Ocean | Spectrum-driven waves and crest foam on a Three.js ocean |
 
 <details>
 <summary>All 28 plugin icons</summary>

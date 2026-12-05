@@ -11,7 +11,7 @@
     groupOrder: 15,
     order: 30,
     stageClass: 'viz-embed-on',
-    source: 'builtin',
+    source: 'plugin',
     description: '底鼓与频谱强度触发随机方向、大幅度流体喷发；鼠标划过也会扰动',
     create: function (el) {
       return global.MPVizEmbed.create(el, {

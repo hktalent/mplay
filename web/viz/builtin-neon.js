@@ -10,7 +10,7 @@
     group: 'Canvas',
     groupOrder: 30,
     order: 10,
-    source: 'builtin',
+    source: 'plugin',
     description: '发光竖条、峰值点与随响度呼吸的背景光晕',
     create: function (el, n) {
       const R = global.MPPlay && global.MPPlay.VizRenderers;

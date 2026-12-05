@@ -107,7 +107,7 @@
     } catch (e) { /* 老浏览器 / 无 DOM */ }
   }
 
-  /* 按需加载一个插件所在的代码块。同一个块被多个插件共用时只插一次 script。 */
+  /* 按需加载一个插件自己的代码文件。一个插件一个 URL，只插一次 script。 */
   function ensure(id) {
     const p = get(id);
     if (!p) return Promise.resolve(null);
@@ -141,6 +141,19 @@
     if (!defaultId) defaultId = p.id;
     emit('change', p);
     if (replaced) emit('replace', p);
+    return p;
+  }
+
+  /* 每插件独立文件在清单占位之后调用：只补 create，不覆盖清单里的元数据。 */
+  function registerFactory(id, create) {
+    id = String(id || '').trim();
+    if (typeof create !== 'function') fail('插件 ' + id + ' 缺少 create 工厂');
+    const p = plugins[id];
+    if (!p) fail('未知插件：' + id);
+    p.create = create;
+    p.lazy = false;
+    emit('change', p);
+    emit('replace', p);
     return p;
   }
 
@@ -218,6 +231,7 @@
     apiVersion: API_VERSION,
     customGroup: CUSTOM_GROUP,
     register: register,
+    registerFactory: registerFactory,
     ensure: ensure,
     unregister: unregister,
     setDefault: setDefault,

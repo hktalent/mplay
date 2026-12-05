@@ -12,8 +12,8 @@
     "author": "",
     "version": "",
     "icon": "/viz/icons/cosmos.webp",
-    "source": "builtin",
-    "chunk": "builtin-cosmos"
+    "source": "plugin",
+    "chunk": "cosmos"
   },
   {
     "id": "solar",
@@ -28,8 +28,8 @@
     "author": "",
     "version": "",
     "icon": "/viz/icons/solar.webp",
-    "source": "builtin",
-    "chunk": "builtin-solar",
+    "source": "plugin",
+    "chunk": "solar",
     "default": true
   },
   {
@@ -45,8 +45,8 @@
     "author": "",
     "version": "",
     "icon": "/viz/icons/fountain.webp",
-    "source": "builtin",
-    "chunk": "plugin-fountain"
+    "source": "plugin",
+    "chunk": "fountain"
   },
   {
     "id": "galaxy",
@@ -61,8 +61,8 @@
     "author": "",
     "version": "",
     "icon": "/viz/icons/galaxy.webp",
-    "source": "builtin",
-    "chunk": "plugin-galaxy"
+    "source": "plugin",
+    "chunk": "galaxy"
   },
   {
     "id": "fluid",
@@ -77,8 +77,8 @@
     "author": "",
     "version": "",
     "icon": "/viz/icons/fluid.webp",
-    "source": "builtin",
-    "chunk": "plugin-fluid"
+    "source": "plugin",
+    "chunk": "fluid"
   },
   {
     "id": "water",
@@ -93,13 +93,13 @@
     "author": "",
     "version": "",
     "icon": "/viz/icons/water.webp",
-    "source": "builtin",
-    "chunk": "plugin-water"
+    "source": "plugin",
+    "chunk": "water"
   },
   {
     "id": "ocean",
-    "label": "海洋 · 频谱箱浪",
-    "labelEn": "Ocean Spectrum Boxes",
+    "label": "海洋 · 频谱海浪",
+    "labelEn": "Ocean Spectrum Waves",
     "group": "整合引擎",
     "groupEn": "Integrated Engines",
     "groupOrder": 15,
@@ -109,8 +109,8 @@
     "author": "",
     "version": "",
     "icon": "/viz/icons/ocean.webp",
-    "source": "builtin",
-    "chunk": "plugin-ocean"
+    "source": "plugin",
+    "chunk": "ocean"
   },
   {
     "id": "wspark",
@@ -125,8 +125,8 @@
     "author": "",
     "version": "",
     "icon": "/viz/icons/wspark.webp",
-    "source": "builtin",
-    "chunk": "builtin-webgl"
+    "source": "plugin",
+    "chunk": "wspark"
   },
   {
     "id": "wwater",
@@ -141,8 +141,8 @@
     "author": "",
     "version": "",
     "icon": "/viz/icons/wwater.webp",
-    "source": "builtin",
-    "chunk": "builtin-webgl"
+    "source": "plugin",
+    "chunk": "wwater"
   },
   {
     "id": "worb",
@@ -157,8 +157,8 @@
     "author": "",
     "version": "",
     "icon": "/viz/icons/worb.webp",
-    "source": "builtin",
-    "chunk": "builtin-webgl"
+    "source": "plugin",
+    "chunk": "worb"
   },
   {
     "id": "wfog",
@@ -173,8 +173,8 @@
     "author": "",
     "version": "",
     "icon": "/viz/icons/wfog.webp",
-    "source": "builtin",
-    "chunk": "builtin-webgl"
+    "source": "plugin",
+    "chunk": "wfog"
   },
   {
     "id": "wbloomsel",
@@ -189,8 +189,8 @@
     "author": "",
     "version": "",
     "icon": "/viz/icons/wbloomsel.webp",
-    "source": "builtin",
-    "chunk": "builtin-webgl"
+    "source": "plugin",
+    "chunk": "wbloomsel"
   },
   {
     "id": "wbloom",
@@ -205,8 +205,8 @@
     "author": "",
     "version": "",
     "icon": "/viz/icons/wbloom.webp",
-    "source": "builtin",
-    "chunk": "builtin-webgl"
+    "source": "plugin",
+    "chunk": "wbloom"
   },
   {
     "id": "wlinks",
@@ -221,8 +221,8 @@
     "author": "",
     "version": "",
     "icon": "/viz/icons/wlinks.webp",
-    "source": "builtin",
-    "chunk": "builtin-webgl"
+    "source": "plugin",
+    "chunk": "wlinks"
   },
   {
     "id": "neon",
@@ -237,8 +237,8 @@
     "author": "",
     "version": "",
     "icon": "/viz/icons/neon.webp",
-    "source": "builtin",
-    "chunk": "builtin-neon"
+    "source": "plugin",
+    "chunk": "neon"
   },
   {
     "id": "scope",
@@ -253,8 +253,8 @@
     "author": "",
     "version": "",
     "icon": "/viz/icons/scope.webp",
-    "source": "builtin",
-    "chunk": "builtin-phosphor"
+    "source": "plugin",
+    "chunk": "scope"
   },
   {
     "id": "led",
@@ -269,8 +269,8 @@
     "author": "",
     "version": "",
     "icon": "/viz/icons/led.webp",
-    "source": "builtin",
-    "chunk": "builtin-phosphor"
+    "source": "plugin",
+    "chunk": "led"
   },
   {
     "id": "waterfall",
@@ -285,8 +285,8 @@
     "author": "",
     "version": "",
     "icon": "/viz/icons/waterfall.webp",
-    "source": "builtin",
-    "chunk": "builtin-phosphor"
+    "source": "plugin",
+    "chunk": "waterfall"
   },
   {
     "id": "radar",
@@ -301,8 +301,8 @@
     "author": "",
     "version": "",
     "icon": "/viz/icons/radar.webp",
-    "source": "builtin",
-    "chunk": "builtin-phosphor"
+    "source": "plugin",
+    "chunk": "radar"
   },
   {
     "id": "vu",
@@ -317,8 +317,8 @@
     "author": "",
     "version": "",
     "icon": "/viz/icons/vu.webp",
-    "source": "builtin",
-    "chunk": "builtin-phosphor"
+    "source": "plugin",
+    "chunk": "vu"
   },
   {
     "id": "lissajous",
@@ -333,8 +333,8 @@
     "author": "",
     "version": "",
     "icon": "/viz/icons/lissajous.webp",
-    "source": "builtin",
-    "chunk": "builtin-phosphor"
+    "source": "plugin",
+    "chunk": "lissajous"
   },
   {
     "id": "ripples",
@@ -349,8 +349,8 @@
     "author": "",
     "version": "",
     "icon": "/viz/icons/ripples.webp",
-    "source": "builtin",
-    "chunk": "builtin-phosphor"
+    "source": "plugin",
+    "chunk": "ripples"
   },
   {
     "id": "speaker",
@@ -365,8 +365,8 @@
     "author": "",
     "version": "",
     "icon": "/viz/icons/speaker.webp",
-    "source": "builtin",
-    "chunk": "builtin-phosphor"
+    "source": "plugin",
+    "chunk": "speaker"
   },
   {
     "id": "sand",
@@ -381,8 +381,8 @@
     "author": "",
     "version": "",
     "icon": "/viz/icons/sand.webp",
-    "source": "builtin",
-    "chunk": "builtin-sand"
+    "source": "plugin",
+    "chunk": "sand"
   },
   {
     "id": "bars",
@@ -397,8 +397,8 @@
     "author": "",
     "version": "",
     "icon": "/viz/icons/bars.webp",
-    "source": "builtin",
-    "chunk": "builtin-bars"
+    "source": "plugin",
+    "chunk": "bars"
   },
   {
     "id": "mirror",
@@ -413,8 +413,8 @@
     "author": "",
     "version": "",
     "icon": "/viz/icons/mirror.webp",
-    "source": "builtin",
-    "chunk": "builtin-bars"
+    "source": "plugin",
+    "chunk": "mirror"
   },
   {
     "id": "dots",
@@ -429,8 +429,8 @@
     "author": "",
     "version": "",
     "icon": "/viz/icons/dots.webp",
-    "source": "builtin",
-    "chunk": "builtin-bars"
+    "source": "plugin",
+    "chunk": "dots"
   },
   {
     "id": "bands3",
@@ -445,7 +445,7 @@
     "author": "",
     "version": "",
     "icon": "/viz/icons/bands3.webp",
-    "source": "builtin",
-    "chunk": "builtin-bars"
+    "source": "plugin",
+    "chunk": "bands3"
   }
 ]

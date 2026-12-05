@@ -42,10 +42,8 @@ var paused = false;
 
 window.onload = function() {
   var ratio = window.devicePixelRatio || 1;
-  var help = document.getElementById('help');
-
   function onresize() {
-    var width = innerWidth - help.clientWidth - 20;
+    var width = innerWidth;
     var height = innerHeight;
     gl.canvas.width = width * ratio;
     gl.canvas.height = height * ratio;
@@ -54,13 +52,13 @@ window.onload = function() {
     gl.viewport(0, 0, gl.canvas.width, gl.canvas.height);
     gl.matrixMode(gl.PROJECTION);
     gl.loadIdentity();
-    gl.perspective(45, gl.canvas.width / gl.canvas.height, 0.01, 100);
+    gl.perspective(50, gl.canvas.width / gl.canvas.height, 0.01, 100);
     gl.matrixMode(gl.MODELVIEW);
     draw();
   }
 
   document.body.appendChild(gl.canvas);
-  gl.clearColor(0, 0, 0, 1);
+  gl.clearColor(0.008, 0.025, 0.045, 1);
 
   water = new Water();
   renderer = new Renderer();
@@ -82,8 +80,8 @@ window.onload = function() {
   gravity = new GL.Vector(0, -4, 0);
   radius = 0.25;
 
-  for (var i = 0; i < 20; i++) {
-    water.addDrop(Math.random() * 2 - 1, Math.random() * 2 - 1, 0.03, (i & 1) ? 0.01 : -0.01);
+  for (var i = 0; i < 8; i++) {
+    water.addDrop(Math.random() * 2 - 1, Math.random() * 2 - 1, 0.01, (i & 1) ? 0.001 : -0.001);
   }
 
   document.getElementById('loading').innerHTML = '';
@@ -268,10 +266,10 @@ window.onload = function() {
 
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     gl.loadIdentity();
-    gl.translate(0, 0, -4);
+    gl.translate(0, 0, -2.35);
     gl.rotate(-angleX, 1, 0, 0);
     gl.rotate(-angleY, 0, 1, 0);
-    gl.translate(0, 0.5, 0);
+    gl.translate(0, 0.32, 0);
 
     gl.enable(gl.DEPTH_TEST);
     renderer.sphereCenter = center;
@@ -283,21 +281,21 @@ window.onload = function() {
   }
 };
 
-/* mplay 父页面桥接：按频谱强度随机落点、随机方向、大力度砸出水波。 */
+/* mplay 父页面桥接：按频谱强度轻轻点出小水波（幅度刻意压低，避免整屏巨浪）。 */
 (function () {
   let last = 0;
   function impact(strength, energy) {
     if (!water) return;
     const s = Math.max(0, Math.min(1, strength || 0));
     const e = Math.max(0, Math.min(1, energy || 0));
-    const n = 1 + Math.round(s * 4);
+    const n = 1;
     for (let i = 0; i < n; i++) {
       const a = Math.random() * Math.PI * 2;
-      const r = 0.15 + Math.random() * 0.85;
+      const r = 0.12 + Math.random() * 0.78;
       const x = Math.cos(a) * r;
       const z = Math.sin(a) * r;
-      const radius = 0.04 + e * 0.28 + Math.random() * 0.10;
-      const power = (0.04 + e * 0.42 + s * 0.35) * (Math.random() < 0.5 ? 1 : -1);
+      const radius = 0.006 + e * 0.010 + Math.random() * 0.004;
+      const power = (0.0002 + e * 0.0012 + s * 0.0006) * (Math.random() < 0.5 ? 1 : -1);
       water.addDrop(x, z, radius, power);
     }
     water.updateNormals();
@@ -307,10 +305,10 @@ window.onload = function() {
     const d = e.data;
     if (!d || d.type !== 'mp-water') return;
     if (typeof d.playing === 'boolean') paused = !d.playing;
-    if (d.reset) { try { water.addDrop(0, 0, 0.3, 0.6); } catch (err) {} }
+    if (d.reset) { try { water.addDrop(0, 0, 0.012, 0.0008); } catch (err) {} }
     const k = typeof d.kick === 'number' ? d.kick : 0;
     const now = performance.now();
-    if (k > 0.20 && now - last > 240) {
+    if (k > 0.42 && now - last > 420) {
       last = now;
       impact(k, d.energy);
     }

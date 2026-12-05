@@ -1791,20 +1791,7 @@
     }
   }
 
-  // 点击封面缩到舞台右下角，再点还原；#art-inner 空白区域不拦截事件，
-  // 这样太阳系等可拖拽频谱在封面以外仍能接收鼠标。
-  function bindCoverMinimize() {
-    const inner = $('art-inner');
-    const stage = $('stage');
-    if (!inner || !stage) return;
-    inner.addEventListener('click', function (e) {
-      const t = e.target;
-      if (!t || t.nodeType !== 1) return;
-      if (t.closest('.art-caption')) return;
-      stage.classList.toggle('cover-mini');
-    });
-  }
-
+  // 封面默认就是右下角小图，不再绑定点击放大，空白区域继续让给频谱拖拽。
   function bindSeekHint() {
     const wrap = document.querySelector('.seek-wrap');
     const hint = $('seek-hint');
@@ -4419,7 +4406,6 @@
       ev.stopPropagation();
       chatStop();
     });
-    bindCoverMinimize();
     bindSeekHint();
 
     // 打开本地文件夹：

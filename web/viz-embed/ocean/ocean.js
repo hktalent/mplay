@@ -1,5 +1,6 @@
-/* mplay · Three.js 海洋频谱箱浪
- * 海面为自定义 Gerstner 风格波形着色器；频谱驱动多个箱子从水面随机弹出、跳动。 */
+/* mplay · Three.js 海洋频谱海浪
+ * 海面是自定义多频波形着色器；频谱能量与 8 段频带直接驱动浪高、浪速和浪尖泡沫，
+ * 不再生成任何箱子。 */
 (function () {
   'use strict';
   const canvas = document.getElementById('ocean');
@@ -12,11 +13,11 @@
 
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(0x061521);
-  scene.fog = new THREE.FogExp2(0x061521, 0.0045);
+  scene.fog = new THREE.FogExp2(0x061521, 0.0042);
 
   const camera = new THREE.PerspectiveCamera(55, window.innerWidth / window.innerHeight, 0.5, 12000);
-  const target = new THREE.Vector3(0, 8, 0);
-  let radius = 95, theta = 0.30, phi = 1.10;
+  const target = new THREE.Vector3(0, 3, 0);
+  let radius = 46, theta = 0.30, phi = 1.24;
 
   function placeCamera() {
     camera.position.set(
@@ -60,9 +61,12 @@
   scene.add(new THREE.AmbientLight(0x8fb7d8, 0.36));
 
   // ── 海面 ──────────────────────────────────────────────────
+  const BANDS = 8;
   const uniforms = {
     uTime: { value: 0 },
-    uAmp: { value: 1 },
+    uAmp: { value: 0.45 },
+    uKick: { value: 0 },
+    uBands: { value: new Array(BANDS).fill(0) },
     uSun: { value: sunDir },
     uDeep: { value: new THREE.Color(0x00131f) },
     uShallow: { value: new THREE.Color(0x005062) },
@@ -71,30 +75,42 @@
   const oceanMat = new THREE.ShaderMaterial({
     uniforms: uniforms,
     vertexShader: `
-      uniform float uTime; uniform float uAmp;
-      varying vec3 vWorld; varying vec3 vNormal;
+      uniform float uTime; uniform float uAmp; uniform float uKick;
+      uniform float uBands[8];
+      varying vec3 vWorld; varying vec3 vNormal; varying float vH;
       float wave(vec2 p){
         float t = uTime;
-        return sin(p.x * 0.105 + t * 1.05) * 1.10
-             + sin(p.y * 0.135 + t * 1.35) * 0.72
-             + sin((p.x + p.y) * 0.075 + t * 0.72) * 1.35;
+        float h = 0.0;
+        /* 长涌浪：低频段直接抬浪高，但波长压到几十米，避免整屏丘陵。 */
+        h += sin(p.x * 0.105 + t * 0.85) * (0.34 + uBands[0] * 0.62);
+        h += sin(p.y * 0.132 - t * 1.02) * (0.26 + uBands[1] * 0.52);
+        h += sin((p.x + p.y) * 0.082 + t * 1.18) * (0.24 + uBands[2] * 0.58);
+        h += sin((p.x - p.y) * 0.205 + t * 1.65) * (0.12 + uBands[4] * 0.26);
+        /* 细碎风浪：让海面有连续的短波和碎光。 */
+        h += sin((p.x * 0.52 + p.y * 0.27) + t * 2.60) * (0.050 + uBands[6] * 0.090);
+        h += sin((p.x * -0.33 + p.y * 0.61) - t * 2.95) * (0.032 + uBands[7] * 0.065);
+        h *= uAmp;
+        h += sin(length(p) * 0.055 - t * 1.25) * uKick * 0.35;
+        return h;
       }
       void main(){
         vec3 p = position;
-        float h = wave(p.xy) * uAmp;
+        float h = wave(p.xy);
         p.z += h;
         float e = 1.6;
-        float hx = wave(p.xy + vec2(e,0.0)) * uAmp;
-        float hy = wave(p.xy + vec2(0.0,e)) * uAmp;
+        float hx = wave(p.xy + vec2(e,0.0));
+        float hy = wave(p.xy + vec2(0.0,e));
         vec3 n = normalize(vec3(-(hx-h)/e, -(hy-h)/e, 1.0));
         vNormal = normalize(normalMatrix * n);
         vec4 wp = modelMatrix * vec4(p,1.0);
         vWorld = wp.xyz;
+        vH = h;
         gl_Position = projectionMatrix * viewMatrix * wp;
       }`,
     fragmentShader: `
       uniform vec3 uSun, uDeep, uShallow, uSky;
-      varying vec3 vWorld; varying vec3 vNormal;
+      uniform float uTime;
+      varying vec3 vWorld; varying vec3 vNormal; varying float vH;
       void main(){
         vec3 n = normalize(vNormal);
         if (!gl_FrontFacing) n = -n;
@@ -103,146 +119,39 @@
         float diff = max(dot(n, uSun), 0.0);
         vec3 col = mix(uDeep, uShallow, smoothstep(0.02, 0.75, diff));
         col += uShallow * 0.35;
+        /* 高频法线：几何网格撑不住的细浪，在片元里补出来。 */
+        vec2 q = vWorld.xz;
+        float t = uTime;
+        float d1 = sin(q.x * 0.62 + q.y * 0.31 + t * 3.1);
+        float d2 = sin(q.x * -0.27 + q.y * 0.74 - t * 2.6);
+        float d3 = sin(q.x * 1.15 + q.y * -0.48 + t * 4.2);
+        n = normalize(n + vec3(d1 * 0.10 + d2 * 0.07, 0.0, d2 * 0.09 + d3 * 0.05));
+        float shade = smoothstep(-7.0, 3.5, vH);
+        col *= 0.62 + shade * 0.66;
         vec3 h = normalize(uSun + v);
-        float spec = pow(max(dot(n, h), 0.0), 180.0);
-        col += vec3(1.0,0.92,0.72) * spec * 2.2;
-        col = mix(col, uSky, fres * 0.58);
+        float spec = pow(max(dot(n, h), 0.0), 96.0);
+        col += vec3(1.0,0.94,0.78) * spec * 2.4;
+        col = mix(col, uSky, fres * 0.55);
+        float crest = smoothstep(0.55, 1.75, vH + (d1 + d2) * 0.35);
+        col = mix(col, vec3(0.80,0.94,0.98), crest * 0.48);
         float dist = length(vWorld - cameraPosition);
         col = mix(col, vec3(0.02,0.06,0.09), smoothstep(220.0, 760.0, dist));
         gl_FragColor = vec4(col, 1.0);
       }`
   });
-  const ocean = new THREE.Mesh(new THREE.PlaneGeometry(1800, 1800, 180, 180), oceanMat);
+  const ocean = new THREE.Mesh(new THREE.PlaneGeometry(1200, 1200, 320, 320), oceanMat);
   ocean.rotation.x = -Math.PI / 2;
   ocean.position.y = 0;
   scene.add(ocean);
 
-  // 海面波高与着色器保持一致，箱子贴着水面。
-  function waveHeight(x, z, t, amp) {
-    return (Math.sin(x * 0.105 + t * 1.05) * 1.10
-          + Math.sin(z * 0.135 + t * 1.35) * 0.72
-          + Math.sin((x + z) * 0.075 + t * 0.72) * 1.35) * amp;
-  }
-
-  // ── 频谱箱子池 ────────────────────────────────────────────
-  const BOX_COUNT = 64;
-  const boxGeo = new THREE.BoxGeometry(6.2, 6.2, 6.2);
-  const boxes = [];
-  const boxGroup = new THREE.Group();
-  scene.add(boxGroup);
-
-  for (let i = 0; i < BOX_COUNT; i++) {
-    const col = new THREE.Color().setHSL((i / BOX_COUNT) * 0.82 + 0.02, 0.92, 0.50);
-    const mat = new THREE.MeshStandardMaterial({
-      color: col,
-      emissive: col.clone().multiplyScalar(0.55),
-      metalness: 0.35,
-      roughness: 0.22
-    });
-    const mesh = new THREE.Mesh(boxGeo, mat);
-    const edges = new THREE.LineSegments(new THREE.EdgesGeometry(boxGeo), new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.28 }));
-    mesh.add(edges);
-    mesh.visible = false;
-    mesh.position.set(0, -10, 0);
-    boxGroup.add(mesh);
-    boxes.push({
-      mesh: mesh,
-      col: col,
-      x: 0, z: 0, y: -10, vy: 0,
-      active: false, level: 0,
-      phase: Math.random() * Math.PI * 2,
-      spin: (Math.random() - 0.5) * 0.03
-    });
-  }
-
   let levels = new Array(48).fill(0);
+  let targetBands = new Array(BANDS).fill(0);
   let energy = 0;
   let kick = 0;
   let playing = true;
   let paused = false;
   let elapsed = 0;
-  let spawnClock = 0;
   let last = performance.now();
-
-  function easeOut(t) { return 1 - Math.pow(1 - t, 3); }
-
-  function activate(b) {
-    const a = Math.random() * Math.PI * 2;
-    const r = 8 + Math.random() * 32;
-    b.x = Math.cos(a) * r;
-    b.z = Math.sin(a) * r;
-    b.y = waveHeight(b.x, b.z, elapsed, uniforms.uAmp.value);
-    b.vy = 0;
-    b.active = true;
-    b.mesh.visible = true;
-    b.mesh.scale.setScalar(0.001);
-  }
-
-  function updateBoxes(dt, t) {
-    const amp = uniforms.uAmp.value;
-    const avg = energy;
-    const targetActive = Math.max(6, Math.min(BOX_COUNT, Math.round(8 + avg * 40 + kick * 16)));
-    let activeCount = 0;
-    for (let i = 0; i < boxes.length; i++) if (boxes[i].active) activeCount++;
-
-    spawnClock += dt;
-    if (playing && !paused && spawnClock > 0.10) {
-      spawnClock = 0;
-      if (activeCount < targetActive) {
-        // 随机挑一个尚未出现的箱子，制造“不断产生”的感觉。
-        for (let tries = 0; tries < 8; tries++) {
-          const b = boxes[(Math.random() * boxes.length) | 0];
-          if (!b.active) { activate(b); break; }
-        }
-      }
-    }
-
-    for (let i = 0; i < boxes.length; i++) {
-      const b = boxes[i];
-      if (!b.active) continue;
-      const band = i % levels.length;
-      const lv = Math.max(0, Math.min(1, levels[band] || 0));
-      b.level += (lv - b.level) * Math.min(1, dt * 12);
-      b.mesh.scale.x += (1 - b.mesh.scale.x) * Math.min(1, dt * 10);
-      b.mesh.scale.y = b.mesh.scale.x;
-      b.mesh.scale.z = b.mesh.scale.x;
-
-      const floor = waveHeight(b.x, b.z, t, amp);
-      // 频谱越强，上冲越大；底鼓额外给一次冲量。
-      const drive = 5 + b.level * 15 + kick * 9;
-      b.vy += drive * dt * 3.2;
-      b.vy -= 26 * dt;                 // 重力
-      b.vy *= Math.pow(0.988, dt * 60);
-      b.y += b.vy * dt;
-      if (b.y < floor + 0.8) {
-        b.y = floor + 0.8;
-        b.vy = Math.max(0, b.vy) * 0.28;
-      }
-      const maxY = floor + 22;
-      if (b.y > maxY) { b.y = maxY; b.vy = Math.min(0, b.vy); }
-
-      b.mesh.position.set(b.x, b.y, b.z);
-      b.mesh.rotation.y += b.spin * (1 + b.level * 4);
-      b.mesh.rotation.x = Math.sin(t * 0.8 + b.phase) * 0.18;
-      b.mesh.rotation.z = Math.cos(t * 0.7 + b.phase) * 0.18;
-      const glow = 0.35 + b.level * 0.9 + kick * 0.35;
-      b.mesh.material.emissive.copy(b.col).multiplyScalar(Math.min(1.6, glow));
-    }
-
-    // 播放停止或长时间安静时，箱子慢慢收回水面下。
-    if (!playing || avg < 0.008) {
-      for (let i = 0; i < boxes.length; i++) {
-        const b = boxes[i];
-        if (!b.active) continue;
-        b.mesh.scale.multiplyScalar(Math.pow(0.35, dt));
-        if (b.mesh.scale.x < 0.02) {
-          b.active = false;
-          b.mesh.visible = false;
-          b.mesh.position.y = -10;
-        }
-      }
-    }
-  }
 
   function animate(now) {
     requestAnimationFrame(animate);
@@ -250,14 +159,29 @@
     last = now;
     if (paused) return;
     elapsed += dt;
+
+    // 48 段频谱折成 8 段，低频段给更高权重；平滑后写入着色器。
+    for (let b = 0; b < BANDS; b++) {
+      let sum = 0;
+      const from = Math.floor(b * levels.length / BANDS);
+      const to = Math.floor((b + 1) * levels.length / BANDS);
+      for (let i = from; i < to; i++) sum += levels[i] || 0;
+      let v = sum / Math.max(1, to - from);
+      if (b < 2) v = Math.min(1, v * 1.35);
+      targetBands[b] = v;
+      const cur = uniforms.uBands.value[b];
+      uniforms.uBands.value[b] = cur + (v - cur) * Math.min(1, dt * 7.5);
+    }
+
+    const ampTarget = 0.45 + energy * 1.15 + kick * 0.30;
+    uniforms.uAmp.value += (ampTarget - uniforms.uAmp.value) * Math.min(1, dt * 2.2);
+    uniforms.uKick.value += (kick - uniforms.uKick.value) * Math.min(1, dt * 9);
     uniforms.uTime.value = elapsed;
-    uniforms.uAmp.value += (1 + energy * 0.9 - uniforms.uAmp.value) * Math.min(1, dt * 2.2);
-    updateBoxes(dt, elapsed);
     renderer.render(scene, camera);
   }
   requestAnimationFrame(animate);
 
-  // ── 鼠标拖拽 / 滚轮 ───────────────────────────────────────
+  // ── 鼠标拖拽 / 滚轮（只控相机，海面没有箱子） ──────────────
   let dragging = false, px = 0, py = 0;
   canvas.addEventListener('pointerdown', function (e) { dragging = true; px = e.clientX; py = e.clientY; canvas.setPointerCapture(e.pointerId); });
   canvas.addEventListener('pointerup', function (e) { dragging = false; try { canvas.releasePointerCapture(e.pointerId); } catch (err) {} });
@@ -273,6 +197,7 @@
     radius = Math.max(24, Math.min(170, radius + e.deltaY * 0.06));
     placeCamera();
   }, { passive: false });
+
   function resize() {
     const w = canvas.clientWidth || window.innerWidth;
     const h = canvas.clientHeight || window.innerHeight;
@@ -301,12 +226,12 @@
       if (playing && !last) last = performance.now();
     }
     if (d.reset) {
-      for (let i = 0; i < boxes.length; i++) {
-        boxes[i].active = false;
-        boxes[i].mesh.visible = false;
-        boxes[i].mesh.position.y = -10;
-      }
+      levels.fill(0);
+      targetBands.fill(0);
+      uniforms.uBands.value.fill(0);
+      energy = 0;
+      kick = 0;
     }
   });
-  window.__oceanEmbed = { boxes: boxes, uniforms: uniforms };
+  window.__oceanEmbed = { uniforms: uniforms, bands: targetBands, levels: levels };
 })();

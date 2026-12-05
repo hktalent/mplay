@@ -11,7 +11,7 @@
     groupOrder: 15,
     order: 20,
     stageClass: 'viz-embed-on',
-    source: 'builtin',
+    source: 'plugin',
     description: 'CosmosVault 太阳系视图，速度 5× 全开，鼠标拖拽旋转、滚轮缩放；暂停时冻结',
     create: function (el) {
       return global.MPVizEmbed.create(el, {

@@ -13,7 +13,7 @@
     groupOrder: 10,
     order: 10,
     stageClass: 'viz-cosmos-on',
-    source: 'builtin',
+    source: 'plugin',
     description: '太阳系、银河系、本星系群、室女座超星系团、拉尼亚凯亚五层级随机宇宙',
     create: function (el, n) {
       if (!global.MPCosmos || !global.MPCosmos.Cosmos) return null;

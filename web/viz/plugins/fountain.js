@@ -11,7 +11,7 @@
     groupOrder: 15,
     order: 10,
     stageClass: 'viz-embed-on',
-    source: 'builtin',
+    source: 'plugin',
     description: '频谱能量驱动喷泉机群，节拍越强水柱越高、喷射越密；可鼠标拖拽视角',
     create: function (el) {
       return global.MPVizEmbed.create(el, {

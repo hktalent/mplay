@@ -1738,7 +1738,6 @@ body.pick-on #lib-list, body.pick-on #sr-list, body.pick-on #track-list { paddin
 }
 
 /* 沙盘模式下让沙盘成为主角：封面让位，标题保持浅色叠在暗色托盘上 */
-.stage.viz-sand-on .art-inner { opacity: 0; visibility: hidden; }
 .stage.viz-sand-on .art-glow { opacity: 0.2; }
 .stage.viz-sand-on .art .viz.art-viz { z-index: 2; }
 .stage.viz-sand-on .art-caption { z-index: 4; max-width: min(34%, 300px); }
@@ -2269,7 +2268,6 @@ input:disabled, select:disabled, textarea:disabled {
 .art .viz.art-viz.viz-webgl canvas { border-radius: 0; }
 
 /* 3D 模式让频谱成为主角：封面让位，曲名保持可读 */
-.stage.viz-3d-on .art-inner { opacity: 0; visibility: hidden; }
 .stage.viz-3d-on .art-glow { opacity: 0.12; }
 .stage.viz-3d-on .art-caption { z-index: 4; max-width: min(48%, 360px); }
 .stage.viz-3d-on .art-title { color: #fff; text-shadow: 0 8px 28px rgba(0, 0, 0, 0.72); }
@@ -3413,37 +3411,31 @@ body[data-song-view="list"] #search-results .cards-grid .track-row:hover .track-
   body.view-player .btn-gap { display: none !important; }
 }
 
-/* 点击封面缩小到舞台右下角：只让封面本身接收点击，空白区域继续让给频谱/太阳系拖拽 */
-.art-inner { pointer-events: none; }
-.art-inner > * { pointer-events: auto; cursor: zoom-out; }
-.stage.cover-mini .art-inner > * { cursor: zoom-in; }
-.art-inner img, .art-inner > .art-letter {
-  transition: width .34s cubic-bezier(.22,.8,.3,1), height .34s cubic-bezier(.22,.8,.3,1),
-    border-radius .34s ease, box-shadow .34s ease, opacity .34s ease;
-}
-.stage.cover-mini .art-inner {
+/* 封面默认缩在舞台右下角，尺寸固定为原来的四分之一左右；不再响应点击放大，
+   空白区域始终留给频谱/太阳系拖拽。 */
+.art-inner {
   inset: 0; top: 0; left: 0; right: 0; bottom: 0;
   width: auto; height: auto; aspect-ratio: auto;
-  transform: none; display: block;
+  transform: none; display: block; pointer-events: none;
 }
-.stage.cover-mini .art-inner img,
-.stage.cover-mini .art-inner > .art-letter {
+.art-inner > img, .art-inner > .art-letter {
   position: absolute; right: 14px; bottom: 14px;
-  width: clamp(64px, 16%, 112px);
+  width: clamp(32px, 8%, 56px);
   height: auto;
   aspect-ratio: 1;
   max-width: none; max-height: none;
   object-fit: cover;
-  border-radius: 12px;
+  border-radius: 8px;
   animation: none;
-  box-shadow: 0 10px 30px rgba(0, 0, 0, .55), 0 0 0 1px rgba(255, 255, 255, .14);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, .5), 0 0 0 1px rgba(255, 255, 255, .12);
   z-index: 6;
+  pointer-events: none; cursor: default;
 }
-.stage.cover-mini .art-inner > .art-letter {
+.art-inner > .art-letter {
   display: grid; place-items: center;
-  font-size: 26px;
+  font-size: 13px;
 }
-.stage.cover-mini .art-glow { opacity: .08; }
+.art-inner img { transition: none; }
 
 /* 太阳系 3D 频谱：iframe 占满舞台，封面仍在上层可点击缩小 */
 .stage.viz-solar-on .art-glow { opacity: .04; }
@@ -3488,10 +3480,17 @@ body[data-song-view="list"] #search-results .cards-grid .track-row:hover .track-
 }
 
 @media (max-width: 520px) {
-  .stage.cover-mini .art-inner img,
-  .stage.cover-mini .art-inner > .art-letter {
+  .art-inner > img, .art-inner > .art-letter,
+  body.view-player .art-inner > img, body.view-player .art-inner > .art-letter {
     right: 10px; bottom: 10px;
-    width: 58px; height: 58px; border-radius: 10px;
+    width: 29px; height: 29px; border-radius: 6px;
   }
-  .stage.cover-mini .art-inner > .art-letter { font-size: 22px; }
+  .art-inner > .art-letter,
+  body.view-player .art-inner > .art-letter { font-size: 11px; }
+  body.view-player .art-inner {
+    inset: 0; top: 0; left: 0; right: 0; bottom: 0;
+    width: auto; height: auto; aspect-ratio: auto;
+    transform: none; display: block;
+  }
+  body.view-player .art-caption { left: 14px; right: 48px; }
 }

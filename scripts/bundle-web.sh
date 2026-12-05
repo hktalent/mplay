@@ -62,20 +62,50 @@ while IFS= read -r -d '' f; do
 done
 echo "[web] viz-dist $(du -sh "$DIST" | awk '{print $1}')"
 
-# 频谱插件按“组”拆成独立代码块：下拉框只读元数据清单，选中时才下载对应块。
-# 每个块单独压缩、单独取内容哈希，客户端按 URL 永久缓存；块变才换 URL。
+# 频谱插件按“一个插件一个文件”拆分：下拉框只读元数据清单，
+# 选中哪个才下载哪个，同族插件之间不再共用代码块。
 mkdir -p "$DIST/plugins"
+python3 - "$WEB/viz/factory-spec.json" "$TMPDIR" <<'PYGEN'
+import json, sys
+spec = json.load(open(sys.argv[1]))
+out = sys.argv[2]
+for pid, item in spec.items():
+    kind = item.get('kind')
+    if kind == 'bars':
+        style = item.get('style') or pid
+        body = ("var R=g.MPPlay&&g.MPPlay.VizRenderers;if(!R)return null;"
+                "return new R.Bars(el,n,%s);" % json.dumps(style))
+    elif kind == 'phosphor':
+        body = ("var R=g.MPPlay&&g.MPPlay.VizRenderers;if(!R)return null;"
+                "return new R.Phosphor(el,n,%s);" % json.dumps(pid))
+    elif kind == 'webgl':
+        body = ("var C=g.MPWebGLViz;if(!C)return null;var r=new C(el,n,%s);"
+                "return r&&!r.failed?r:null;" % json.dumps(pid))
+    else:
+        raise SystemExit('unknown factory kind for ' + pid)
+    js = ("(function(g){'use strict';if(!g.MPViz)return;"
+          "g.MPViz.registerFactory(%s,function(el,n){%s});})(window);\n"
+          % (json.dumps(pid), body))
+    with open(out + '/factory-' + pid + '.js', 'w') as f:
+        f.write(js)
+PYGEN
 CHUNK_NAMES=(
-  builtin-bars builtin-neon builtin-phosphor builtin-sand builtin-webgl
-  builtin-cosmos builtin-solar
-  plugin-fountain plugin-galaxy plugin-fluid plugin-water plugin-ocean
+  bars mirror dots bands3
+  scope led waterfall radar vu lissajous ripples speaker
+  wspark wwater worb wfog wbloomsel wbloom wlinks
+  neon sand cosmos solar
+  fountain galaxy fluid water ocean
 )
 : > "$TMPDIR/chunks.tsv"
 for name in "${CHUNK_NAMES[@]}"; do
-  case "$name" in
-    plugin-*) src="$WEB/viz/plugins/${name#plugin-}.js" ;;
-    *) src="$WEB/viz/$name.js" ;;
-  esac
+  if [ -f "$TMPDIR/factory-$name.js" ]; then
+    src="$TMPDIR/factory-$name.js"
+  elif [ -f "$WEB/viz/plugins/$name.js" ]; then
+    src="$WEB/viz/plugins/$name.js"
+  else
+    src="$WEB/viz/builtin-$name.js"
+  fi
+  [ -f "$src" ] || { echo "[web] missing viz plugin source: $name" >&2; exit 1; }
   out="$DIST/plugins/$name.js"
   $ESBUILD "$src" --minify --target=es2020 --legal-comments=none --outfile="$out" >/dev/null
   echo "$name v$(shasum -a 256 "$out" | cut -c1-10)" >> "$TMPDIR/chunks.tsv"

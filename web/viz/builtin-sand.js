@@ -11,7 +11,7 @@
     groupOrder: 30,
     order: 100,
     stageClass: 'viz-sand-on',
-    source: 'builtin',
+    source: 'plugin',
     description: '频谱质心驱动克拉尼图形，沙粒随节拍跳动成线',
     create: function (el, n) {
       const R = global.MPPlay && global.MPPlay.VizRenderers;

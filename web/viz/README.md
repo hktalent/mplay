@@ -14,8 +14,11 @@
 go build -o bin/mplay .
 ```
 
-`web/viz/plugins/*.js` 会自动按文件名顺序打进 `app.bundle.js`，不用改构建脚本。
-设置页和音效面板的频谱下拉框会自动出现新插件，双击频谱也会循环到它。
+一个插件一个文件：清单 `web/viz-manifest.json` 只提供下拉框元数据，
+真正的绘制代码在 `web/viz/plugins/<id>.js`（或由 `web/viz/factory-spec.json`
+生成的轻量工厂文件）里，构建时单独压缩到 `web/viz-dist/plugins/<id>.js`。
+只有用户在设置页选中该插件时，浏览器才会请求这个文件；未选中的插件代码
+不会进入 `app.bundle.js`，也不会被下载。
 
 也可以不重新打包，在 `app.bundle.js` 之后额外加载一个脚本：
 
@@ -90,4 +93,4 @@ window.MPViz.register({
 
 - 不要给主 `<video>` 建 `MediaElementSource`，会无法撤销并可能静音；频谱数据已经由播放器准备好。
 - 插件文件经过 `esbuild --minify`，可以使用 ES2020 语法。
-- 自定义插件目前和内置插件一起编译进单文件；新增文件后需要重新构建二进制。
+- 自定义插件也需要在清单里增加一条元数据，并让构建脚本产出独立文件；它同样只在被选中时下载。

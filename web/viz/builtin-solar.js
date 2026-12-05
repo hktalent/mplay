@@ -91,7 +91,7 @@
     groupOrder: 10,
     order: 20,
     stageClass: 'viz-solar-on',
-    source: 'builtin',
+    source: 'plugin',
     description: '可拖拽、可滚轮缩放的太阳系，默认最高速度；音乐播放时行星运行，暂停时冻结',
     create: function (el, n) { return new Solar(el, n); }
   });

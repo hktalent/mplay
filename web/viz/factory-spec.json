@@ -1,0 +1,21 @@
+{
+  "bars": {"kind": "bars", "style": "bars"},
+  "mirror": {"kind": "bars", "style": "mirror"},
+  "dots": {"kind": "bars", "style": "dots"},
+  "bands3": {"kind": "bars", "style": "bands3"},
+  "scope": {"kind": "phosphor"},
+  "led": {"kind": "phosphor"},
+  "waterfall": {"kind": "phosphor"},
+  "radar": {"kind": "phosphor"},
+  "vu": {"kind": "phosphor"},
+  "lissajous": {"kind": "phosphor"},
+  "ripples": {"kind": "phosphor"},
+  "speaker": {"kind": "phosphor"},
+  "wspark": {"kind": "webgl"},
+  "wwater": {"kind": "webgl"},
+  "worb": {"kind": "webgl"},
+  "wfog": {"kind": "webgl"},
+  "wbloomsel": {"kind": "webgl"},
+  "wbloom": {"kind": "webgl"},
+  "wlinks": {"kind": "webgl"}
+}
