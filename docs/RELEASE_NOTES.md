@@ -1,3 +1,12 @@
+## 酷我榜单/歌手/歌单采集 · 歌曲列表区块/列表切换
+
+- **酷我三个页面接入夜间采集**：`kuwo-rank`（rankList）、`kuwo-singers`（singers）、`kuwo-playlists`（playlists）。页面本身只有目录，歌曲通过酷我 Web API 取：`bang/bang/bangMenu` + `bang/bang/musicList`、`artist/artistInfo` + `artist/artistMusic`、`classify/playlist/getRcmPlayList` + `playlist/playListInfo`，全部带分页。
+- **Secret 请求头按前端逐字复刻**：`Hm_Iuvt_*` Cookie 经 `f(t,e)` 生成 `Secret`，包括 JS `parseInt` 在超过 2^53 后丢精度、转科学计数法再参与下一轮的细节；遇到 `illegal` 自动换 Cookie 重试。榜单歌曲优先走稳定的 `kbangserver.kuwo.cn/ksong.s`，避免 `api/www` 偶发 504。
+- **数量保护**：榜单取前 16 个榜、每榜前 30 首；歌手取列表前 2 页、前 20 位歌手、每位前 15 首；歌单取前 2 页、前 10 个歌单、每个前 30 首。全部由总候选上限 2000 兜底，下一轮继续抓最新头部。
+- **实测**：全量采集 53 秒，合并去重 1377 个候选；其中 `kuwo-rank` 203、`kuwo-singers` 165、`kuwo-playlists` 215。候选继续按原 72 小时缓存窗口、每晚 420 个分批预热，有结果的词照旧合并进「大家在搜」。
+- **歌曲列表视图切换**：曲库工具栏新增「区块 / 列表」两个图标按钮，列表模式为文件管理器式紧凑行（小封面、单行标题、时长与操作右对齐），选择写入 `localStorage`，刷新后保持；曲库、收藏、播放列表、搜索结果共用同一开关，移动端自动收窄封面与间距。
+- 前端缓存串更新到 `20261205z73`。
+
 ## 歌曲宝四榜全量采集 · 夜间热词分批覆盖
 
 - **新增四个采集源**：`gequbao-hot-music`、`gequbao-week-download`、`gequbao-week-search`、`gequbao-hot-words`，分别对应歌曲宝的热门音乐、周下载榜、周搜索榜和热词页，且都支持分页。

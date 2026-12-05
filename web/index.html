@@ -15,7 +15,7 @@
 <title>mplay 随身影音 · 本地曲库与在线搜歌播放器</title>
 <link rel="icon" href="/static/icon.png" type="image/png" sizes="64x64">
 <link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
-<link rel="stylesheet" href="/style.min.css?v=20261204z72">
+<link rel="stylesheet" href="/style.min.css?v=20261205z73">
 <meta property="og:locale" content="zh_CN">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="mplay 随身影音">
@@ -59,8 +59,8 @@
   ]
 }
 </script>
-<link rel="preload" href="/app.bundle.js?v=20261204z72" as="script">
-<script defer src="/app.bundle.js?v=20261204z72"></script>
+<link rel="preload" href="/app.bundle.js?v=20261205z73" as="script">
+<script defer src="/app.bundle.js?v=20261205z73"></script>
 </head>
 <body>
 <header class="topbar">
@@ -141,6 +141,14 @@
                  title="输入即在本已加载的列表里模糊筛选；回车则在整库范围内搜">
         </div>
         <span class="cache-tag" id="cache-chip" hidden></span>
+        <div class="view-switch" id="song-view-switch" role="group" aria-label="歌曲列表呈现方式">
+          <button type="button" data-song-view="grid" title="区块视图" aria-label="区块视图" aria-pressed="true">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="6.5" height="6.5" rx="1.2"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.2"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.2"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.2"/></svg>
+          </button>
+          <button type="button" data-song-view="list" title="列表视图" aria-label="列表视图" aria-pressed="false">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11"/><circle cx="4.5" cy="6" r="1.2"/><circle cx="4.5" cy="12" r="1.2"/><circle cx="4.5" cy="18" r="1.2"/></svg>
+          </button>
+        </div>
         <label class="sr-only" for="lib-sort">排序</label>
         <select id="lib-sort" class="select">
           <option value="title">按标题</option>

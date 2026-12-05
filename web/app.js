@@ -4149,7 +4149,30 @@
     }, { passive: true });
   }
 
+
+  // 歌曲列表视图：区块 / 列表，记住用户选择，和文件管理器一样可切换。
+  let songView = LS.get('songView', 'grid') === 'list' ? 'list' : 'grid';
+  function applySongView(v) {
+    songView = v === 'list' ? 'list' : 'grid';
+    LS.set('songView', songView);
+    document.body.setAttribute('data-song-view', songView);
+    $$('#song-view-switch [data-song-view]').forEach(function (b) {
+      const on = b.dataset.songView === songView;
+      b.classList.toggle('is-on', on);
+      b.setAttribute('aria-pressed', on ? 'true' : 'false');
+    });
+  }
+
   function bind() {
+    const songViewSwitch = $('song-view-switch');
+    if (songViewSwitch) {
+      songViewSwitch.addEventListener('click', function (ev) {
+        const btn = ev.target.closest('[data-song-view]');
+        if (!btn) return;
+        applySongView(btn.dataset.songView);
+      });
+    }
+    applySongView(songView);
     $('search-form').addEventListener('submit', function (ev) {
       ev.preventDefault();
       submitSearch($('q').value, S.searchMode);

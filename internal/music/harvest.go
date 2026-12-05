@@ -5,9 +5,10 @@
 //
 // 采集优先级：
 //  1. 歌曲宝四个榜单：热门音乐、周下载榜、周搜索榜、热词页（含分页，用户重点要求）；
-//  2. 酷我官网搜索框的「热门搜索」与联想词；
-//  3. 歌曲宝首页的搜索排行链接（作为四榜之外的补充）；
-//  4. 三平台官方热歌/新歌/飙升榜的曲名（网易云、酷狗、酷我），
+//  2. 酷我 rankList / singers / playlists 三个页面（含分页）里的歌曲名；
+//  3. 酷我官网搜索框的「热门搜索」与联想词；
+//  4. 歌曲宝首页的搜索排行链接（作为四榜之外的补充）；
+//  5. 三平台官方热歌/新歌/飙升榜的曲名（网易云、酷狗、酷我），
 //     这一路复用现有 Charts，等于让没有独立搜索词接口的音源也能贡献热词。
 //
 // 全部采集失败不报错到前台：夜间任务只写日志，白天搜索照常工作。
@@ -64,6 +65,14 @@ func (s *Searcher) HarvestKeywords(ctx context.Context, max int) ([]HarvestCandi
 		s.harvestGequbaoSource(ctx, c, "gequbao-week-download", "/top/week-download", gequbaoWeekPages, parseGequbaoMusicHTML),
 		s.harvestGequbaoSource(ctx, c, "gequbao-week-search", "/top/week-search", gequbaoWeekPages, parseGequbaoSearchHTML),
 		s.harvestGequbaoSource(ctx, c, "gequbao-hot-words", "/hot-words", gequbaoHotWordsPages, parseGequbaoSearchHTML),
+	)
+
+	// 酷我三个页面：rankList 取全部榜单曲名，singers 取头部歌手的热门歌，
+	// playlists 取新歌单里的曲目；都带分页/数量保护，避免一次拉爆缓存。
+	sources = append(sources,
+		s.HarvestKuwoRanks(ctx, c),
+		s.HarvestKuwoSingers(ctx, c),
+		s.HarvestKuwoPlaylists(ctx, c),
 	)
 
 	// 酷我：官网搜索框热词 + 前几个热词的联想词。
