@@ -32,7 +32,7 @@ Demo/info: [m.51pwn.com](https://m.51pwn.com/) · Packages: [Releases](https://g
 
 ## Spectrum plugins
 
-Every visual is an independent plugin, 28 in total. Each plugin is a separate minified chunk with a content-hash URL, fetched only when selected and cached by version. The five heavy engines (5D fountain, solar system, fluid, water, ocean) additionally run inside versioned iframes. The settings page shows each plugin's icon, generated from its own stage screenshot.
+Every visual is an independent plugin, 28 in total. Plugin code is split into 12 minified chunks (lightweight plugins in the same renderer family share one chunk), each with a content-hash URL, fetched only when a plugin in that chunk is selected and cached by version. The five heavy engines (5D fountain, solar system, fluid, water, ocean) additionally run inside versioned iframes. The settings page shows each plugin's icon, generated from its own stage screenshot.
 
 Five integrated engines:
 
