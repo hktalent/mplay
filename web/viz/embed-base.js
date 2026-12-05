@@ -110,6 +110,7 @@
   EmbedViz.prototype.destroy = function () {
     this.ready = false;
     this.playing = false;
+    if (this._ro) { this._ro.disconnect(); this._ro = null; }
     if (this.frame) this.frame.remove();
     this.frame = null;
     if (this.el) this.el.innerHTML = '';
