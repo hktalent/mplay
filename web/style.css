@@ -3412,3 +3412,62 @@ body[data-song-view="list"] #search-results .cards-grid .track-row:hover .track-
   body.view-player #btn-chat,
   body.view-player .btn-gap { display: none !important; }
 }
+
+/* 点击封面缩小到舞台右下角：只让封面本身接收点击，空白区域继续让给频谱/太阳系拖拽 */
+.art-inner { pointer-events: none; }
+.art-inner > * { pointer-events: auto; cursor: zoom-out; }
+.stage.cover-mini .art-inner > * { cursor: zoom-in; }
+.art-inner img, .art-inner > .art-letter {
+  transition: width .34s cubic-bezier(.22,.8,.3,1), height .34s cubic-bezier(.22,.8,.3,1),
+    border-radius .34s ease, box-shadow .34s ease, opacity .34s ease;
+}
+.stage.cover-mini .art-inner {
+  inset: 0; top: 0; left: 0; right: 0; bottom: 0;
+  width: auto; height: auto; aspect-ratio: auto;
+  transform: none; display: block;
+}
+.stage.cover-mini .art-inner img,
+.stage.cover-mini .art-inner > .art-letter {
+  position: absolute; right: 14px; bottom: 14px;
+  width: clamp(64px, 16%, 112px);
+  height: auto;
+  aspect-ratio: 1;
+  max-width: none; max-height: none;
+  object-fit: cover;
+  border-radius: 12px;
+  animation: none;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, .55), 0 0 0 1px rgba(255, 255, 255, .14);
+  z-index: 6;
+}
+.stage.cover-mini .art-inner > .art-letter {
+  display: grid; place-items: center;
+  font-size: 26px;
+}
+.stage.cover-mini .art-glow { opacity: .08; }
+
+/* 太阳系 3D 频谱：iframe 占满舞台，封面仍在上层可点击缩小 */
+.stage.viz-solar-on .art-glow { opacity: .04; }
+.stage.viz-solar-on .art .viz.art-viz {
+  opacity: 1; mix-blend-mode: normal; background: #000;
+  pointer-events: auto; z-index: 1;
+}
+.stage.viz-solar-on .art::after {
+  pointer-events: none;
+  background: linear-gradient(180deg, rgba(0, 0, 0, .02), rgba(0, 0, 0, .30));
+}
+.stage.viz-solar-on .art-caption { pointer-events: none; }
+.stage.viz-solar-on .art-caption button,
+.stage.viz-solar-on .art-caption a { pointer-events: auto; }
+.solar-frame {
+  display: block; width: 100%; height: 100%;
+  border: 0; background: #000;
+}
+
+@media (max-width: 520px) {
+  .stage.cover-mini .art-inner img,
+  .stage.cover-mini .art-inner > .art-letter {
+    right: 10px; bottom: 10px;
+    width: 58px; height: 58px; border-radius: 10px;
+  }
+  .stage.cover-mini .art-inner > .art-letter { font-size: 22px; }
+}

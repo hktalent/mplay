@@ -2,7 +2,7 @@
    - 只缓存应用壳（/、带版本号的 JS/CSS、图标），不缓存 API 和音频流。
    - 每次发版同步更新 CACHE 名；activate 会删掉旧缓存。
 */
-const CACHE = 'mplay-shell-v8';
+const CACHE = 'mplay-shell-v10';
 
 function assetUrls(html) {
   const out = new Set();
@@ -55,7 +55,24 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
 
-  // 页面导航：先给缓存里的应用壳，后台再拉新版本覆盖。
+  // 子页面（例如 /solar-system/index.html 的 iframe）不能被应用壳劫持，
+  // 否则 iframe 里会套出第二个 mplay。它们走网络，失败再回缓存。
+  if (req.mode === 'navigate' && (url.pathname !== '/' || req.destination === 'iframe')) {
+    event.respondWith((async () => {
+      try {
+        const res = await fetch(req);
+        if (res.ok) await put(req, res);
+        return res;
+      } catch (e) {
+        const hit = await caches.match(req);
+        if (hit) return hit;
+        throw e;
+      }
+    })());
+    return;
+  }
+
+  // 应用首页导航：先给缓存里的应用壳，后台再拉新版本覆盖。
   if (req.mode === 'navigate') {
     // 先启动刷新，再同步注册 waitUntil：否则页面拿到缓存后事件结束，
     // SW 可能被回收，新版本只缓存了一半。

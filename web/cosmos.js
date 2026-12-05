@@ -1050,3 +1050,19 @@
 
   global.MPCosmos = { Cosmos: Cosmos, SCENES: SCENES };
 })(window);
+
+/* 防御性自注册：即使打包时漏掉 builtin-cosmos.js，宇宙渲染器也能出现在频谱列表里。 */
+(function (global) {
+  'use strict';
+  if (!global.MPViz || global.MPViz.has('cosmos')) return;
+  global.MPViz.register({
+    id: 'cosmos',
+    label: '宇宙星海',
+    labelEn: 'Cosmic Ocean',
+    group: '宇宙', groupEn: 'Cosmos', groupOrder: 10, order: 10,
+    stageClass: 'viz-cosmos-on', source: 'builtin',
+    description: '从太阳系到拉尼亚凯亚的宇宙旅程',
+    create: function (el, n) { return new global.MPCosmos.Cosmos(el, n); }
+  });
+  if (!global.MPViz.defaultId) global.MPViz.setDefault('cosmos');
+})(window);

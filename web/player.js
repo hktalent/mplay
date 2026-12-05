@@ -1767,6 +1767,13 @@
 
     if (main) {
       r = tryMount(plugin);
+      // 插件注册表缺失但宇宙渲染器在包里：旧包/漏打包时仍能直接起宇宙星海。
+      if (!r && !reg && style === 'cosmos' && global.MPCosmos && global.MPCosmos.Cosmos) {
+        try {
+          r = new global.MPCosmos.Cosmos(main, VIZ_N);
+          plugin = { id: 'cosmos', stageClass: 'viz-cosmos-on' };
+        } catch (e) { r = null; }
+      }
       if (!r) {
         // 插件缺失 / WebGL 初始化失败 / create 抛错：依次回退默认、霓虹、第一个可用插件。
         const tried = Object.create(null);
@@ -1792,8 +1799,17 @@
         this.bars.push(r);
         this.pluginId = plugin ? plugin.id : '';
       } else {
+        // 极端的兼容场景：插件文件没打进包或注册表缺失时，至少保留霓虹频谱，
+        // 不让整个舞台只剩封面。
         main.innerHTML = '';
-        plugin = null;
+        try {
+          r = new Neon(main, VIZ_N);
+          plugin = { id: 'neon', stageClass: '' };
+          this.bars.push(r);
+          this.pluginId = 'neon';
+        } catch (e) {
+          plugin = null;
+        }
       }
     }
 

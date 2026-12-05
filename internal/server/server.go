@@ -358,7 +358,14 @@ func (s *Server) securityHeaders(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
 		h.Set("X-Content-Type-Options", "nosniff")
-		h.Set("X-Frame-Options", "DENY")
+		// 太阳系频谱是本地同源 iframe；只对这条子路径放开同源嵌入，
+		// 主应用仍然禁止任何页面套框。
+		sameOriginFrame := strings.HasPrefix(r.URL.Path, "/solar-system/")
+		if sameOriginFrame {
+			h.Set("X-Frame-Options", "SAMEORIGIN")
+		} else {
+			h.Set("X-Frame-Options", "DENY")
+		}
 		h.Set("Referrer-Policy", "no-referrer")
 		// 只给接口、媒体和私有页面 noindex；首页是公开产品页，交给 meta/robots 决定索引。
 		if seoPrivatePath(r.URL.Path) {
@@ -375,7 +382,7 @@ func (s *Server) securityHeaders(next http.Handler) http.Handler {
 			"font-src 'self' data:",
 			"base-uri 'none'",
 			"form-action 'self'",
-			"frame-ancestors 'none'",
+			"frame-ancestors " + map[bool]string{true: "'self'", false: "'none'"}[sameOriginFrame],
 			"object-src 'none'",
 		}, "; "))
 		if r.URL.Path == "/api/health" {

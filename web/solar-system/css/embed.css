@@ -1,0 +1,19 @@
+/* mplay 频谱嵌入模式：只保留 Canvas，隐藏原站导航/控制/信息面板 */
+html.embed, html.embed body {
+  width: 100%; height: 100%; margin: 0; overflow: hidden;
+  background: #000; cursor: grab;
+}
+html.embed #topBar,
+html.embed #scaleNav,
+html.embed #hint,
+html.embed #controls,
+html.embed #infoPanel,
+html.embed #hoverTooltip {
+  display: none !important;
+}
+html.embed #spaceCanvas {
+  position: fixed; inset: 0;
+  width: 100%; height: 100%;
+  touch-action: none;
+}
+html.embed body:active { cursor: grabbing; }

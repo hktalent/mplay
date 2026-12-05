@@ -11,7 +11,7 @@ cd "$ROOT"
 JS_ORDER=(
   viz/registry.js footer.js thumb.js trackrow.js i18n.js viz3d.js lyrics.js player.js
   viz/builtin-bars.js viz/builtin-neon.js viz/builtin-phosphor.js viz/builtin-sand.js
-  viz/builtin-webgl.js cosmos.js viz/builtin-cosmos.js
+  viz/builtin-webgl.js cosmos.js viz/builtin-cosmos.js viz/builtin-solar.js
 )
 
 # 第三方频谱插件：把 .js 放进 web/viz/plugins/ 即自动打进 bundle，
