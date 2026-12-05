@@ -1749,7 +1749,7 @@
       try { if (obj.destroy) obj.destroy(); } catch (e) { /* 插件清理失败不阻塞切换 */ }
     };
     const tryMount = function (p) {
-      if (!p || !main) return null;
+      if (!p || !main || typeof p.create !== 'function') return null;
       try {
         const inst = p.create(main, VIZ_N, {
           spectrum: self,
@@ -1831,7 +1831,7 @@
       classList(nextClass).forEach(function (c) { stage.classList.add(c); });
       // 外部引擎整屏铺满，封面默认缩到右下角，否则会正好挡住太阳系中心、
       // 流体爆发点和喷泉主水柱。
-      stage.classList.toggle('cover-mini', nextClass.indexOf('viz-embed-on') >= 0);
+      stage.classList.toggle('cover-mini', nextClass.indexOf('viz-embed-on') >= 0 || nextClass.indexOf('viz-solar-on') >= 0);
       this._stageClass = nextClass;
     }
     return this.pluginId || null;

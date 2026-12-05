@@ -11,6 +11,8 @@
   const $ = function (id) { return document.getElementById(id); };
   const $$ = function (sel, root) { return Array.prototype.slice.call((root || document).querySelectorAll(sel)); };
   const VIZ = window.MPViz || null;
+  let vizBoot = null;
+  let vizSeq = 0;
 
   const LS = {
     get: function (k, d) {
@@ -41,16 +43,17 @@
   if (PAL) PAL.boot();
   if (document.documentElement) document.documentElement.lang = bootLang === 'zh' ? 'zh-CN' : 'en';
 
-  // 频谱插件化：旧版本默认 neon 或没有值的一次性迁移到注册表默认。
+  // 频谱插件化：旧版本默认 neon / cosmos 或没有值的一次性迁移到注册表默认
+  // （当前默认是「太阳系 · 3D 漫游」）。
   (function migrateVizStyle() {
     if (!VIZ) return;
     const saved = LS.get('vizStyle', '');
-    if (!saved || (saved === 'neon' && VIZ.has('cosmos'))) {
-      LS.set('vizStyle', VIZ.defaultId || 'cosmos');
+    if (!saved || saved === 'neon' || saved === 'cosmos') {
+      LS.set('vizStyle', VIZ.defaultId || 'solar');
     }
   })();
 
-  const SAVED_VIZ = LS.get('vizStyle', 'cosmos');
+  const SAVED_VIZ = LS.get('vizStyle', 'solar');
 
   const S = {
     lang: bootLang,
@@ -99,7 +102,7 @@
     ktv: LS.get('ktv', false),
     eq: LS.get('eq', { low: 0, mid: 0, high: 0 }),
     space: LS.get('space', 'off'),
-    vizStyle: (VIZ && VIZ.has(SAVED_VIZ)) ? SAVED_VIZ : (VIZ ? VIZ.defaultId : 'cosmos'),
+    vizStyle: (VIZ && VIZ.has(SAVED_VIZ)) ? SAVED_VIZ : (VIZ ? VIZ.defaultId : 'solar'),
     vizColor: LS.get('vizColor', 'amber'),
     // v2.4.1：音质增强默认值集中由播放引擎提供（见 player.js 的 MPPlay.FX_DEFAULTS）。
     fx: LS.get('fx', null)
@@ -125,17 +128,60 @@
     LS.set('listenCid', S.listenCid);
   }
 
+  /* 硬刷新会让当前文档短暂失去 SW 控制。先让 SW 重新 claim，再拉插件块，
+     否则插件代码会绕过缓存重新下载。 */
+  function ensureVizController() {
+    if (!navigator.serviceWorker || !navigator.serviceWorker.getRegistration) return Promise.resolve();
+    return navigator.serviceWorker.getRegistration().then(function (reg) {
+      if (!reg || !reg.active || navigator.serviceWorker.controller) return;
+      return new Promise(function (resolve) {
+        let done = false;
+        const finish = function () {
+          if (done) return;
+          done = true;
+          resolve();
+        };
+        navigator.serviceWorker.addEventListener('controllerchange', finish, { once: true });
+        reg.active.postMessage({ type: 'mplay-claim' });
+        setTimeout(finish, 800);
+      });
+    }).catch(function () { /* SW 不可用不影响播放 */ });
+  }
+
+  /* 启动只拉当前选中的插件块；其余 27 个等切换时再按版本 URL 拉取。 */
+  function bootViz() {
+    const wanted = S.vizStyle;
+    const ready = ensureVizController().then(function () {
+      return (VIZ && VIZ.ensure) ? VIZ.ensure(wanted) : null;
+    });
+    vizBoot = ready.catch(function () { return null; }).then(function () {
+      player.setupViz($('viz'), $('mini-viz'), wanted);
+      player.setVizColor(S.vizColor);
+      return wanted;
+    });
+    return vizBoot;
+  }
+
   function refreshVizSelects() {
     if (!VIZ) return;
     const opts = { translate: T, lang: I18N.getLang() };
     VIZ.fillSelect($('in-viz'), S.vizStyle, opts);
     if ($('fx-viz')) VIZ.fillSelect($('fx-viz'), S.vizStyle, opts);
+    updateVizIcon();
+  }
+
+  function updateVizIcon() {
+    const img = $('viz-icon');
+    if (!img || !VIZ) return;
+    const cur = VIZ.resolve(S.vizStyle);
+    if (!cur) return;
+    img.src = cur.icon || '';
+    img.alt = cur.label || '';
   }
   refreshVizSelects();
 
   const player = new window.MPPlay.Player($('video'));
-  player.setupViz($('viz'), $('mini-viz'), S.vizStyle);
-  player.setVizColor(S.vizColor);
+  bootViz();
   player.setFx(S.fx);
   // 运行时加载的第三方插件注册后，下拉框立即出现；被卸载的当前插件自动退回默认。
   if (VIZ) {
@@ -143,7 +189,7 @@
       if (!VIZ.has(S.vizStyle)) {
         S.vizStyle = VIZ.defaultId;
         LS.set('vizStyle', S.vizStyle);
-        player.setVizStyle(S.vizStyle);
+        setVizStyle(S.vizStyle);
       }
       refreshVizSelects();
     });
@@ -1699,7 +1745,7 @@
     if (!player.setEQ) return;
     player.setEQ(S.eq);
     player.setSpace(S.space);
-    player.setVizStyle(S.vizStyle);
+    setVizStyle(S.vizStyle);
     player.setVizColor(S.vizColor);
   }
 
@@ -2159,11 +2205,21 @@
   }
   function setVizStyle(style) {
     const wanted = (VIZ && VIZ.has(style)) ? style : (VIZ ? VIZ.defaultId : 'neon');
-    const actual = player.setVizStyle(wanted) || wanted;
-    S.vizStyle = actual;
-    LS.set('vizStyle', actual);
-    if ($('in-viz')) $('in-viz').value = actual;
-    if ($('fx-viz')) $('fx-viz').value = actual;
+    const seq = ++vizSeq;
+    const seed = vizBoot || ensureVizController();
+    const ready = seed.then(function () {
+      return (VIZ && VIZ.ensure) ? VIZ.ensure(wanted) : null;
+    });
+    return ready.catch(function () { return null; }).then(function () {
+      if (seq !== vizSeq) return null;
+      const actual = player.setVizStyle(wanted) || wanted;
+      S.vizStyle = actual;
+      LS.set('vizStyle', actual);
+      if ($('in-viz')) $('in-viz').value = actual;
+      if ($('fx-viz')) $('fx-viz').value = actual;
+      updateVizIcon();
+      return actual;
+    });
   }
   function setVizColor(color) {
     S.vizColor = color || 'amber';

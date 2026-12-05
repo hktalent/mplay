@@ -521,6 +521,37 @@ func tokenFrom(r *http.Request) string {
 	return ""
 }
 
+// vizVersionedName 把 /viz-embed/<ver>/... 和 /solar-system/<ver>/...
+// 映射到构建时生成的压缩目录 web/viz-dist/...。版本号是内容哈希，客户端可永久缓存。
+func (s *Server) vizVersionedName(urlPath string) (string, bool) {
+	for _, prefix := range []string{"/viz-embed/", "/solar-system/", "/viz-plugin/"} {
+		rest := strings.TrimPrefix(urlPath, prefix)
+		if rest == urlPath {
+			continue
+		}
+		seg, tail, ok := strings.Cut(rest, "/")
+		if !ok || tail == "" || len(seg) < 3 || seg[0] != 'v' {
+			continue
+		}
+		valid := true
+		for _, c := range seg[1:] {
+			if !(c >= 'a' && c <= 'z') && !(c >= 'A' && c <= 'Z') &&
+				!(c >= '0' && c <= '9') && c != '.' && c != '_' && c != '-' {
+				valid = false
+				break
+			}
+		}
+		if !valid {
+			continue
+		}
+		if prefix == "/viz-plugin/" {
+			return "viz-dist/plugins/" + tail, true
+		}
+		return "viz-dist/" + strings.TrimPrefix(prefix, "/") + tail, true
+	}
+	return "", false
+}
+
 // handleStatic 服务 go:embed 进来的 web 目录。
 func (s *Server) handleStatic(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
@@ -528,6 +559,10 @@ func (s *Server) handleStatic(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	name := strings.TrimPrefix(path.Clean(r.URL.Path), "/")
+	versioned := false
+	if distName, ok := s.vizVersionedName(r.URL.Path); ok {
+		name, versioned = distName, true
+	}
 	if name == "" || name == "." {
 		name = "index.html"
 	}
@@ -563,7 +598,10 @@ func (s *Server) handleStatic(w http.ResponseWriter, r *http.Request) {
 		ctype = "application/octet-stream"
 	}
 	w.Header().Set("Content-Type", ctype)
-	if name == "index.html" {
+	if versioned {
+		// 版本号来自插件内容哈希；同一 URL 永不变化，强制刷新也直接命中本地缓存。
+		w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+	} else if name == "index.html" {
 		w.Header().Set("Cache-Control", "no-store")
 	} else if r.URL.Query().Get("v") != "" {
 		// index.html 里所有静态资源都带 ?v=<构建号>，旧版本不会复用新文件名。

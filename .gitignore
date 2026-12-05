@@ -20,3 +20,6 @@
 /packaging/harmony/**/build/
 /packaging/harmony/**/.hvigor/
 /packaging/harmony/local.properties
+
+# 频谱嵌入页的压缩产物（scripts/bundle-web.sh 生成）
+/web/viz-dist/

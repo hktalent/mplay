@@ -17,7 +17,7 @@
       return global.MPVizEmbed.create(el, {
         type: 'mp-ocean',
         title: '海洋 · 频谱箱浪',
-        src: '/viz-embed/ocean/index.html?embed=1&v=1'
+        src: '/viz-embed/' + global.MPViz.pluginVersion('ocean') + '/ocean/index.html?embed=1'
       });
     }
   });

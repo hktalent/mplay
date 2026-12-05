@@ -16,8 +16,13 @@
   'use strict';
 
   const API_VERSION = 1;
+  const BUILD = String(global.MPVIZ_BUILD || 'dev');
+  const PLUGIN_VERSIONS = global.MPVIZ_PLUGIN_VERSIONS || Object.create(null);
+  const PLUGIN_CHUNKS = global.MPVIZ_PLUGIN_CHUNKS || Object.create(null);
+  const MANIFEST = Array.isArray(global.MPVIZ_MANIFEST) ? global.MPVIZ_MANIFEST : [];
   const CUSTOM_GROUP = '自定义插件';
   const plugins = Object.create(null);
+  const chunkLoading = Object.create(null);
   const listeners = [];
   let defaultId = '';
 
@@ -46,6 +51,7 @@
       description: String(def.description || ''),
       author: String(def.author || ''),
       version: String(def.version || ''),
+      icon: String(def.icon || ('/viz/icons/' + id + '.webp')),
       source: def.source === 'builtin' ? 'builtin' : 'plugin',
       create: def.create
     };
@@ -54,6 +60,34 @@
   function compare(a, b) {
     return (a.groupOrder - b.groupOrder) || (a.order - b.order) || a.label.localeCompare(b.label);
   }
+
+  /* 构建清单只带元数据：启动时下拉框、图标、分组即可用，插件代码等真正
+     选中时才从 /viz-plugin/<内容哈希>/ 拉取，避免 28 个插件一次性下载。 */
+  MANIFEST.forEach(function (m) {
+    if (!m || !m.id) return;
+    const id = String(m.id);
+    plugins[id] = {
+      id: id,
+      label: String(m.label || id),
+      labelEn: String(m.labelEn || ''),
+      group: String(m.group || CUSTOM_GROUP),
+      groupEn: String(m.groupEn || ''),
+      groupOrder: Number(m.groupOrder) || 900,
+      order: Number(m.order) || 1000,
+      stageClass: String(m.stageClass || ''),
+      description: String(m.description || ''),
+      author: String(m.author || ''),
+      version: String(m.version || ''),
+      icon: String(m.icon || ('/viz/icons/' + id + '.webp')),
+      source: m.source === 'builtin' ? 'builtin' : 'plugin',
+      chunk: String(m.chunk || ''),
+      lazy: true,
+      create: null
+    };
+    if (m.default && !defaultId) defaultId = id;
+  });
+  defaultId = String(global.MPVIZ_DEFAULT || defaultId || 'solar');
+  if (!plugins[defaultId]) defaultId = Object.keys(plugins)[0] || '';
 
   function list() {
     return Object.keys(plugins).map(function (k) { return plugins[k]; }).sort(compare);
@@ -71,6 +105,33 @@
     try {
       global.document.dispatchEvent(new CustomEvent('mpviz:' + type, { detail: detail }));
     } catch (e) { /* 老浏览器 / 无 DOM */ }
+  }
+
+  /* 按需加载一个插件所在的代码块。同一个块被多个插件共用时只插一次 script。 */
+  function ensure(id) {
+    const p = get(id);
+    if (!p) return Promise.resolve(null);
+    if (typeof p.create === 'function') return Promise.resolve(p);
+    const url = p.chunk ? String(PLUGIN_CHUNKS[p.chunk] || '') : '';
+    if (!url || !global.document) return Promise.resolve(null);
+    if (!chunkLoading[url]) {
+      chunkLoading[url] = new Promise(function (resolve, reject) {
+        const s = global.document.createElement('script');
+        s.src = url;
+        s.async = true;
+        s.onload = function () {
+          const loaded = get(id);
+          if (loaded && typeof loaded.create === 'function') resolve(loaded);
+          else reject(new Error('[MPViz] 插件块未注册 ' + id));
+        };
+        s.onerror = function () {
+          delete chunkLoading[url];
+          reject(new Error('[MPViz] 插件块加载失败 ' + url));
+        };
+        global.document.head.appendChild(s);
+      });
+    }
+    return chunkLoading[url];
   }
 
   function register(def) {
@@ -157,6 +218,7 @@
     apiVersion: API_VERSION,
     customGroup: CUSTOM_GROUP,
     register: register,
+    ensure: ensure,
     unregister: unregister,
     setDefault: setDefault,
     list: list,
@@ -165,6 +227,8 @@
     has: has,
     resolve: resolve,
     label: label,
+    icon: function (id) { const p = get(id); return p ? p.icon : ''; },
+    pluginVersion: function (id) { return String(PLUGIN_VERSIONS[id] || BUILD); },
     optionsHtml: optionsHtml,
     fillSelect: fillSelect,
     onChange: onChange,
@@ -173,6 +237,10 @@
   Object.defineProperty(MPViz, 'defaultId', {
     enumerable: true,
     get: function () { return defaultId; }
+  });
+  Object.defineProperty(MPViz, 'build', {
+    enumerable: true,
+    get: function () { return BUILD; }
   });
   Object.defineProperty(MPViz, 'version', {
     enumerable: true,

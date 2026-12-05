@@ -17,7 +17,7 @@
       return global.MPVizEmbed.create(el, {
         type: 'mp-water',
         title: '水面 · 音频涟漪',
-        src: '/viz-embed/water/index.html?embed=1&v=1'
+        src: '/viz-embed/' + global.MPViz.pluginVersion('water') + '/water/index.html?embed=1'
       });
     }
   });

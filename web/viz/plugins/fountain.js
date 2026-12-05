@@ -17,7 +17,7 @@
       return global.MPVizEmbed.create(el, {
         type: 'mp-fountain',
         title: '5D 粒子喷泉',
-        src: '/viz-embed/fountain/index.html?embed=1&v=1'
+        src: '/viz-embed/' + global.MPViz.pluginVersion('fountain') + '/fountain/index.html?embed=1'
       });
     }
   });

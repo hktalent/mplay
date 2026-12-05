@@ -1,11 +1,12 @@
 /* mplay · 太阳系 3D 漫游频谱插件（iframe 版）
- * 整合 solar-system-delta-three 的 Canvas 太阳系引擎，改成慢速、无 UI、可拖拽。
+ * 整合 solar-system-delta-three 的 Canvas 太阳系引擎，改成无 UI、全速、可拖拽。
  * 独立 iframe 是为了让原引擎的相机拖拽/缩放/点击不与播放器事件冲突。 */
 (function (global) {
   'use strict';
   if (!global.MPViz) return;
 
-  const SRC = '/solar-system/index.html?embed=1&speed=0.28&v=1';
+  const VER = global.MPViz.pluginVersion ? global.MPViz.pluginVersion('solar') : 'dev';
+  const SRC = '/solar-system/' + VER + '/index.html?embed=1&speed=4';
 
   function Solar(el, n) {
     this.el = el;
@@ -27,7 +28,7 @@
     const self = this;
     frame.addEventListener('load', function () {
       self.ready = true;
-      self._post({ playing: self.playing && self.visible, speed: 0.28 });
+      self._post({ playing: self.playing && self.visible, speed: 4 });
     });
     el.appendChild(frame);
     this.frame = frame;
@@ -83,15 +84,18 @@
 
   global.MPViz.register({
     id: 'solar',
-    label: '太阳系 · 3D 漫游（慢速）',
-    labelEn: 'Solar System · Slow 3D',
+    label: '太阳系 · 3D 漫游',
+    labelEn: 'Solar System · 3D',
     group: '宇宙',
     groupEn: 'Cosmos',
     groupOrder: 10,
     order: 20,
     stageClass: 'viz-solar-on',
     source: 'builtin',
-    description: '可拖拽、可滚轮缩放的慢速太阳系；音乐播放时行星运行，暂停时冻结',
+    description: '可拖拽、可滚轮缩放的太阳系，默认最高速度；音乐播放时行星运行，暂停时冻结',
     create: function (el, n) { return new Solar(el, n); }
   });
+
+  // 默认频谱：太阳系 3D 漫游。
+  global.MPViz.setDefault('solar');
 })(window);

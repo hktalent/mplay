@@ -17,7 +17,7 @@
       return global.MPVizEmbed.create(el, {
         type: 'mp-galaxy',
         title: '星系漫游 · 太阳系全速',
-        src: '/viz-embed/galaxy/index.html?embed=1&speed=5&v=1'
+        src: '/viz-embed/' + global.MPViz.pluginVersion('galaxy') + '/galaxy/index.html?embed=1&speed=5'
       });
     }
   });

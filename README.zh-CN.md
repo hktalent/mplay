@@ -5,7 +5,7 @@
 [![ci](https://github.com/hktalent/mplay/actions/workflows/ci.yml/badge.svg)](https://github.com/hktalent/mplay/actions/workflows/ci.yml)
 [![release](https://github.com/hktalent/mplay/actions/workflows/release.yml/badge.svg)](https://github.com/hktalent/mplay/actions/workflows/release.yml)
 [![license](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-<img width="800" src="https://github.com/user-attachments/assets/df8b8341-875b-4e41-a3e8-9f85d0b1d979" />
+<img width="800" src="demo.jpg" alt="mplay 演示">
 
 认识 mplay —— 你的自托管媒体库，人在哪儿都能听。
 
@@ -28,6 +28,54 @@ mplay 是用 Go 写的本地优先音视频播放器 + 媒体服务器：扫描�
 9. **电视、音箱、车机直接放** — DLNA/UPnP：SSDP 发现与上线通知、`ContentDirectory` 浏览「全部/收藏/列表」、`AVTransport` 控制，`<res>` 直指 `/media/{id}`，BubbleUPnP、VLC 免装 App。监听回环地址时故意不广播，避免「能发现、播不了」。
 10. **第三方客户端能用** — OpenSubsonic 读写：`getArtists/getAlbum/getAlbumList2/search3/stream/getCoverArt/scrobble` 与 `star/setRating/播放列表/播放队列`，全部按调用账号隔离；支持 `t`+`s` 令牌认证（账号面板设一把 Subsonic 专用密码，AES-256-GCM 存盘）。
 11. **界面与声音** — 固定头尾、三套皮肤（琥珀夜/深海/晨雾白）、表头吸顶、播放页面包屑、390px 移动端布局（曲库列表独立滚动）；WebAudio DSP 链：三段 EQ、过采样激励、多段压缩、噪声门、立体声扩展、空间混响、LUFS 归一、限幅；13 种频谱样式，迷你条也有小频谱。
+
+## 频谱插件
+
+每个频谱效果都是独立插件，共 28 个。每个插件单独压缩成带内容哈希的代码块，只有被选中时才下载，并按版本号永久缓存；五个重型引擎（5D 喷泉、太阳系、流体、水面、海洋）另外运行在版本化 iframe 中。设置页会显示由该插件舞台截图生成的图标。
+
+五个整合引擎：
+
+| 插件 | 效果 |
+| --- | --- |
+| 5D 粒子喷泉 | 频谱能量驱动的粒子水柱 |
+| 太阳系 3D 漫游 | 全速、可拖拽，默认频谱 |
+| 流体 | 音频触发的随机流体爆发 |
+| 水面 | 音频触发的随机大涟漪 |
+| 海洋 | 频谱驱动的彩色箱子跳动 |
+
+<details>
+<summary>全部 28 个插件图标</summary>
+
+<img src="web/viz/icons/cosmos.webp" width="96" height="96" alt="cosmos">
+<img src="web/viz/icons/solar.webp" width="96" height="96" alt="solar">
+<img src="web/viz/icons/fountain.webp" width="96" height="96" alt="fountain">
+<img src="web/viz/icons/galaxy.webp" width="96" height="96" alt="galaxy">
+<img src="web/viz/icons/fluid.webp" width="96" height="96" alt="fluid">
+<img src="web/viz/icons/water.webp" width="96" height="96" alt="water">
+<img src="web/viz/icons/ocean.webp" width="96" height="96" alt="ocean">
+<img src="web/viz/icons/wspark.webp" width="96" height="96" alt="wspark">
+<img src="web/viz/icons/wwater.webp" width="96" height="96" alt="wwater">
+<img src="web/viz/icons/worb.webp" width="96" height="96" alt="worb">
+<img src="web/viz/icons/wfog.webp" width="96" height="96" alt="wfog">
+<img src="web/viz/icons/wbloomsel.webp" width="96" height="96" alt="wbloomsel">
+<img src="web/viz/icons/wbloom.webp" width="96" height="96" alt="wbloom">
+<img src="web/viz/icons/wlinks.webp" width="96" height="96" alt="wlinks">
+<img src="web/viz/icons/neon.webp" width="96" height="96" alt="neon">
+<img src="web/viz/icons/scope.webp" width="96" height="96" alt="scope">
+<img src="web/viz/icons/led.webp" width="96" height="96" alt="led">
+<img src="web/viz/icons/waterfall.webp" width="96" height="96" alt="waterfall">
+<img src="web/viz/icons/radar.webp" width="96" height="96" alt="radar">
+<img src="web/viz/icons/vu.webp" width="96" height="96" alt="vu">
+<img src="web/viz/icons/lissajous.webp" width="96" height="96" alt="lissajous">
+<img src="web/viz/icons/ripples.webp" width="96" height="96" alt="ripples">
+<img src="web/viz/icons/speaker.webp" width="96" height="96" alt="speaker">
+<img src="web/viz/icons/sand.webp" width="96" height="96" alt="sand">
+<img src="web/viz/icons/bars.webp" width="96" height="96" alt="bars">
+<img src="web/viz/icons/mirror.webp" width="96" height="96" alt="mirror">
+<img src="web/viz/icons/dots.webp" width="96" height="96" alt="dots">
+<img src="web/viz/icons/bands3.webp" width="96" height="96" alt="bands3">
+
+</details>
 
 ## 快速开始
 

@@ -17,7 +17,7 @@
       return global.MPVizEmbed.create(el, {
         type: 'mp-fluid',
         title: '流体 · 音频爆发',
-        src: '/viz-embed/fluid/index.html?embed=1&v=1'
+        src: '/viz-embed/' + global.MPViz.pluginVersion('fluid') + '/fluid/index.html?embed=1'
       });
     }
   });

@@ -2,7 +2,10 @@
    - 只缓存应用壳（/、带版本号的 JS/CSS、图标），不缓存 API 和音频流。
    - 每次发版同步更新 CACHE 名；activate 会删掉旧缓存。
 */
-const CACHE = 'mplay-shell-v11';
+const CACHE = 'mplay-shell-v16';
+// 频谱引擎单独一个缓存：应用壳升级不会清掉它；插件版本号变化时 URL 变化，
+// 新版本重新下载，旧版本留在缓存里也不会被用到。
+const VIZ_CACHE = 'mplay-viz-v1';
 
 function assetUrls(html) {
   const out = new Set();
@@ -38,9 +41,19 @@ self.addEventListener('install', (event) => {
 self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches.keys()
-      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k))))
+      .then((keys) => Promise.all(
+        keys.filter((k) => k !== CACHE && k !== VIZ_CACHE).map((k) => caches.delete(k))
+      ))
       .then(() => self.clients.claim())
   );
+});
+
+self.addEventListener('message', (event) => {
+  // 强制刷新会暂时让当前文档脱离 SW 控制；页面加载后主动要求重新接管，
+  // 这样随后按需拉取的频谱插件块仍然走本地缓存，不会重新下载。
+  if (event.data && event.data.type === 'mplay-claim') {
+    self.clients.claim();
+  }
 });
 
 async function put(request, response) {
@@ -49,14 +62,34 @@ async function put(request, response) {
   await cache.put(request, response.clone());
 }
 
+function isVizAsset(url) {
+  return url.pathname.startsWith('/viz-embed/') || url.pathname.startsWith('/solar-system/') ||
+    url.pathname.startsWith('/viz-plugin/');
+}
+
+async function cacheFirst(req, cacheName) {
+  const cache = await caches.open(cacheName);
+  const hit = await cache.match(req);
+  if (hit) return hit;
+  const res = await fetch(req);
+  if (res && res.ok) await cache.put(req, res.clone());
+  return res;
+}
+
 self.addEventListener('fetch', (event) => {
   const req = event.request;
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
 
-  // 子页面（例如 /solar-system/index.html 的 iframe）不能被应用壳劫持，
-  // 否则 iframe 里会套出第二个 mplay。它们走网络，失败再回缓存。
+  // 频谱引擎（含 iframe 子页面）缓存优先：URL 里带插件内容哈希，
+  // 即使浏览器强制刷新也直接返回本地缓存；只有版本号变化才会请求新 URL。
+  if (isVizAsset(url)) {
+    event.respondWith(cacheFirst(req, VIZ_CACHE));
+    return;
+  }
+
+  // 其他子页面不能被应用壳劫持，否则 iframe 里会套出第二个 mplay。
   if (req.mode === 'navigate' && (url.pathname !== '/' || req.destination === 'iframe')) {
     event.respondWith((async () => {
       try {
@@ -96,7 +129,7 @@ self.addEventListener('fetch', (event) => {
   }
 
   // 静态资源：缓存优先；未命中再请求并写入。
-  if (/\.(?:js|css|png|svg|woff2?)$/i.test(url.pathname)) {
+  if (/\.(?:js|css|png|jpe?g|webp|svg|woff2?)$/i.test(url.pathname)) {
     event.respondWith((async () => {
       const cache = await caches.open(CACHE);
       const hit = await cache.match(req);

@@ -1,4 +1,4 @@
-/* mplay · 宇宙星海频谱插件（默认）
+/* mplay · 宇宙星海频谱插件
  * 渲染器本体在 web/cosmos.js；这里只把宇宙场景注册成标准频谱插件。 */
 (function (global) {
   'use strict';
@@ -6,7 +6,7 @@
 
   global.MPViz.register({
     id: 'cosmos',
-    label: '宇宙星海（默认）· 太阳系到拉尼亚凯亚',
+    label: '宇宙星海 · 太阳系到拉尼亚凯亚',
     labelEn: 'Cosmic Ocean · Solar System to Laniakea',
     group: '宇宙',
     groupEn: 'Cosmos',
@@ -20,5 +20,4 @@
       return new global.MPCosmos.Cosmos(el, n);
     }
   });
-  global.MPViz.setDefault('cosmos');
 })(window);

@@ -3479,6 +3479,13 @@ body[data-song-view="list"] #search-results .cards-grid .track-row:hover .track-
   display: block; width: 100%; height: 100%;
   border: 0; background: #000;
 }
+/* 频谱插件选择：左侧显示该插件舞台截图生成的图标 */
+.viz-pick { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.viz-pick .select { flex: 1 1 auto; min-width: 0; }
+.viz-icon {
+  flex: 0 0 auto; width: 44px; height: 44px; border-radius: 10px;
+  object-fit: cover; background: #05070b; border: 1px solid var(--line);
+}
 
 @media (max-width: 520px) {
   .stage.cover-mini .art-inner img,
