@@ -3231,3 +3231,172 @@ body[data-song-view="list"] #search-results .cards-grid .track-row:hover .track-
   .mini-seek::-moz-range-thumb { width: 16px; height: 16px; }
   .mini-time { grid-area: time; justify-self: end; }
 }
+
+/* ── v3.5.3 手机播放页：一屏放下封面、歌词和全部控制 ─────────
+   之前手机沿用桌面舞台的 4/3 比例，再加上顶栏搜索/导航两行与路径栏，
+   430×800 下舞台就有 406px，进度条与控制被推到首屏之外。
+   这里改成竞品常见的「正在播放」全屏布局：
+   · 播放页隐藏站内顶栏（搜索/导航），只留一行返回 + 歌名；
+   · 封面缩成左侧小图，歌名/歌手在右，频谱退成背景；
+   · 歌词占据中间剩余高度，控制条固定在底部，不随页面滚动。 */
+@media (max-width: 860px) {
+  body.view-player header.topbar { display: none !important; }
+  body.view-player main {
+    height: 100dvh;
+    max-width: none;
+    padding: calc(env(safe-area-inset-top, 0px) + 6px) max(10px, env(safe-area-inset-right, 0px))
+             calc(env(safe-area-inset-bottom, 0px) + 8px) max(10px, env(safe-area-inset-left, 0px));
+  }
+  body.view-player #view-player { height: 100%; overflow: hidden; }
+  body.view-player #view-player > .player {
+    flex: 1 1 auto; min-height: 0;
+    display: flex; flex-direction: column;
+    align-items: stretch; gap: 8px;
+    grid-template-columns: none; grid-template-rows: none;
+  }
+
+  /* 顶行：返回箭头 + 居中歌名，替代原来的面包屑卡片 */
+  body.view-player .player-path {
+    order: 0; flex: 0 0 40px;
+    display: flex; flex-wrap: nowrap; align-items: center; gap: 4px;
+    margin: 0; padding: 0 2px;
+    background: none; border: 0; border-radius: 0;
+  }
+  body.view-player .player-path .path-link,
+  body.view-player .player-path .path-sep { display: none !important; }
+  body.view-player .player-path .path-now {
+    order: 2; flex: 1 1 auto; max-width: none; min-width: 0;
+    padding: 0 4px; text-align: center;
+    font-size: 0; font-weight: 600;
+  }
+  body.view-player .player-path .path-now::before {
+    content: "正在播放"; font-size: 14px; letter-spacing: .02em;
+  }
+  body.view-player .player-path .path-back {
+    order: 1; flex: 0 0 auto; margin: 0;
+    width: 38px; height: 38px; padding: 0;
+    display: grid; place-items: center;
+    border: 0; border-radius: 50%;
+    background: transparent; color: var(--text);
+    font-size: 0;
+  }
+  body.view-player .player-path .path-back::before {
+    content: "‹"; font-size: 30px; line-height: 1;
+    transform: translateY(-2px);
+  }
+  body.view-player .player-path .path-back:hover { background: rgba(var(--ink-rgb), .08); }
+
+  /* 舞台：不再按宽度撑高，改成左侧封面 + 右侧曲名的小卡。
+     display:contents 让舞台和控制条跨出 .stage-wrap，和歌词一起排序：
+     小封面 → 歌词 → 底部控制。 */
+  body.view-player .stage-wrap { display: contents; }
+  body.view-player .stage { order: 0; width: 100%; flex: 0 0 auto; }
+  body.view-player .stage,
+  body.view-player .stage.is-audio {
+    height: clamp(150px, 24vh, 210px);
+    min-height: 0; aspect-ratio: auto;
+    border-radius: 16px;
+  }
+  body.view-player .stage.is-video {
+    height: clamp(180px, 28vh, 250px); aspect-ratio: auto;
+  }
+  body.view-player .art { padding: 0; justify-content: center; }
+  body.view-player .art-inner {
+    inset: auto; top: 50%; left: 14px;
+    width: clamp(102px, 29vw, 146px); height: clamp(102px, 29vw, 146px);
+    aspect-ratio: 1;
+    transform: translateY(-50%);
+    display: grid; place-items: center;
+  }
+  body.view-player .art-inner img {
+    width: 100%; height: 100%;
+    max-width: none; max-height: none;
+    border-radius: 14px;
+  }
+  body.view-player .art-letter { font-size: clamp(42px, 12vw, 58px); }
+  body.view-player .art-caption {
+    position: absolute; top: 50%; right: 14px; bottom: auto;
+    left: calc(clamp(102px, 29vw, 146px) + 28px);
+    max-width: none; transform: translateY(-50%);
+  }
+  body.view-player .art-title {
+    font-size: 17px; line-height: 1.28;
+    -webkit-line-clamp: 2;
+  }
+  body.view-player .art-artist {
+    margin-top: 3px; font-size: 12px; line-height: 1.35;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  body.view-player .art-chips,
+  body.view-player .stage-badges { display: none !important; }
+  /* 右下角三个全局悬浮键在播放页会压住歌词，进播放页就先退场 */
+  body.view-player .mp-acct-fab,
+  body.view-player .mp-ops-fab,
+  body.view-player .mp-sm-fab { display: none !important; }
+
+  /* 歌词：吃掉中间剩余高度，头部工具和底部按钮收起，只保留歌词本体 */
+  body.view-player .lyric-side {
+    order: 1; flex: 1 1 auto;
+    min-height: 68px; max-height: none;
+    margin: 0; border-radius: 14px;
+  }
+  body.view-player .lyric-head,
+  body.view-player .lyric-foot { display: none !important; }
+  body.view-player .lyrics { min-height: 0; padding: 8px 12px; }
+
+  /* 控制条：歌词一行 + 单行进度 + 一排按钮，固定在底部 */
+  body.view-player .player-bar {
+    order: 2; flex: 0 0 auto;
+    display: flex; flex-direction: column; gap: 6px;
+    padding: 8px 12px;
+    border-radius: 16px;
+  }
+  body.view-player .now-lyric {
+    min-height: 19px; margin: 0; gap: 6px;
+  }
+  body.view-player .nl-text { font-size: 13.5px; font-weight: 500; line-height: 1.3; }
+  body.view-player .nl-trans { font-size: 11.5px; }
+  body.view-player .nl-mark { font-size: 10px; }
+
+  body.view-player .seek-row {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-areas: "cur seek dur";
+    gap: 8px; align-items: center;
+  }
+  body.view-player .seek-times { display: contents; }
+  body.view-player #t-cur {
+    grid-area: cur; justify-self: end;
+    min-width: 0; font-size: 10.5px;
+  }
+  body.view-player #t-dur {
+    grid-area: dur; justify-self: start;
+    min-width: 0; font-size: 10.5px;
+  }
+  body.view-player #t-dur::before { content: none; }
+  body.view-player .seek-wrap { grid-area: seek; min-height: 32px; }
+  body.view-player .seek::-webkit-slider-thumb { width: 18px; height: 18px; }
+  body.view-player .seek::-moz-range-thumb { width: 18px; height: 18px; }
+  body.view-player .vol-inline { display: none !important; }
+
+  body.view-player .btns {
+    margin-top: 0; gap: 1px;
+    flex-wrap: nowrap; justify-content: space-between;
+  }
+  body.view-player .btns .ico {
+    width: clamp(30px, 8.6vw, 36px);
+    height: clamp(30px, 8.6vw, 36px);
+    flex: 0 0 auto;
+  }
+  body.view-player .btns .ico.play {
+    width: clamp(42px, 11.5vw, 48px);
+    height: clamp(42px, 11.5vw, 48px);
+  }
+  /* 手机首屏只留最常用的一排：上一首/快退/播放/快进/下一首/循环/收藏/更多 */
+  body.view-player #btn-tracklists,
+  body.view-player #btn-eq,
+  body.view-player #rate,
+  body.view-player #btn-full,
+  body.view-player #btn-chat,
+  body.view-player .btn-gap { display: none !important; }
+}

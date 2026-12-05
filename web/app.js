@@ -703,6 +703,7 @@
     if (VIEWS.indexOf(view) < 0) view = 'library';
     S.view = view;
     document.body.classList.toggle('view-discover', view === 'discover');
+    document.body.classList.toggle('view-player', view === 'player');
     if (view !== 'library') toggleLibActions(false);
     if (view === 'library' && S.pendingLibActions) {
       S.pendingLibActions = false;
