@@ -1829,6 +1829,9 @@
       classList(this._stageClass).forEach(function (c) { stage.classList.remove(c); });
       const nextClass = plugin ? plugin.stageClass : '';
       classList(nextClass).forEach(function (c) { stage.classList.add(c); });
+      // 外部引擎整屏铺满，封面默认缩到右下角，否则会正好挡住太阳系中心、
+      // 流体爆发点和喷泉主水柱。
+      stage.classList.toggle('cover-mini', nextClass.indexOf('viz-embed-on') >= 0);
       this._stageClass = nextClass;
     }
     return this.pluginId || null;

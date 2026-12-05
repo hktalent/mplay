@@ -358,9 +358,11 @@ func (s *Server) securityHeaders(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
 		h.Set("X-Content-Type-Options", "nosniff")
-		// 太阳系频谱是本地同源 iframe；只对这条子路径放开同源嵌入，
+		// 频谱视觉引擎是本地同源 iframe；只对这两条子路径放开同源嵌入，
 		// 主应用仍然禁止任何页面套框。
-		sameOriginFrame := strings.HasPrefix(r.URL.Path, "/solar-system/")
+		sameOriginFrame := strings.HasPrefix(r.URL.Path, "/solar-system/") ||
+			strings.HasPrefix(r.URL.Path, "/viz-embed/")
+		embedScript := strings.HasPrefix(r.URL.Path, "/viz-embed/")
 		if sameOriginFrame {
 			h.Set("X-Frame-Options", "SAMEORIGIN")
 		} else {
@@ -372,13 +374,18 @@ func (s *Server) securityHeaders(next http.Handler) http.Handler {
 			h.Set("X-Robots-Tag", "noindex, nofollow, noarchive, nosnippet")
 		}
 		h.Set("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=()")
+		scriptSrc := "script-src 'self'"
+		if embedScript {
+			// 5D 喷泉用内联 importmap 指向本地 three 模块；仅该本地嵌入目录放行内联脚本。
+			scriptSrc = "script-src 'self' 'unsafe-inline'"
+		}
 		h.Set("Content-Security-Policy", strings.Join([]string{
 			"default-src 'self'",
 			"img-src 'self' data: blob: https:",
 			"media-src 'self' blob: https:",
 			"connect-src 'self' https:",
 			"style-src 'self' 'unsafe-inline'",
-			"script-src 'self'",
+			scriptSrc,
 			"font-src 'self' data:",
 			"base-uri 'none'",
 			"form-action 'self'",
