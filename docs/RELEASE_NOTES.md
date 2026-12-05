@@ -1,3 +1,12 @@
+## SEO · 公开产品页可索引，私人曲库继续 noindex
+
+- **首页 SEO**：补充更完整的 title/description、canonical、Open Graph、Twitter Card、作者与关键词；新增 `WebSite` + `WebApplication` JSON-LD 结构化数据。
+- **分享封面**：新增 1200×630 的 `web/static/og-cover.png`，用于微信、X、Telegram 等链接预览。
+- **robots.txt**：从原来的全站 `Disallow: /` 改为允许首页，只屏蔽 `/api/`、`/media/`、`/cover/`、`/rest/`、`/dlna/` 和歌词小窗。
+- **sitemap.xml**：新增 `GET /sitemap.xml`，只提交可独立访问的公开入口。
+- **索引头**：不再给首页发 `X-Robots-Tag: noindex`，但接口、媒体和私人页面继续 noindex；曲库数据本身仍在登录/门禁后通过 API 返回，不会被爬虫抓取。
+- **无 JS 兜底**：`<noscript>` 提供应用简介与 GitHub 入口，方便不执行脚本的抓取器和用户理解站点。
+
 ## 夜间热词任务 · 采集官网热词 → 全音源预热 → 合并「大家在搜」
 
 这一版让热门搜索在凌晨自动备好，白天用户输入同样的词直接命中缓存，不再现打音源。

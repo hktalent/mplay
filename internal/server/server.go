@@ -324,6 +324,7 @@ func New(o Options) *Server {
 	s.mux.HandleFunc("GET /api/cache/status", s.handleCacheStatus)
 	s.mux.HandleFunc("POST /api/cache/run", s.handleCacheRun)
 	s.mux.HandleFunc("GET /robots.txt", s.handleRobots)
+	s.mux.HandleFunc("GET /sitemap.xml", s.handleSitemap)
 	s.mux.HandleFunc("/", s.handleStatic)
 
 	go s.precacheWorker()
@@ -359,7 +360,10 @@ func (s *Server) securityHeaders(next http.Handler) http.Handler {
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("X-Frame-Options", "DENY")
 		h.Set("Referrer-Policy", "no-referrer")
-		h.Set("X-Robots-Tag", "noindex, nofollow, noarchive, nosnippet")
+		// 只给接口、媒体和私有页面 noindex；首页是公开产品页，交给 meta/robots 决定索引。
+		if seoPrivatePath(r.URL.Path) {
+			h.Set("X-Robots-Tag", "noindex, nofollow, noarchive, nosnippet")
+		}
 		h.Set("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=()")
 		h.Set("Content-Security-Policy", strings.Join([]string{
 			"default-src 'self'",
@@ -569,11 +573,50 @@ func setSameOriginCORS(w http.ResponseWriter, r *http.Request) {
 	h.Set("Access-Control-Expose-Headers", "Content-Length, Content-Range, Accept-Ranges, Content-Type")
 }
 
-// handleRobots 明确拒绝所有搜索引擎收录：这是私人曲库，不是内容站。
+// seoPrivatePath 标记不能进搜索引擎的路径：接口、媒体、Subsonic/DLNA
+// 和歌词小窗都属于私人数据或工具页，首页外壳则允许索引。
+func seoPrivatePath(p string) bool {
+	return strings.HasPrefix(p, "/api/") ||
+		strings.HasPrefix(p, "/media/") ||
+		strings.HasPrefix(p, "/cover/") ||
+		strings.HasPrefix(p, "/rest/") ||
+		strings.HasPrefix(p, "/dlna/") ||
+		p == "/lyric-window.html"
+}
+
+// handleRobots 允许搜索引擎收录公开产品页，但把私人曲库和接口挡在外面。
+// 曲库内容本身只在登录/门禁后通过 API 返回，爬虫拿不到具体歌曲。
 func (s *Server) handleRobots(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-	w.Header().Set("Cache-Control", "public, max-age=86400")
-	_, _ = io.WriteString(w, "User-agent: *\nDisallow: /\n")
+	// robots 规则可能随收录策略调整，别让 CDN/浏览器缓存一整天。
+	w.Header().Set("Cache-Control", "public, max-age=300, must-revalidate")
+	_, _ = io.WriteString(w, `User-agent: *
+Allow: /
+Disallow: /api/
+Disallow: /media/
+Disallow: /cover/
+Disallow: /rest/
+Disallow: /dlna/
+Disallow: /lyric-window.html
+Sitemap: https://m.51pwn.com/sitemap.xml
+`)
+}
+
+// handleSitemap 只提交可独立访问的公开入口。前端是 hash 路由，
+// 曲库/收藏/播放页不是独立 URL，也不应该出现在站点地图里。
+func (s *Server) handleSitemap(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/xml; charset=utf-8")
+	// 站点地图变化不频繁，但也不该被边缘缓存锁死一整天。
+	w.Header().Set("Cache-Control", "public, max-age=300, must-revalidate")
+	_, _ = io.WriteString(w, `<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+  <url>
+    <loc>https://m.51pwn.com/</loc>
+    <changefreq>daily</changefreq>
+    <priority>1.0</priority>
+  </url>
+</urlset>
+`)
 }
 
 // writeJSON 统一 JSON 输出。
