@@ -41,7 +41,7 @@ type HarvestSource struct {
 const (
 	// 歌曲宝四个榜单全量会超过一千条，这里只做极端情况下的采集上限保护；
 	// 采集结果全部进服务端持久化队列，跑不完下一轮继续。
-	harvestMaxKeywords  = 20000
+	harvestMaxKeywords  = 200000
 	harvestKeywordRunes = 24
 
 	// 歌曲宝榜单分页上限：hot-music 一共 5 页；周榜每页 10 条、共 50 页，

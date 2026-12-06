@@ -34,19 +34,13 @@ const (
 	qqToplistPages    = 4
 	qqToplistPageSize = 30
 
-	// 歌手库共 6800+ 位，只取第一页 80 位作为「歌手名」候选；
-	// 再取前 8 位歌手各 10 首热门歌，补「歌曲名」。
-	qqSingerPages    = 1
+	// 全量采集：歌手库 6800+ 位全部翻页取完，每位歌手取前 10 首热门歌；
+	// 分类页所有分类、每个分类翻到空页，歌单不再限数量。
 	qqSingerPageSize = 80
-	qqSingerMax      = 8
 	qqSingerSongs    = 10
 
-	// 分类页有 10 个分类组、上百个分类；只取前 3 个可用分类，
-	// 每个分类翻 2 页（每页 20 个歌单），再取前 5 个歌单各 30 首歌。
-	qqCategoryMax      = 3
-	qqCategoryPages    = 2
+	// 分类页所有可用分类全取，每个分类翻到空页；每个歌单取前 30 首。
 	qqCategoryPageSize = 20
-	qqPlaylistMax      = 5
 	qqPlaylistSongs    = 30
 	qqRequestInterval  = 120 * time.Millisecond
 	qqHarvestTimeout   = 20 * time.Second
@@ -200,7 +194,7 @@ func (s *Searcher) HarvestQQSingers(ctx context.Context, c *keywordCollector) Ha
 	}
 	var singers []qqSinger
 	var firstErr error
-	for page := 1; page <= qqSingerPages; page++ {
+	for page := 1; page <= harvestListMaxPages; page++ {
 		var data struct {
 			SingerList []struct {
 				Name string `json:"singer_name"`
@@ -217,11 +211,17 @@ func (s *Searcher) HarvestQQSingers(ctx context.Context, c *keywordCollector) Ha
 			}
 			break
 		}
+		if len(data.SingerList) == 0 {
+			break
+		}
 		for _, it := range data.SingerList {
 			c.add(it.Name, id)
-			if len(singers) < qqSingerMax && it.Mid != "" {
+			if it.Mid != "" {
 				singers = append(singers, qqSinger{it.Name, it.Mid})
 			}
+		}
+		if len(data.SingerList) < qqSingerPageSize {
+			break
 		}
 		qqPause(ctx)
 	}
@@ -313,12 +313,6 @@ func (s *Searcher) HarvestQQCategory(ctx context.Context, c *keywordCollector) H
 			if !dup {
 				categories = append(categories, qqCategory{item.ID, item.Name})
 			}
-			if len(categories) >= qqCategoryMax {
-				break
-			}
-		}
-		if len(categories) >= qqCategoryMax {
-			break
 		}
 	}
 	if len(categories) == 0 {
@@ -332,7 +326,7 @@ func (s *Searcher) HarvestQQCategory(ctx context.Context, c *keywordCollector) H
 	var playlists []qqPlaylist
 	var firstErr error
 	for _, cat := range categories {
-		for page := 1; page <= qqCategoryPages; page++ {
+		for page := 1; page <= harvestListMaxPages; page++ {
 			var data struct {
 				Content struct {
 					TotalCnt int `json:"total_cnt"`
@@ -376,17 +370,11 @@ func (s *Searcher) HarvestQQCategory(ctx context.Context, c *keywordCollector) H
 					title = b.DissName
 				}
 				playlists = append(playlists, qqPlaylist{b.Tid, title})
-				if len(playlists) >= qqPlaylistMax {
-					break
-				}
 			}
-			if len(playlists) >= qqPlaylistMax || len(data.Content.Items) < qqCategoryPageSize {
+			if len(data.Content.Items) < qqCategoryPageSize {
 				break
 			}
 			qqPause(ctx)
-		}
-		if len(playlists) >= qqPlaylistMax {
-			break
 		}
 	}
 

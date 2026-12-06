@@ -39,7 +39,7 @@ const (
 	harvestMinute      = 30
 	harvestWorkers     = 3
 	harvestKeywordWait = 250 * time.Millisecond
-	harvestJobTimeout  = 2 * time.Hour
+	harvestJobTimeout  = 6 * time.Hour
 	harvestPerKeyword  = 20 * time.Second
 	harvestCacheFresh  = 72 * time.Hour
 
@@ -347,6 +347,7 @@ func (h *harvestJob) run(trigger string) {
 
 	if h.queue != nil {
 		h.queue.prune(started)
+		h.queue.resetClaims()
 	}
 
 	cands, sources := h.srv.o.Search.HarvestKeywords(ctx, 0)
@@ -444,6 +445,10 @@ func (h *harvestJob) run(trigger string) {
 		}()
 	}
 	wg.Wait()
+	if h.queue != nil {
+		h.queue.resetClaims()
+		h.queue.flush()
+	}
 
 	left := 0
 	if h.queue != nil {

@@ -25,19 +25,14 @@ const (
 	kuwoWebBase = "https://www.kuwo.cn"
 	kuwoSecretL = int64(1<<31 - 1)
 
-	// 三个入口的数量保护：全站榜单/歌手/歌单是万级，夜间任务只取头部，
-	// 保证一轮候选不把搜索缓存和任务时间撑爆；下一轮会重新抓最新的头部。
-	kuwoRankMaxLists     = 16
-	kuwoRankPerList      = 30
-	kuwoRankPages        = 2
-	kuwoSingerListPages  = 2
+	// 全量采集：不再限制榜单数/歌手数/歌单数，翻页直到接口返回的总数或空页。
+	// harvestListMaxPages 只是防接口异常导致死循环的保险丝，远大于实际页数。
+	kuwoRankPerList      = 50 // kbangserver 单页 50 首
 	kuwoSingerListSize   = 30
-	kuwoSingerMax        = 20
-	kuwoSingerSongs      = 15
-	kuwoPlaylistPages    = 2
+	kuwoSingerSongs      = 15 // 每位歌手取前 15 首（全量歌手 × 15）
 	kuwoPlaylistListSize = 10
-	kuwoPlaylistMax      = 10
 	kuwoPlaylistSongs    = 30
+	harvestListMaxPages  = 5000
 )
 
 var kuwoHarvestClient = &http.Client{
@@ -349,47 +344,66 @@ func (s *Searcher) HarvestKuwoRanks(ctx context.Context, c *keywordCollector) Ha
 	if len(ids) == 0 {
 		return HarvestSource{ID: "kuwo-rank", Error: "榜单目录为空"}
 	}
-	if len(ids) > kuwoRankMaxLists {
-		ids = ids[:kuwoRankMaxLists]
-	}
 	var firstErr error
 	for _, id := range ids {
 		if c.len() >= c.max {
 			break
 		}
-		time.Sleep(150 * time.Millisecond)
-		got := 0
-		// kbangserver 是酷我榜单的公开老接口，稳定且不限频；Web API 只用来
-		// 发现榜单目录，歌曲列表优先走这里，避免 api/www 偶发 504。
-		songs, err := kuwoBangSongs(ctx, id, 0, 50)
-		if err != nil {
+		// 每个榜单翻到空页为止；kbangserver 是公开老接口，优先走它。
+		var songs []string
+		kbOK := true
+		for pn := 0; pn/kuwoRankPerList < harvestListMaxPages; pn += kuwoRankPerList {
+			time.Sleep(150 * time.Millisecond)
+			got, err := kuwoBangSongs(ctx, id, pn, kuwoRankPerList)
+			if err != nil {
+				kbOK = false
+				break
+			}
+			if len(got) == 0 {
+				break
+			}
+			songs = append(songs, got...)
+			if len(got) < kuwoRankPerList {
+				break
+			}
+		}
+		if !kbOK {
+			// 退回 Web API，同样翻页到空页。
 			var data struct {
 				Num       string `json:"num"`
 				MusicList []struct {
 					Name string `json:"name"`
 				} `json:"musicList"`
 			}
-			q := url.Values{}
-			q.Set("bangId", id)
-			q.Set("pn", "1")
-			q.Set("rn", "50")
-			if apiErr := k.get(ctx, "/api/www/bang/bang/musicList", q, &data); apiErr != nil {
-				if firstErr == nil {
-					firstErr = apiErr
+			for pn := 1; pn <= harvestListMaxPages; pn++ {
+				q := url.Values{}
+				q.Set("bangId", id)
+				q.Set("pn", strconv.Itoa(pn))
+				q.Set("rn", strconv.Itoa(kuwoRankPerList))
+				if apiErr := k.get(ctx, "/api/www/bang/bang/musicList", q, &data); apiErr != nil {
+					if firstErr == nil {
+						firstErr = apiErr
+					}
+					break
 				}
-				continue
-			}
-			for _, x := range data.MusicList {
-				songs = append(songs, x.Name)
+				if len(data.MusicList) == 0 {
+					break
+				}
+				for _, x := range data.MusicList {
+					songs = append(songs, x.Name)
+				}
+				if len(data.MusicList) < kuwoRankPerList {
+					break
+				}
+				time.Sleep(150 * time.Millisecond)
 			}
 		}
 		for _, song := range songs {
-			if got >= kuwoRankPerList {
+			if c.len() >= c.max {
 				break
 			}
 			if w := cleanHarvestKeyword(song); w != "" {
 				c.add(w, "kuwo-rank")
-				got++
 			}
 		}
 	}
@@ -412,7 +426,7 @@ func (s *Searcher) HarvestKuwoSingers(ctx context.Context, c *keywordCollector) 
 		Name string      `json:"name"`
 	}
 	var firstErr error
-	for page := 1; page <= kuwoSingerListPages; page++ {
+	for page := 1; page <= harvestListMaxPages; page++ {
 		var data struct {
 			Total      json.Number `json:"total"`
 			ArtistList []struct {
@@ -431,12 +445,12 @@ func (s *Searcher) HarvestKuwoSingers(ctx context.Context, c *keywordCollector) 
 			break
 		}
 		artists = append(artists, data.ArtistList...)
+		if len(data.ArtistList) == 0 {
+			break
+		}
 		if total, _ := data.Total.Int64(); total > 0 && int64(page*kuwoSingerListSize) >= total {
 			break
 		}
-	}
-	if len(artists) > kuwoSingerMax {
-		artists = artists[:kuwoSingerMax]
 	}
 	for _, a := range artists {
 		if c.len() >= c.max {
@@ -451,6 +465,7 @@ func (s *Searcher) HarvestKuwoSingers(ctx context.Context, c *keywordCollector) 
 				Name string `json:"name"`
 			} `json:"list"`
 		}
+		time.Sleep(150 * time.Millisecond)
 		q := url.Values{}
 		q.Set("artistid", id)
 		q.Set("pn", "1")
@@ -484,7 +499,7 @@ func (s *Searcher) HarvestKuwoPlaylists(ctx context.Context, c *keywordCollector
 	}
 	var ids []string
 	var firstErr error
-	for page := 1; page <= kuwoPlaylistPages; page++ {
+	for page := 1; page <= harvestListMaxPages; page++ {
 		var data struct {
 			Total json.Number `json:"total"`
 			Data  []struct {
@@ -506,12 +521,12 @@ func (s *Searcher) HarvestKuwoPlaylists(ctx context.Context, c *keywordCollector
 				ids = append(ids, id)
 			}
 		}
+		if len(data.Data) == 0 {
+			break
+		}
 		if total, _ := data.Total.Int64(); total > 0 && int64(page*kuwoPlaylistListSize) >= total {
 			break
 		}
-	}
-	if len(ids) > kuwoPlaylistMax {
-		ids = ids[:kuwoPlaylistMax]
 	}
 	for _, id := range ids {
 		if c.len() >= c.max {
@@ -522,6 +537,7 @@ func (s *Searcher) HarvestKuwoPlaylists(ctx context.Context, c *keywordCollector
 				Name string `json:"name"`
 			} `json:"musicList"`
 		}
+		time.Sleep(150 * time.Millisecond)
 		q := url.Values{}
 		q.Set("pid", id)
 		q.Set("pn", "1")
