@@ -1067,7 +1067,7 @@
     renderSettingsDirs();
     // 每次整页刷新后主动探一次「文件还在不在」：发现打不开的就提示是否清除。
     // 只在第一页做一次，翻页/切筛选不重复跑。
-    if (!more && !S.probedMissing) {
+    if (!more && !S.probedMissing && canProbeMissing()) {
       S.probedMissing = true;
       setTimeout(function () { probeMissing(); }, 350);
     }
@@ -1140,8 +1140,18 @@
      文件被删/挪走/没权限时，条目先在索引里打 missing 标记：
      只隐藏、不删除文件；点「清除」才把它从曲库索引里摘掉。
      文件回来（重新挂载、修好权限）会自动去掉标记，不用手工处理。 */
+  // 探测缺失文件是写接口，游客/未登录时后端会 401；没必要在公开首页制造一条红色请求。
+  function canProbeMissing() {
+    if (S.token) return true;
+    try {
+      const st = window.MPAccount && window.MPAccount.status && window.MPAccount.status();
+      return !!(st && st.user);
+    } catch (e) { return false; }
+  }
+
   async function probeMissing(opts) {
     opts = opts || {};
+    if (!canProbeMissing()) return null;
     let data;
     try {
       data = await api('/api/library/probe', { method: 'POST' });

@@ -37,13 +37,13 @@ type rateSpec struct {
 
 var (
 	staticSpec = rateSpec{name: "static", rate: 20, burst: 120}
-	apiSpec    = rateSpec{name: "api", rate: 4, burst: 80, perIP: 12, global: 96}
+	apiSpec    = rateSpec{name: "api", rate: 4, burst: 80, perIP: 32, global: 192}
 	// 曲库是「整库拖走」的主要目标：单独压到 2 次/秒、桶 40，
 	// 仍够无限滚动连续翻页，但脚本想枚举上千首会明显变慢。
-	librarySpec = rateSpec{name: "library", rate: 2, burst: 40, perIP: 6, global: 48}
+	librarySpec = rateSpec{name: "library", rate: 2, burst: 40, perIP: 24, global: 128}
 	searchSpec  = rateSpec{name: "search", rate: 0.5, burst: 10, perIP: 4, global: 24}
 	authSpec    = rateSpec{name: "auth", rate: 0.2, burst: 6, perIP: 3, global: 12}
-	mediaSpec   = rateSpec{name: "media", rate: 10, burst: 120, perIP: 8, global: 64}
+	mediaSpec   = rateSpec{name: "media", rate: 10, burst: 120, perIP: 40, global: 256}
 )
 
 type tokenBucket struct {
@@ -174,6 +174,9 @@ func specFor(p string) rateSpec {
 	case strings.HasPrefix(p, "/api/search"), strings.HasPrefix(p, "/api/lyrics/search"),
 		strings.HasPrefix(p, "/api/lyrics/candidates"), p == "/api/stats/play":
 		return searchSpec
+	case p == "/api/auth/status":
+		// 首屏只读状态，和登录/注册的暴力破解限流分开，避免正常刷新被 429。
+		return apiSpec
 	case strings.HasPrefix(p, "/api/auth/"):
 		return authSpec
 	case strings.HasPrefix(p, "/media/"), strings.HasPrefix(p, "/cover/"):

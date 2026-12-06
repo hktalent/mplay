@@ -3,7 +3,9 @@ package server
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/subtle"
+	"encoding/base64"
 	"encoding/json"
 	"io"
 	"io/fs"
@@ -356,6 +358,11 @@ func (s *Server) Handler() http.Handler {
 
 func (s *Server) securityHeaders(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Cloudflare 的 JavaScript Detections 会在页面里注入内联脚本；没有 nonce 时
+		// 会被 script-src 'self' 拦下，控制台一路红。按 Cloudflare 文档把 nonce 写进
+		// CSP，Cloudflare 会解析响应头并给注入脚本补上同一个 nonce。
+		nonce := newCSPNonce()
+		r = r.WithContext(context.WithValue(r.Context(), ctxKeyNonce, nonce))
 		h := w.Header()
 		h.Set("X-Content-Type-Options", "nosniff")
 		// 频谱视觉引擎是本地同源 iframe；只对这两条子路径放开同源嵌入，
@@ -375,9 +382,14 @@ func (s *Server) securityHeaders(next http.Handler) http.Handler {
 		}
 		h.Set("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=()")
 		scriptSrc := "script-src 'self'"
+		if nonce != "" {
+			scriptSrc += " 'nonce-" + nonce + "'"
+		}
+		// Cloudflare Web Analytics 注入的 beacon 是外链脚本，按官方 CSP 说明放行。
+		scriptSrc += " https://static.cloudflareinsights.com"
 		if embedScript {
 			// 5D 喷泉用内联 importmap 指向本地 three 模块；仅该本地嵌入目录放行内联脚本。
-			scriptSrc = "script-src 'self' 'unsafe-inline'"
+			scriptSrc += " 'unsafe-inline'"
 		}
 		h.Set("Content-Security-Policy", strings.Join([]string{
 			"default-src 'self'",
@@ -406,11 +418,23 @@ func (s *Server) securityHeaders(next http.Handler) http.Handler {
 	})
 }
 
+// newCSPNonce 生成每次响应的随机 nonce；失败时退回空串（CSP 仍保持 self）。
+func newCSPNonce() string {
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return ""
+	}
+	return base64.RawStdEncoding.EncodeToString(b[:])
+}
+
 // ctxKeyLocal 记录这一轮请求是不是「本机直连」，供各 handler 判断能否
 // 暴露绝对路径、能否调用本机 GUI 动作。
 type ctxKey int
 
-const ctxKeyLocal ctxKey = iota
+const (
+	ctxKeyLocal ctxKey = iota
+	ctxKeyNonce
+)
 
 // isLocal 从 context 取本机直连判定；没有上下文时退回实时判断。
 func isLocal(r *http.Request) bool {
@@ -593,6 +617,9 @@ func (s *Server) handleStatic(w http.ResponseWriter, r *http.Request) {
 		ctype = "image/svg+xml"
 	case ".html":
 		ctype = "text/html; charset=utf-8"
+	}
+	if attr, ok := r.Context().Value(ctxKeyNonce).(string); ok && attr != "" && strings.HasSuffix(name, ".html") {
+		data = bytes.ReplaceAll(data, []byte("__CSP_NONCE__"), []byte(attr))
 	}
 	if ctype == "" {
 		ctype = "application/octet-stream"
