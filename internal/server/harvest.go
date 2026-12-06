@@ -1,6 +1,8 @@
 // harvest.go 是「夜间热词预热」的调度层。
 //
-// 每天本地时间 03:30 左右跑一次：
+// 每天本地时间 03:30 左右跑一次全速批次（3 路并发）；白天 08:00–23:00 期间，
+// 只有连续 20 分钟没有请求、没有播放/下载、整机 CPU 占用低于 25% 时，
+// 才用单线程慢速补一小批（80 个词），一旦有人访问立刻收尾。
 //  1. 调 music.HarvestKeywords 采集酷我、歌曲宝四榜（含分页）与三平台榜单；
 //  2. 跳过 72 小时内已预热过的词，每晚补 420 个新词走完整搜索、过滤、写缓存；
 //  3. 把有结果的关键词合并进「大家在搜」，只保留最近 5 天。
@@ -16,10 +18,14 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"log"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -36,6 +42,19 @@ const (
 	harvestJobTimeout  = 45 * time.Minute
 	harvestPerKeyword  = 20 * time.Second
 	harvestCacheFresh  = 72 * time.Hour
+
+	// 白天空闲补跑（v4.2.0）：只在整机真闲着时单线程跑，避免和前台抢带宽/CPU。
+	harvestDayStartHour    = 8
+	harvestDayEndHour      = 23
+	harvestIdleTick        = 2 * time.Minute
+	harvestIdleQuiet       = 20 * time.Minute
+	harvestIdleStable      = 10 * time.Minute
+	harvestIdleGap         = 45 * time.Minute
+	harvestIdleCPUMax      = 25.0 // ps 汇总的 %cpu（8 核满载是 800）
+	harvestIdleRunLimit    = 80
+	harvestIdleWorkers     = 1
+	harvestIdleKeywordWait = 1500 * time.Millisecond
+	harvestIdleTimeout     = 30 * time.Minute
 )
 
 type harvestRun struct {
@@ -47,6 +66,7 @@ type harvestRun struct {
 	Attempted  int                   `json:"attempted"`
 	WithResult int                   `json:"withResult"`
 	Errors     []string              `json:"errors,omitempty"`
+	Note       string                `json:"note,omitempty"` // 提前收尾等原因
 	Sources    []music.HarvestSource `json:"sources,omitempty"`
 }
 
@@ -59,6 +79,14 @@ type harvestJob struct {
 	running bool
 	pending string
 	last    *harvestRun
+
+	// 白天空闲判定：idleSince 是「连续空闲」的起点，lastIdle 是上一轮
+	// 白天空闲批次的时间，两轮之间至少隔 harvestIdleGap。
+	idleSince time.Time
+	lastIdle  int64
+
+	// idleProbe 仅供测试替换整机空闲判断；nil 时走 systemIdle。
+	idleProbe func() bool
 }
 
 func newHarvestJob(s *Server, dir string) *harvestJob {
@@ -99,18 +127,24 @@ func (h *harvestJob) start() {
 	h.mu.Unlock()
 	now := time.Now()
 	today := time.Date(now.Year(), now.Month(), now.Day(), harvestHour, harvestMinute, 0, 0, now.Location())
-	if last != nil && last.StartedAt < today.Unix() && now.After(today) {
+	// 白天不立刻补跑：交给空闲调度（有人用就先不动），到点仍没人再单线程补。
+	daytime := now.Hour() >= harvestDayStartHour && now.Hour() < harvestDayEndHour
+	if last != nil && last.StartedAt < today.Unix() && now.After(today) && !daytime {
 		go func() {
 			time.Sleep(2 * time.Minute)
 			h.trigger("catchup")
 		}()
 	}
+	ticker := time.NewTicker(harvestIdleTick)
+	defer ticker.Stop()
 	for {
 		next := nextHarvestTime(time.Now())
 		t := time.NewTimer(time.Until(next))
 		select {
 		case <-t.C:
 			h.trigger("schedule")
+		case <-ticker.C:
+			h.tryIdle(time.Now())
 		case <-h.kick:
 			if !t.Stop() {
 				select {
@@ -123,6 +157,101 @@ func (h *harvestJob) start() {
 			}
 		}
 	}
+}
+
+// harvestParams 按触发来源选批量大小与并发：夜里全速，白天空闲只跑单线程小批。
+func harvestParams(trigger string) (limit, workers int, wait, timeout time.Duration) {
+	if trigger == "idle" {
+		return harvestIdleRunLimit, harvestIdleWorkers, harvestIdleKeywordWait, harvestIdleTimeout
+	}
+	return harvestRunLimit, harvestWorkers, harvestKeywordWait, harvestJobTimeout
+}
+
+// tryIdle 由 2 分钟一次的 ticker 调用：白天连续空闲够久就排一轮单线程补跑。
+func (h *harvestJob) tryIdle(now time.Time) {
+	if now.Hour() < harvestDayStartHour || now.Hour() >= harvestDayEndHour {
+		h.idleSince = time.Time{}
+		return
+	}
+	h.mu.Lock()
+	busy := h.running || h.pending != ""
+	lastIdle := h.lastIdle
+	var lastStart int64
+	if h.last != nil {
+		lastStart = h.last.StartedAt
+	}
+	h.mu.Unlock()
+	if busy {
+		h.idleSince = time.Time{}
+		return
+	}
+	// 和上一轮（不管夜里还是白天）至少隔 45 分钟，避免刚跑完又立刻开下一批。
+	if lastStart > 0 && now.Unix()-lastStart < int64(harvestIdleGap/time.Second) {
+		return
+	}
+	if lastIdle > 0 && now.Unix()-lastIdle < int64(harvestIdleGap/time.Second) {
+		return
+	}
+	if !h.idleOK() {
+		h.idleSince = time.Time{}
+		return
+	}
+	if h.idleSince.IsZero() {
+		h.idleSince = now
+		return
+	}
+	if now.Sub(h.idleSince) < harvestIdleStable {
+		return
+	}
+	h.idleSince = time.Time{}
+	if h.trigger("idle") {
+		log.Printf("[mplay] 白天空闲判定通过：开始排一轮单线程热词补跑")
+	}
+}
+
+func (h *harvestJob) idleOK() bool {
+	if h.idleProbe != nil {
+		return h.idleProbe()
+	}
+	return h.systemIdle()
+}
+
+// systemIdle 判断整机是否真的闲着：没有在途请求/播放/下载、20 分钟没收到
+// 请求、整机 CPU 汇总低于阈值。ps 比 top 快得多（top 在负载高时要十几秒）。
+func (h *harvestJob) systemIdle() bool {
+	if h.srv == nil {
+		return false
+	}
+	if h.srv.busyNow() {
+		return false
+	}
+	if h.srv.quietFor() < harvestIdleQuiet {
+		return false
+	}
+	if cpu, ok := cpuTotalPercent(); ok && cpu > harvestIdleCPUMax {
+		return false
+	}
+	return true
+}
+
+// cpuTotalPercent 用 ps 汇总各进程的 %cpu（8 核满载约 800）。
+func cpuTotalPercent() (float64, bool) {
+	out, err := exec.Command("ps", "-A", "-o", "%cpu=").Output()
+	if err != nil {
+		// GNU ps 不认 `%cpu=` 这种写法，退回带表头的格式再解析一遍。
+		out, err = exec.Command("ps", "-A", "-o", "%cpu").Output()
+	}
+	if err != nil {
+		return 0, false
+	}
+	var sum float64
+	for _, f := range strings.Fields(string(out)) {
+		v, err := strconv.ParseFloat(f, 64)
+		if err == nil {
+			sum += v
+		}
+	}
+	return sum, true
 }
 
 func nextHarvestTime(now time.Time) time.Time {
@@ -177,9 +306,22 @@ func (h *harvestJob) run(trigger string) {
 
 	started := time.Now()
 	r := &harvestRun{Trigger: trigger, StartedAt: started.Unix()}
-	log.Printf("[mplay] 夜间热词任务开始（%s）", trigger)
+	// 白天补跑（包括重启后的 catchup）一律按空闲批次处理：单线程、少量、慢间隔。
+	mode := trigger
+	if trigger == "catchup" && started.Hour() >= harvestDayStartHour && started.Hour() < harvestDayEndHour {
+		mode = "idle"
+	}
+	limit, workers, keywordWait, timeout := harvestParams(mode)
+	label := "夜间热词"
+	if mode == "idle" {
+		label = "白天空闲热词"
+		h.mu.Lock()
+		h.lastIdle = started.Unix()
+		h.mu.Unlock()
+	}
+	log.Printf("[mplay] %s任务开始（%s，%d 路并发）", label, trigger, workers)
 
-	ctx, cancel := context.WithTimeout(context.Background(), harvestJobTimeout)
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	cands, sources := h.srv.o.Search.HarvestKeywords(ctx, harvestMaxKeywords)
 	r.Sources = sources
@@ -189,29 +331,37 @@ func (h *harvestJob) run(trigger string) {
 			r.Errors = append(r.Errors, s.ID+": "+s.Error)
 		}
 	}
-	log.Printf("[mplay] 夜间热词采集：%d 个候选，%d 路来源", len(cands), len(sources))
+	log.Printf("[mplay] %s采集：%d 个候选，%d 路来源", label, len(cands), len(sources))
 
 	// 歌曲宝四个榜单全量超过一千条，一晚跑完会把音源和任务时间拖爆。
 	// 已经预热过、且缓存还新鲜的词直接跳过；每晚补 420 个新词，几晚覆盖全量，
 	// 之后按 72 小时窗口轮换刷新。
-	runCands := make([]music.HarvestCandidate, 0, harvestRunLimit)
+	if mode == "idle" {
+		r.Note = "白天空闲补跑"
+	}
+	runCands := make([]music.HarvestCandidate, 0, limit)
 	for _, c := range cands {
 		if age, ok := h.srv.o.Search.CacheAge(c.Text); ok && age < harvestCacheFresh {
 			r.Skipped++
 			continue
 		}
-		if len(runCands) >= harvestRunLimit {
+		if len(runCands) >= limit {
 			break
 		}
 		runCands = append(runCands, c)
 	}
-	log.Printf("[mplay] 夜间热词本轮：跳过已缓存 %d，待预热 %d", r.Skipped, len(runCands))
+	log.Printf("[mplay] %s本轮：跳过已缓存 %d，待预热 %d", label, r.Skipped, len(runCands))
 
-	sem := make(chan struct{}, harvestWorkers)
+	sem := make(chan struct{}, workers)
 	var wg sync.WaitGroup
 	var mu sync.Mutex
 	for _, c := range runCands {
 		c := c
+		// 白天空闲批次一遇到有人听歌/请求就收尾，把带宽还给前台。
+		if mode == "idle" && h.srv.busyNow() {
+			r.Note = "有播放/请求恢复，提前收尾"
+			break
+		}
 		select {
 		case <-ctx.Done():
 			break
@@ -224,7 +374,7 @@ func (h *harvestJob) run(trigger string) {
 		go func() {
 			defer wg.Done()
 			defer func() { <-sem }()
-			time.Sleep(harvestKeywordWait)
+			time.Sleep(keywordWait)
 			kctx, kcancel := context.WithTimeout(ctx, harvestPerKeyword)
 			n, errs := h.srv.o.Search.PrewarmSearch(kctx, c.Text, music.SearchFetchLimit)
 			kcancel()
@@ -252,8 +402,8 @@ func (h *harvestJob) run(trigger string) {
 	h.last = r
 	h.mu.Unlock()
 	h.save(r)
-	log.Printf("[mplay] 夜间热词任务结束：采集 %d，跳过缓存 %d，预热 %d，有结果 %d，耗时 %s",
-		r.Collected, r.Skipped, r.Attempted, r.WithResult, time.Since(started).Round(time.Second))
+	log.Printf("[mplay] %s任务结束：采集 %d，跳过缓存 %d，预热 %d，有结果 %d，耗时 %s",
+		label, r.Collected, r.Skipped, r.Attempted, r.WithResult, time.Since(started).Round(time.Second))
 }
 
 // status 给 /api/harvest/status 用。
@@ -264,6 +414,14 @@ func (h *harvestJob) status() map[string]any {
 		"running":  h.running,
 		"schedule": "03:30",
 		"next":     nextHarvestTime(time.Now()).Unix(),
+		"idle": map[string]any{
+			"window":     fmt.Sprintf("%02d:00-%02d:00", harvestDayStartHour, harvestDayEndHour),
+			"quiet":      harvestIdleQuiet.String(),
+			"stable":     harvestIdleStable.String(),
+			"workers":    harvestIdleWorkers,
+			"batchLimit": harvestIdleRunLimit,
+			"lastAt":     h.lastIdle,
+		},
 	}
 	if h.last != nil {
 		out["last"] = h.last

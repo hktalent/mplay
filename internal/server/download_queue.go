@@ -104,6 +104,21 @@ func newDownloadQueue(s *Server) *downloadQueue {
 	return q
 }
 
+// busy 表示队列里还有任务在跑或排队；白天空闲热词任务看到它就继续等。
+func (q *downloadQueue) busy() bool {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if len(q.tasks) > 0 {
+		return true
+	}
+	for _, j := range q.jobs {
+		if j != nil && j.Running {
+			return true
+		}
+	}
+	return false
+}
+
 func (q *downloadQueue) Close() {
 	q.stop()
 	q.wg.Wait()

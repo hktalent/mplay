@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/hktalent/mplay/internal/config"
@@ -126,6 +127,12 @@ type Server struct {
 	// guard 是公网侧反爬/限流层；staticCache 缓存 embed 静态资源，避免每次读盘。
 	guard       *antiCrawler
 	staticCache sync.Map
+
+	// 请求活动（v4.2.0）：白天「空闲热词」任务靠它判断网络是否真的闲着。
+	// reqActive 是正在处理的请求数（媒体流会在整个播放期间占着），
+	// reqLast 是最后一次收到请求的时间（Unix 纳秒）。
+	reqActive atomic.Int64
+	reqLast   atomic.Int64
 }
 
 // newPeerHTTPClient 专门给对端请求用：连接/响应头有上限，body 不限时
@@ -356,7 +363,42 @@ func (s *Server) Close() {
 func (s *Server) Handler() http.Handler {
 	// identify 必须在 auth 之前：写接口要用当前会话判断「登录用户/管理员」，
 	// 旧顺序会让 userFrom 永远为空，远程登录用户改不了自己的收藏与列表。
-	return s.securityHeaders(s.identify(s.antiCrawl(s.auth(s.mux))))
+	h := s.securityHeaders(s.identify(s.antiCrawl(s.auth(s.mux))))
+	// 最外层记活动：白天空闲热词任务用「有没有请求在跑」判断网络闲没闲，
+	// 媒体流会一直占着 reqActive，正好等价于「正在放歌」。
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		s.reqActive.Add(1)
+		s.reqLast.Store(time.Now().UnixNano())
+		defer s.reqActive.Add(-1)
+		h.ServeHTTP(w, r)
+	})
+}
+
+// busyNow 表示现在有实时播放/下载/请求在跑，后台任务应让路。
+func (s *Server) busyNow() bool {
+	if s.reqActive.Load() > 0 {
+		return true
+	}
+	if s.listeners != nil && s.listeners.Total() > 0 {
+		return true
+	}
+	if s.dl != nil && s.dl.busy() {
+		return true
+	}
+	return false
+}
+
+// quietFor 返回距离上一次收到请求过了多久；从未收到请求时返回极大值。
+func (s *Server) quietFor() time.Duration {
+	last := s.reqLast.Load()
+	if last == 0 {
+		// 刚启动还没收到请求：从进程启动算起，别把「刚重启」当成「闲了很久」。
+		if s.start.IsZero() {
+			return 0
+		}
+		return time.Since(s.start)
+	}
+	return time.Since(time.Unix(0, last))
 }
 
 func (s *Server) securityHeaders(next http.Handler) http.Handler {

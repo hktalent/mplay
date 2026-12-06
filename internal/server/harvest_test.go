@@ -50,3 +50,70 @@ func TestNextHarvestTime(t *testing.T) {
 		t.Fatalf("after window: %v", got)
 	}
 }
+
+func TestHarvestParamsIdleIsSingleThread(t *testing.T) {
+	limit, workers, wait, timeout := harvestParams("idle")
+	if workers != 1 {
+		t.Fatalf("白天空闲必须单线程，got %d", workers)
+	}
+	if limit > harvestRunLimit || limit <= 0 {
+		t.Fatalf("白天空闲批量应小于夜间全速批次，got %d", limit)
+	}
+	if wait <= harvestKeywordWait {
+		t.Fatalf("白天空闲词间隔应更长，got %v", wait)
+	}
+	if timeout > harvestJobTimeout {
+		t.Fatalf("白天空闲超时不应超过夜间，got %v", timeout)
+	}
+
+	limit, workers, wait, timeout = harvestParams("schedule")
+	if workers != harvestWorkers || limit != harvestRunLimit || wait != harvestKeywordWait || timeout != harvestJobTimeout {
+		t.Fatalf("夜间批次参数被改坏: %d %d %v %v", limit, workers, wait, timeout)
+	}
+}
+
+func TestIdleWindowOnlyDaytime(t *testing.T) {
+	h := &harvestJob{}
+	night := time.Date(2026, 12, 6, 3, 0, 0, 0, time.Local)
+	h.tryIdle(night)
+	if !h.idleSince.IsZero() {
+		t.Fatalf("夜里不应累计空闲起点: %v", h.idleSince)
+	}
+	// 白天没有 srv（systemIdle 恒 false）时应清空空闲起点，不能排队。
+	day := time.Date(2026, 12, 6, 12, 0, 0, 0, time.Local)
+	h.idleSince = day.Add(-30 * time.Minute)
+	h.tryIdle(day)
+	if !h.idleSince.IsZero() {
+		t.Fatalf("无服务端时不应继续累计: %v", h.idleSince)
+	}
+}
+
+func TestTryIdleNeedsSustainedQuietThenQueuesOneBatch(t *testing.T) {
+	h := &harvestJob{kick: make(chan struct{}, 1), idleProbe: func() bool { return true }}
+	day := time.Date(2026, 12, 6, 12, 0, 0, 0, time.Local)
+
+	h.tryIdle(day)
+	if !h.idleSince.Equal(day) {
+		t.Fatalf("空闲起点没记下: %v", h.idleSince)
+	}
+	h.tryIdle(day.Add(5 * time.Minute))
+	if h.pending != "" {
+		t.Fatalf("不到 10 分钟就排队了: %q", h.pending)
+	}
+	h.tryIdle(day.Add(11 * time.Minute))
+	if h.pending != "idle" {
+		t.Fatalf("连续空闲后应排一轮 idle，got %q", h.pending)
+	}
+	if !h.idleSince.IsZero() {
+		t.Fatalf("排队后应清空空闲起点")
+	}
+
+	// 跑完一轮后 45 分钟内不再排下一轮。
+	h.pending = ""
+	h.lastIdle = day.Add(11 * time.Minute).Unix()
+	h.idleSince = time.Time{}
+	h.tryIdle(day.Add(16 * time.Minute))
+	if h.pending != "" {
+		t.Fatalf("45 分钟冷却没生效: %q", h.pending)
+	}
+}
