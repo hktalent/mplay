@@ -144,6 +144,38 @@ type Library struct {
 // ErrScanBusy 表示已有扫描在跑。
 var ErrScanBusy = errors.New("扫描正在进行中")
 
+// ErrScanPaused 表示今日扫描额度用完，进度已落盘，下次继续。
+var ErrScanPaused = errors.New("扫描已达到今日限额，进度已保存，下次继续")
+
+const (
+	// scanDailyBudget 是扫描每天最多占用的时间：标签解析很吃 IO/CPU，
+	// 大曲库一天跑不完就第二天接着跑，不和日常使用抢资源。
+	scanDailyBudget = 20 * time.Minute
+	scanStateFile   = "scan-state.json"
+)
+
+// scanState 是断点续扫的落盘状态：今天已用时间、待解析文件、解析进度和
+// 已解析出的条目。全部放在一个 JSON 里，暂停时一次写入，完成后删除。
+type scanState struct {
+	Day       string              `json:"day"`       // 本地日期 2006-01-02
+	WorkedSec int64               `json:"workedSec"` // 当天累计扫描秒数
+	Roots     []string            `json:"roots"`
+	Files     []scanFile          `json:"files"`
+	Index     int                 `json:"index"`
+	DirFiles  map[string][]string `json:"dirFiles"`
+	Entries   []*Entry            `json:"entries"`
+	Added     int                 `json:"added"`
+	Changed   int                 `json:"changed"`
+	Reused    int                 `json:"reused"`
+	UpdatedAt int64               `json:"updatedAt"`
+}
+
+type scanFile struct {
+	Path  string `json:"path"`
+	Size  int64  `json:"size"`
+	Mtime int64  `json:"mtime"`
+}
+
 // ScanEvent 是一次曲库扫描的增量快照。前端只需要知道“变了什么”，
 // 再按自己的分页参数重新拉一次列表，不把整库条目塞进 WebSocket。
 type ScanEvent struct {
@@ -199,6 +231,13 @@ func (l *Library) scanWorker() {
 			err := l.runScanSafely()
 			if err == nil {
 				break
+			}
+			if errors.Is(err, ErrScanPaused) {
+				// 今日额度用完：等到下一个 03:30 再续扫（额度按自然日重置）。
+				d := nextScanResumeDelay(time.Now())
+				fmt.Fprintf(os.Stderr, "[mplay] 扫描今日额度用完，%s 后继续\n", d.Round(time.Second))
+				time.Sleep(d)
+				continue
 			}
 			if errors.Is(err, ErrScanBusy) {
 				// 别的扫描（例如启动扫描）还在跑，稍等再补扫，不能直接丢弃。
@@ -372,59 +411,80 @@ func (l *Library) Scan(ctx context.Context) error {
 		return nil
 	}
 	sendStart()
-
-	type scanFile struct {
-		path  string
-		size  int64
-		mtime int64
+	started := time.Now()
+	today := scanDayKey(started)
+	st := l.loadScanState(roots, today)
+	worked := int64(0)
+	if st != nil && st.Day == today {
+		worked = st.WorkedSec
 	}
-	files := make([]scanFile, 0, 4096)
-	dirFiles := map[string][]string{}
-	for _, root := range roots {
-		root = filepath.Clean(root)
-		if st, err := os.Stat(root); err != nil || !st.IsDir() {
-			continue
-		}
-		err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
-			if err != nil {
-				return nil // 单个目录不可读（权限/断链）不应中断整次扫描
+	// 今日额度已经用完：不重新走路，直接返回，等下一次调度（次日）继续。
+	if worked >= int64(scanDailyBudget.Seconds()) {
+		l.emitDone(0, 0, 0, 0, 0, 0, ErrScanPaused.Error())
+		return ErrScanPaused
+	}
+	remaining := scanDailyBudget - time.Duration(worked)*time.Second
+	deadline := started.Add(remaining)
+
+	var files []scanFile
+	var dirFiles map[string][]string
+	if st != nil {
+		files, dirFiles = st.Files, st.DirFiles
+	} else {
+		files = make([]scanFile, 0, 4096)
+		dirFiles = map[string][]string{}
+		for _, root := range roots {
+			root = filepath.Clean(root)
+			if st2, err := os.Stat(root); err != nil || !st2.IsDir() {
+				continue
 			}
-			if ctx.Err() != nil {
-				return ctx.Err()
-			}
-			if d.IsDir() {
-				name := d.Name()
-				if name == "." || name == ".." {
+			err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+				if err != nil {
+					return nil // 单个目录不可读（权限/断链）不应中断整次扫描
+				}
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
+				if d.IsDir() {
+					name := d.Name()
+					if name == "." || name == ".." {
+						return nil
+					}
+					if strings.HasPrefix(name, ".") && path != root {
+						return fs.SkipDir
+					}
+					switch strings.ToLower(name) {
+					case "node_modules", "$recycle.bin", "system volume information", "@eadir":
+						return fs.SkipDir
+					}
 					return nil
 				}
-				if strings.HasPrefix(name, ".") && path != root {
-					return fs.SkipDir
+				if !d.Type().IsRegular() {
+					return nil
 				}
-				switch strings.ToLower(name) {
-				case "node_modules", "$recycle.bin", "system volume information", "@eadir":
-					return fs.SkipDir
+				ext := strings.ToLower(filepath.Ext(path))
+				if lyricExts[ext] || subExts[ext] {
+					dirFiles[filepath.Dir(path)] = append(dirFiles[filepath.Dir(path)], path)
 				}
+				if !audioExts[ext] && !videoExts[ext] {
+					return nil
+				}
+				info, err := d.Info()
+				if err != nil {
+					return nil
+				}
+				files = append(files, scanFile{Path: path, Size: info.Size(), Mtime: info.ModTime().UnixNano()})
 				return nil
+			})
+			if err != nil && ctx.Err() == nil {
+				l.setErr(err.Error())
 			}
-			if !d.Type().IsRegular() {
-				return nil
-			}
-			ext := strings.ToLower(filepath.Ext(path))
-			if lyricExts[ext] || subExts[ext] {
-				dirFiles[filepath.Dir(path)] = append(dirFiles[filepath.Dir(path)], path)
-			}
-			if !audioExts[ext] && !videoExts[ext] {
-				return nil
-			}
-			info, err := d.Info()
-			if err != nil {
-				return nil
-			}
-			files = append(files, scanFile{path: path, size: info.Size(), mtime: info.ModTime().UnixNano()})
-			return nil
-		})
-		if err != nil && ctx.Err() == nil {
-			l.setErr(err.Error())
+		}
+		// 走路可能就把额度用掉大半：还没开始解析就先落盘。
+		if time.Now().After(deadline) {
+			l.saveScanState(&scanState{Day: today, WorkedSec: worked + int64(time.Since(started).Seconds()), Roots: roots, Files: files, DirFiles: dirFiles})
+			l.emitDone(0, 0, 0, len(files), 0, 0, ErrScanPaused.Error())
+			return ErrScanPaused
 		}
 	}
 	if err := ctx.Err(); err != nil {
@@ -475,6 +535,7 @@ func (l *Library) Scan(ctx context.Context) error {
 		path string
 		prev *Entry
 		sib  []string
+		fi   int
 	}
 	type result struct{ entry *Entry }
 	jobs := make(chan job, workers*2)
@@ -495,31 +556,44 @@ func (l *Library) Scan(ctx context.Context) error {
 
 	newEntries := make(map[string]*Entry, len(files))
 	newByPath := make(map[string]*Entry, len(files))
-	added, changed, reused := 0, 0, 0
+	reused := 0
+	startIdx := 0
+	if st != nil {
+		for _, e := range st.Entries {
+			newEntries[e.ID] = e
+			newByPath[e.Path] = e
+		}
+		reused = st.Reused
+		startIdx = st.Index
+	}
 	var todo []job
-	for _, f := range files {
-		prev := oldByPath[f.path]
-		if prev != nil && prev.Size == f.size && prev.ModTime == f.mtime &&
-			oldDirSig[filepath.Dir(f.path)] == newDirSig[filepath.Dir(f.path)] {
+	for fi := startIdx; fi < len(files); fi++ {
+		f := files[fi]
+		prev := oldByPath[f.Path]
+		if prev != nil && prev.Size == f.Size && prev.ModTime == f.Mtime &&
+			oldDirSig[filepath.Dir(f.Path)] == newDirSig[filepath.Dir(f.Path)] {
 			// 文件与目录里的歌词集合都没变：直接复用，跳过标签解析。
 			newEntries[prev.ID] = prev
 			newByPath[prev.Path] = prev
 			reused++
 			continue
 		}
-		if prev == nil {
-			added++
-		} else {
-			changed++
-		}
-		todo = append(todo, job{path: f.path, prev: prev, sib: dirFiles[filepath.Dir(f.path)]})
+		todo = append(todo, job{path: f.Path, prev: prev, sib: dirFiles[filepath.Dir(f.Path)], fi: fi})
 	}
 	// 发送 job 必须与接收结果并发，否则 worker 在 out 写满后会阻塞，主协程又卡在 jobs。
+	// 到今日额度就停发，已发出的 job 仍然跑完，保证状态一致。
+	feedDone := make(chan int, 1)
 	go func() {
+		resumeAt := len(files)
 		for _, j := range todo {
+			if time.Now().After(deadline) {
+				resumeAt = j.fi
+				break
+			}
 			jobs <- j
 		}
 		close(jobs)
+		feedDone <- resumeAt
 	}()
 	go func() {
 		wg.Wait()
@@ -532,6 +606,34 @@ func (l *Library) Scan(ctx context.Context) error {
 		newEntries[r.entry.ID] = r.entry
 		newByPath[r.entry.Path] = r.entry
 	}
+	resumeAt := <-feedDone
+	added, changed := 0, 0
+	for p := range newByPath {
+		if _, ok := oldByPath[p]; !ok {
+			added++
+		} else {
+			changed++
+		}
+	}
+	changed -= reused
+	if changed < 0 {
+		changed = 0
+	}
+	// 额度用完：保存断点（已解析条目 + 下一个文件下标），下次从这继续。
+	if resumeAt < len(files) {
+		elapsed := int64(time.Since(started).Seconds())
+		_ = l.saveScanState(&scanState{
+			Day: today, WorkedSec: worked + elapsed, Roots: roots,
+			Files: files, DirFiles: dirFiles, Index: resumeAt,
+			Entries: entriesOf(newByPath), Reused: reused,
+		})
+		l.mu.Lock()
+		l.lastFound, l.lastSkipped = len(files), reused
+		l.mu.Unlock()
+		l.emitDone(added, 0, changed, len(files), reused, len(newByPath), ErrScanPaused.Error())
+		return ErrScanPaused
+	}
+
 	// 扫描根目录外的固定条目（下载 / 导入列表）只要文件还在就继续留在曲库里。
 	for p := range pinned {
 		if _, ok := newByPath[p]; ok {
@@ -575,12 +677,81 @@ func (l *Library) Scan(ctx context.Context) error {
 	l.mu.Unlock()
 	l.emitDone(added, removed, changed, len(files), skipped, len(newByPath), errMsg)
 	err := l.SaveIndex()
+	_ = os.Remove(l.scanStatePath())
 	// 扫描结束通知上层（server 据此启动后台歌词缓存）；放在锁外，避免回调里再读库时死锁。
 	if hook := l.OnScanned; hook != nil {
 		hook()
 	}
 	l.ensureWatch(roots)
 	return err
+}
+
+// nextScanResumeDelay 返回距离下一个 03:30 的时长；跨天后续扫。
+func nextScanResumeDelay(now time.Time) time.Duration {
+	at := time.Date(now.Year(), now.Month(), now.Day(), 3, 30, 0, 0, now.Location())
+	if !at.After(now) {
+		at = at.Add(24 * time.Hour)
+	}
+	return at.Sub(now)
+}
+
+func scanDayKey(t time.Time) string { return t.Format("2006-01-02") }
+
+func (l *Library) scanStatePath() string { return filepath.Join(l.cacheDir, scanStateFile) }
+
+func entriesOf(m map[string]*Entry) []*Entry {
+	out := make([]*Entry, 0, len(m))
+	for _, e := range m {
+		out = append(out, e)
+	}
+	return out
+}
+
+// loadScanState 读取上一轮的断点；根目录变了或文件损坏就返回 nil，从零开始。
+func (l *Library) loadScanState(roots []string, today string) *scanState {
+	b, err := os.ReadFile(l.scanStatePath())
+	if err != nil {
+		return nil
+	}
+	var st scanState
+	if json.Unmarshal(b, &st) != nil || len(st.Files) == 0 {
+		return nil
+	}
+	if !sameStringSlice(st.Roots, roots) {
+		return nil
+	}
+	if st.Day != today {
+		// 跨天：额度重置，但断点保留，从上次的位置继续。
+		st.WorkedSec = 0
+		st.Day = today
+	}
+	return &st
+}
+
+func sameStringSlice(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func (l *Library) saveScanState(st *scanState) error {
+	st.UpdatedAt = time.Now().Unix()
+	b, err := json.Marshal(st)
+	if err != nil {
+		return err
+	}
+	path := l.scanStatePath()
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, b, 0o644); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
 }
 
 func (l *Library) emitDone(added, removed, changed, found, skipped, total int, errMsg string) {
