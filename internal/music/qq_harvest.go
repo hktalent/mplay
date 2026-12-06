@@ -144,7 +144,7 @@ func (s *Searcher) HarvestQQToplist(ctx context.Context, c *keywordCollector) Ha
 	before := c.len()
 	var firstErr error
 	for page := 0; page < qqToplistPages; page++ {
-		if c.len() >= c.max {
+		if c.len() >= c.max || ctx.Err() != nil {
 			break
 		}
 		var data struct {
@@ -227,7 +227,7 @@ func (s *Searcher) HarvestQQSingers(ctx context.Context, c *keywordCollector) Ha
 	}
 
 	for _, singer := range singers {
-		if c.len() >= c.max {
+		if c.len() >= c.max || ctx.Err() != nil {
 			break
 		}
 		var data struct {
@@ -379,7 +379,7 @@ func (s *Searcher) HarvestQQCategory(ctx context.Context, c *keywordCollector) H
 	}
 
 	for _, pl := range playlists {
-		if c.len() >= c.max {
+		if c.len() >= c.max || ctx.Err() != nil {
 			break
 		}
 		var data struct {

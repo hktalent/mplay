@@ -346,7 +346,7 @@ func (s *Searcher) HarvestKuwoRanks(ctx context.Context, c *keywordCollector) Ha
 	}
 	var firstErr error
 	for _, id := range ids {
-		if c.len() >= c.max {
+		if c.len() >= c.max || ctx.Err() != nil {
 			break
 		}
 		// 每个榜单翻到空页为止；kbangserver 是公开老接口，优先走它。
@@ -399,7 +399,7 @@ func (s *Searcher) HarvestKuwoRanks(ctx context.Context, c *keywordCollector) Ha
 			}
 		}
 		for _, song := range songs {
-			if c.len() >= c.max {
+			if c.len() >= c.max || ctx.Err() != nil {
 				break
 			}
 			if w := cleanHarvestKeyword(song); w != "" {
@@ -453,7 +453,7 @@ func (s *Searcher) HarvestKuwoSingers(ctx context.Context, c *keywordCollector) 
 		}
 	}
 	for _, a := range artists {
-		if c.len() >= c.max {
+		if c.len() >= c.max || ctx.Err() != nil {
 			break
 		}
 		id := a.ID.String()
@@ -529,7 +529,7 @@ func (s *Searcher) HarvestKuwoPlaylists(ctx context.Context, c *keywordCollector
 		}
 	}
 	for _, id := range ids {
-		if c.len() >= c.max {
+		if c.len() >= c.max || ctx.Err() != nil {
 			break
 		}
 		var data struct {
