@@ -19,8 +19,10 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"os"
 	"os/exec"
 	"runtime"
+	"strconv"
 	"sync"
 )
 
@@ -69,7 +71,10 @@ func (k *Keeper) Set(on bool) error {
 			return err
 		}
 		ctx, cancel := context.WithCancel(context.Background())
-		cmd := exec.CommandContext(ctx, path, caffeinateArgs...)
+		// -w <本进程 pid>：mplay 被 kill -9 或崩溃时 caffeinate 自己退出，
+		// 不会留下孤儿进程把整台机器永远撑着不睡。
+		args := append(append([]string{}, caffeinateArgs...), "-w", strconv.Itoa(os.Getpid()))
+		cmd := exec.CommandContext(ctx, path, args...)
 		if err := cmd.Start(); err != nil {
 			cancel()
 			k.lastErr = err.Error()
