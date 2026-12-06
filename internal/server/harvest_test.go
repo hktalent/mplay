@@ -3,6 +3,8 @@ package server
 import (
 	"testing"
 	"time"
+
+	"github.com/hktalent/mplay/internal/music"
 )
 
 func TestTrendWindowIsFiveDays(t *testing.T) {
@@ -52,12 +54,9 @@ func TestNextHarvestTime(t *testing.T) {
 }
 
 func TestHarvestParamsIdleIsSingleThread(t *testing.T) {
-	limit, workers, wait, timeout := harvestParams("idle")
+	workers, wait, timeout := harvestParams("idle")
 	if workers != 1 {
 		t.Fatalf("白天空闲必须单线程，got %d", workers)
-	}
-	if limit > harvestRunLimit || limit <= 0 {
-		t.Fatalf("白天空闲批量应小于夜间全速批次，got %d", limit)
 	}
 	if wait <= harvestKeywordWait {
 		t.Fatalf("白天空闲词间隔应更长，got %v", wait)
@@ -66,9 +65,12 @@ func TestHarvestParamsIdleIsSingleThread(t *testing.T) {
 		t.Fatalf("白天空闲超时不应超过夜间，got %v", timeout)
 	}
 
-	limit, workers, wait, timeout = harvestParams("schedule")
-	if workers != harvestWorkers || limit != harvestRunLimit || wait != harvestKeywordWait || timeout != harvestJobTimeout {
-		t.Fatalf("夜间批次参数被改坏: %d %d %v %v", limit, workers, wait, timeout)
+	workers, wait, timeout = harvestParams("schedule")
+	if workers != harvestWorkers || wait != harvestKeywordWait || timeout != harvestJobTimeout {
+		t.Fatalf("夜间批次参数被改坏: %d %v %v", workers, wait, timeout)
+	}
+	if workers != 3 {
+		t.Fatalf("夜间应保持 3 路并发，got %d", workers)
 	}
 }
 
@@ -115,5 +117,57 @@ func TestTryIdleNeedsSustainedQuietThenQueuesOneBatch(t *testing.T) {
 	h.tryIdle(day.Add(16 * time.Minute))
 	if h.pending != "" {
 		t.Fatalf("45 分钟冷却没生效: %q", h.pending)
+	}
+}
+
+func TestHarvestQueuePersistsProgress(t *testing.T) {
+	dir := t.TempDir()
+	q := newHarvestQueue(dir)
+	cands := []music.HarvestCandidate{{Text: "周杰伦", Source: "kuwo-hot"}, {Text: "林俊杰", Source: "gequbao"}, {Text: "周杰伦"}}
+	added, requeued := q.enqueue(cands, time.Now())
+	if added != 2 || requeued != 0 {
+		t.Fatalf("入队去重失败: added=%d requeued=%d", added, requeued)
+	}
+	if p, _, total, _ := q.counts(); p != 2 || total != 2 {
+		t.Fatalf("队列数量不对: pending=%d total=%d", p, total)
+	}
+
+	// 两个 worker 同时领取，不能拿到同一个词。
+	it1, ok1 := q.claim()
+	it2, ok2 := q.claim()
+	if !ok1 || !ok2 || it1.Text == it2.Text {
+		t.Fatalf("并发领取重复: %q %q", it1.Text, it2.Text)
+	}
+	q.markDone(it1.Text, 3, "")
+	if p, _, _, _ := q.counts(); p != 1 {
+		t.Fatalf("完成一个后应剩 1 个待跑，got %d", p)
+	}
+
+	// 模拟重启：新实例从文件恢复，已完成的不会重跑，未完成的仍在。
+	q2 := newHarvestQueue(dir)
+	p, done, total, _ := q2.counts()
+	if p != 1 || done != 1 || total != 2 {
+		t.Fatalf("重启恢复进度不对: pending=%d done=%d total=%d", p, done, total)
+	}
+	it, ok := q2.claim()
+	if !ok || it.Text != it2.Text {
+		t.Fatalf("应继续跑未完成的词，got %q", it.Text)
+	}
+}
+
+func TestHarvestQueueRequeuesStaleDone(t *testing.T) {
+	q := newHarvestQueue(t.TempDir())
+	now := time.Now()
+	q.enqueue([]music.HarvestCandidate{{Text: "旧词"}}, now)
+	it, _ := q.claim()
+	q.markDone(it.Text, 1, "")
+
+	// 72 小时后再被采集到：重新排队刷新缓存，而不是永久跳过。
+	added, requeued := q.enqueue([]music.HarvestCandidate{{Text: "旧词"}}, now.Add(73*time.Hour))
+	if added != 0 || requeued != 1 {
+		t.Fatalf("过期词应重新入队: added=%d requeued=%d", added, requeued)
+	}
+	if p, _, _, _ := q.counts(); p != 1 {
+		t.Fatalf("重新入队后应待跑 1 个，got %d", p)
 	}
 }
