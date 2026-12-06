@@ -121,6 +121,7 @@ docker run -p 8737:8737 -v ~/Music:/media mplay
 | `acoustidKey` | 空 | 开启 AcoustID 指纹刮削（需 `fpcalc`） |
 | `peers` | [] | 同令牌对端 `{name,url}` |
 | `dlna` / `dlnaName` | true / 空 | DLNA 开关与显示名 |
+| `keepAwake` | false | macOS 防锁屏/休眠（caffeinate；屏幕常亮，接电源时合盖也不睡） |
 | `aiIdentify`、`aiBaseUrl`、`aiModel`、`aiApiKey` | — | 可选 OpenAI 兼容识别 |
 
 命令行：`-addr`、`-media`（可重复）、`-lan`、`-desktop`、`-open`、`-config`、`-cache`、`-no-scan`、`-version`。环境变量：`MPLAY_ADDR`、`MPLAY_MEDIA`（`:` 分隔）、`MPLAY_LAN`、`MPLAY_TOKEN`、`MPLAY_PEERS`、`MPLAY_NODE_NAME`、`MPLAY_JAMENDO_CLIENT_ID`、`MPLAY_OS_API_KEY`、`MPLAY_URLBOX`、`MPLAY_TRACE=1`。

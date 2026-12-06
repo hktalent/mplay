@@ -5,6 +5,7 @@ import (
 	"crypto/sha1"
 	"encoding/hex"
 	"errors"
+	"log"
 	"mime"
 	"net/http"
 	"os"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/hktalent/mplay/internal/config"
 	"github.com/hktalent/mplay/internal/desktop"
+	"github.com/hktalent/mplay/internal/keepawake"
 	"github.com/hktalent/mplay/internal/lyrics"
 	"github.com/hktalent/mplay/internal/media"
 	"github.com/hktalent/mplay/internal/music"
@@ -66,6 +68,10 @@ func (s *Server) publicConfig(local bool) map[string]any {
 		mediaDirs = baseNames(cfg.MediaDirs)
 		sources = redactSources(cfg.Sources)
 	}
+	awakeActive, awakeErr := false, ""
+	if s.o.Awake != nil {
+		awakeActive, awakeErr = s.o.Awake.State()
+	}
 	return map[string]any{
 		"addr":                cfg.Addr,
 		"mediaDirs":           mediaDirs,
@@ -82,6 +88,10 @@ func (s *Server) publicConfig(local bool) map[string]any {
 		"enableNeteaseSource": cfg.EnableNeteaseSource,
 		"enableNeteaseLyric":  cfg.EnableNeteaseLyric,
 		"allowLan":            cfg.AllowLAN,
+		"keepAwake":           cfg.KeepAwake,
+		"keepAwakeSupported":  keepawake.Supported(),
+		"keepAwakeActive":     awakeActive,
+		"keepAwakeError":      awakeErr,
 		"lrclibBase":          cfg.LRCLIBBase,
 		"jamendoConfigured":   cfg.JamendoClientID != "",
 		"subtitlesConfigured": cfg.OSAPIKey != "",
@@ -146,6 +156,7 @@ type configPatch struct {
 	NodeName            *string          `json:"nodeName"`
 	Peers               *[]config.Peer   `json:"peers"`
 	Share               *bool            `json:"share"`
+	KeepAwake           *bool            `json:"keepAwake"`
 }
 
 func (s *Server) handlePostConfig(w http.ResponseWriter, r *http.Request) {
@@ -296,6 +307,14 @@ func (s *Server) handlePostConfig(w http.ResponseWriter, r *http.Request) {
 	}
 	if p.Peers != nil {
 		cfg.Peers = *p.Peers
+	}
+	if p.KeepAwake != nil {
+		cfg.KeepAwake = *p.KeepAwake
+		if s.o.Awake != nil {
+			if err := s.o.Awake.Set(cfg.KeepAwake); err != nil {
+				log.Printf("[mplay] 设置防锁屏/休眠失败: %v", err)
+			}
+		}
 	}
 	// v2.2.8 起共享固定开启：旧客户端传来的 share:false 直接忽略。
 	cfg.Share = true

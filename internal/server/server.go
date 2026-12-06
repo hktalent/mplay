@@ -22,6 +22,7 @@ import (
 	"github.com/hktalent/mplay/internal/crawl"
 	"github.com/hktalent/mplay/internal/dlna"
 	"github.com/hktalent/mplay/internal/favorites"
+	"github.com/hktalent/mplay/internal/keepawake"
 	"github.com/hktalent/mplay/internal/lyrics"
 	"github.com/hktalent/mplay/internal/media"
 	"github.com/hktalent/mplay/internal/music"
@@ -55,6 +56,8 @@ type Options struct {
 	Users *users.Store
 	// Scrape 是在线刮削客户端（v3.4.1）；nil 表示不支持刮削。
 	Scrape *scrape.Client
+	// Awake 是 macOS 防锁屏/休眠的控制器；nil 或平台不支持时设置项无效。
+	Awake *keepawake.Keeper
 }
 
 // Server 是 HTTP 层：一个 mux 同时服务静态资源、API 与媒体流。

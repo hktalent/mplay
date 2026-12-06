@@ -110,6 +110,12 @@ type Config struct {
 	DLNA     bool   `json:"dlna"`
 	DLNAName string `json:"dlnaName,omitempty"`
 
+	// KeepAwake 在 macOS 上用 caffeinate 持有电源断言：屏幕不休眠、系统空闲
+	// 不休眠、屏保不启动（屏保一启动就锁屏），保证后台服务在锁屏/长时间空闲
+	// 时也照常响应。代价是屏幕会一直亮着、合盖也不会睡，默认关，按需打开。
+	// 其他平台没有对应语义，打开也只会得到「不支持」。
+	KeepAwake bool `json:"keepAwake,omitempty"`
+
 	// Share 是 v1.8.0 留下的兼容字段。v2.2.8 起「在线共享」固定开启：
 	// 同一令牌下的实例总能看到/点播本机曲库与导入列表，不再提供关闭开关。
 	// 字段保留只为读写旧配置不报错，运行时恒为 true。

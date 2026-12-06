@@ -20,7 +20,7 @@
 <title>mplay 随身影音 · 本地曲库与在线搜歌播放器</title>
 <link rel="icon" href="/static/icon.png" type="image/png" sizes="64x64">
 <link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
-<link rel="stylesheet" href="/style.min.css?v=20261206z99">
+<link rel="stylesheet" href="/style.min.css?v=20261206z100">
 <meta property="og:locale" content="zh_CN">
 <meta property="og:locale:alternate" content="en_US">
 <meta property="og:type" content="website">
@@ -65,8 +65,8 @@
   ]
 }
 </script>
-<link rel="preload" href="/app.bundle.js?v=20261206z99" as="script">
-<script defer src="/app.bundle.js?v=20261206z99" nonce="__CSP_NONCE__"></script>
+<link rel="preload" href="/app.bundle.js?v=20261206z100" as="script">
+<script defer src="/app.bundle.js?v=20261206z100" nonce="__CSP_NONCE__"></script>
 </head>
 <body>
 <header class="topbar">
@@ -516,6 +516,19 @@
           <span class="tag tag-on" id="tag-share">自动共享中</span>
         </div>
         <p class="tiny" id="share-hint"></p>
+      </section>
+
+      <section class="card" id="card-awake">
+        <header class="card-head">
+          <h2>电源与守护（macOS）</h2>
+          <span class="tag" id="tag-awake"></span>
+        </header>
+        <p class="card-desc">锁屏本身不会结束后台进程，但系统睡眠会把服务挂起：进程不再应答，公网入口就会 502。打开后 mplay 用系统自带的 caffeinate 保持屏幕常亮、阻止屏保/锁屏、阻止空闲睡眠和合盖睡眠。</p>
+        <div class="switch-row">
+          <div><b>阻止锁屏与休眠</b><p class="tiny">代价是显示器一直亮着、合盖也不睡，会更耗电。改动即时生效，不用重启。</p></div>
+          <label class="switch"><input type="checkbox" id="sw-awake"><i></i></label>
+        </div>
+        <p class="tiny" id="awake-hint"></p>
       </section>
 
       <section class="card">

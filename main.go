@@ -27,6 +27,7 @@ import (
 
 	"github.com/hktalent/mplay/internal/config"
 	"github.com/hktalent/mplay/internal/desktop"
+	"github.com/hktalent/mplay/internal/keepawake"
 	"github.com/hktalent/mplay/internal/lyrics"
 	"github.com/hktalent/mplay/internal/media"
 	"github.com/hktalent/mplay/internal/music"
@@ -167,6 +168,17 @@ func main() {
 	}
 	desktopModeOn := *desktopMode || config.IsDesktop()
 	opts.Upd = update.New(updRepo, version, cacheDir, desktopModeOn)
+
+	// 防锁屏/休眠（macOS）：配置开着就立刻持有 caffeinate 断言，进程退出时释放。
+	// 锁屏不会杀进程，但系统睡眠会把服务挂起、公网入口随之 502；这里让机器别睡。
+	awake := keepawake.New()
+	if cfg.KeepAwake {
+		if err := awake.Set(true); err != nil {
+			log.Printf("[mplay] 防锁屏/休眠未生效: %v", err)
+		}
+	}
+	defer awake.Close()
+	opts.Awake = awake
 	// 老版本把酷狗返回的「纯音乐，请欣赏」当成歌词存了下来，启动时先清一遍，
 	// 免得界面里挂着假歌词、统计也虚高。
 	if n := lyr.MigrateNoLyricCache(); n > 0 {

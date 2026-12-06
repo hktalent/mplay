@@ -122,6 +122,7 @@ docker run -p 8737:8737 -v ~/Music:/media mplay
 | `acoustidKey` | empty | Enables AcoustID fingerprinting (needs `fpcalc`) |
 | `peers` | [] | Same-token peers `{name,url}` |
 | `dlna` / `dlnaName` | true / empty | DLNA switch and display name |
+| `keepAwake` | false | macOS keep-awake (caffeinate; screen stays on, no lid-close sleep on AC) |
 | `aiIdentify`, `aiBaseUrl`, `aiModel`, `aiApiKey` | — | Optional OpenAI-compatible identification |
 
 CLI: `-addr`, `-media` (repeatable), `-lan`, `-desktop`, `-open`, `-config`, `-cache`, `-no-scan`, `-version`. Env: `MPLAY_ADDR`, `MPLAY_MEDIA` (`:`-separated), `MPLAY_LAN`, `MPLAY_TOKEN`, `MPLAY_PEERS`, `MPLAY_NODE_NAME`, `MPLAY_JAMENDO_CLIENT_ID`, `MPLAY_OS_API_KEY`, `MPLAY_URLBOX`, `MPLAY_TRACE=1`.

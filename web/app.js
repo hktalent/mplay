@@ -3863,6 +3863,23 @@
     }
     set('sw-autocache', c.autoCacheLyrics !== false);
     if ($('tag-cache')) $('tag-cache').textContent = c.autoCacheLyrics === false ? T('已关闭') : T('自动');
+
+    // 防锁屏/休眠只在 macOS 上有意义：其他平台整张卡直接藏掉。
+    const awakeOK = c.keepAwakeSupported !== false;
+    set('sw-awake', awakeOK && c.keepAwake);
+    if ($('card-awake')) $('card-awake').style.display = awakeOK ? '' : 'none';
+    if ($('tag-awake')) {
+      $('tag-awake').textContent = !c.keepAwake ? T('已关闭')
+        : (c.keepAwakeActive ? T('已生效') : T('未生效'));
+      $('tag-awake').className = 'tag' + (c.keepAwakeActive ? ' tag-on' : '');
+    }
+    if ($('awake-hint')) {
+      $('awake-hint').textContent = !c.keepAwake
+        ? T('关闭时：锁屏不影响后台服务，但系统空闲睡眠或合盖后进程会被挂起、端口不再应答。')
+        : (c.keepAwakeActive
+          ? T('caffeinate 正在持有电源断言：屏幕不会休眠、屏保不会启动，空闲与合盖也不会睡。')
+          : T('开关已打开但断言没生效：') + (c.keepAwakeError || T('caffeinate 未启动')));
+    }
     set('sw-ai', c.aiIdentify);
     set('sw-ai-audio', c.aiUploadAudio);
     if ($('tag-ai')) {
@@ -4954,6 +4971,7 @@
     toggle('sw-auto-dl', 'autoSaveKuwoSearch');
     toggle('sw-ai', 'aiIdentify');
     toggle('sw-ai-audio', 'aiUploadAudio');
+    toggle('sw-awake', 'keepAwake');
 
     if ($('in-dl-dir') && !$('in-dl-dir').dataset.touched && S.config) {
       $('in-dl-dir').value = S.config.downloadDir || '';
