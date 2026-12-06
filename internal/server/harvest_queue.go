@@ -221,6 +221,35 @@ func (q *harvestQueue) enqueue(cands []music.HarvestCandidate, now time.Time) (a
 	return added, requeued
 }
 
+// enqueueOne 单个词入队：只追加 journal，不压缩快照，供边采集边入队使用。
+// 返回是否新增、是否因缓存过期而重新排队。
+func (q *harvestQueue) enqueueOne(text, source string, now time.Time) (added, requeued bool) {
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return false, false
+	}
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	ts := now.Unix()
+	staleAfter := now.Add(-harvestCacheFresh).Unix()
+	if i, ok := q.index[text]; ok {
+		it := &q.items[i]
+		if it.DoneAt > 0 && it.DoneAt <= staleAfter {
+			it.DoneAt = 0
+			it.WithResult = 0
+			it.Note = ""
+			it.AddedAt = ts
+			q.appendRecords([]string{recordLine(harvestQueueRecord{Op: "requeue", Text: text, At: ts})})
+			return false, true
+		}
+		return false, false
+	}
+	q.index[text] = len(q.items)
+	q.items = append(q.items, harvestItem{Text: text, Source: source, AddedAt: ts})
+	q.appendRecords([]string{recordLine(harvestQueueRecord{Op: "add", Text: text, Source: source, At: ts})})
+	return true, false
+}
+
 // resetClaims 清空运行占位（收尾/重启后让未完成的词重新可领取）。
 func (q *harvestQueue) resetClaims() {
 	q.mu.Lock()

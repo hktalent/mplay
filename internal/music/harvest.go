@@ -51,103 +51,160 @@ const (
 	gequbaoHotWordsPages = 1
 )
 
-// HarvestKeywords 采集各音源官网的热门/搜索词，按优先级合并去重。
+// harvestStep 是一个采集来源。按顺序执行，用 start 支持跨天从某个来源继续。
+type harvestStep struct {
+	id  string
+	run func(context.Context, *keywordCollector) []HarvestSource
+}
+
+func (s *Searcher) harvestSteps() []harvestStep {
+	return []harvestStep{
+		{"gequbao-hot-music", func(ctx context.Context, c *keywordCollector) []HarvestSource {
+			return []HarvestSource{s.harvestGequbaoSource(ctx, c, "gequbao-hot-music", "/hot-music", gequbaoHotMusicPages, parseGequbaoMusicHTML)}
+		}},
+		{"gequbao-week-download", func(ctx context.Context, c *keywordCollector) []HarvestSource {
+			return []HarvestSource{s.harvestGequbaoSource(ctx, c, "gequbao-week-download", "/top/week-download", gequbaoWeekPages, parseGequbaoMusicHTML)}
+		}},
+		{"gequbao-week-search", func(ctx context.Context, c *keywordCollector) []HarvestSource {
+			return []HarvestSource{s.harvestGequbaoSource(ctx, c, "gequbao-week-search", "/top/week-search", gequbaoWeekPages, parseGequbaoSearchHTML)}
+		}},
+		{"gequbao-hot-words", func(ctx context.Context, c *keywordCollector) []HarvestSource {
+			return []HarvestSource{s.harvestGequbaoSource(ctx, c, "gequbao-hot-words", "/hot-words", gequbaoHotWordsPages, parseGequbaoSearchHTML)}
+		}},
+		{"qq-toplist", func(ctx context.Context, c *keywordCollector) []HarvestSource {
+			return []HarvestSource{s.HarvestQQToplist(ctx, c)}
+		}},
+		{"qq-singers", func(ctx context.Context, c *keywordCollector) []HarvestSource {
+			return []HarvestSource{s.HarvestQQSingers(ctx, c)}
+		}},
+		{"qq-category", func(ctx context.Context, c *keywordCollector) []HarvestSource {
+			return []HarvestSource{s.HarvestQQCategory(ctx, c)}
+		}},
+		{"kuwo-rank", func(ctx context.Context, c *keywordCollector) []HarvestSource {
+			return []HarvestSource{s.HarvestKuwoRanks(ctx, c)}
+		}},
+		{"kuwo-singers", func(ctx context.Context, c *keywordCollector) []HarvestSource {
+			return []HarvestSource{s.HarvestKuwoSingers(ctx, c)}
+		}},
+		{"kuwo-playlists", func(ctx context.Context, c *keywordCollector) []HarvestSource {
+			return []HarvestSource{s.HarvestKuwoPlaylists(ctx, c)}
+		}},
+		{"kuwo-hot", func(ctx context.Context, c *keywordCollector) []HarvestSource {
+			var out []HarvestSource
+			words, err := s.kuwoHotWords(ctx, "")
+			if err != nil {
+				out = append(out, HarvestSource{ID: "kuwo-hot", Error: err.Error()})
+			} else {
+				before := c.len()
+				for _, w := range words {
+					c.add(w, "kuwo-hot")
+				}
+				out = append(out, HarvestSource{ID: "kuwo-hot", Count: c.len() - before})
+			}
+			if len(words) > 0 {
+				before := c.len()
+				for i, seed := range words {
+					if i >= 5 || c.len() >= c.max || ctx.Err() != nil {
+						break
+					}
+					sugs, err := s.kuwoHotWords(ctx, seed)
+					if err != nil {
+						continue
+					}
+					for j, w := range sugs {
+						if j >= 4 {
+							break
+						}
+						c.add(w, "kuwo-suggest")
+					}
+				}
+				out = append(out, HarvestSource{ID: "kuwo-suggest", Count: c.len() - before})
+			}
+			return out
+		}},
+		{"gequbao-hot", func(ctx context.Context, c *keywordCollector) []HarvestSource {
+			before := c.len()
+			words, err := s.gequbaoHotWords(ctx)
+			if err != nil {
+				return []HarvestSource{{ID: "gequbao-hot", Error: err.Error()}}
+			}
+			for _, w := range words {
+				c.add(w, "gequbao-hot")
+			}
+			return []HarvestSource{{ID: "gequbao-hot", Count: c.len() - before}}
+		}},
+		{"charts", func(ctx context.Context, c *keywordCollector) []HarvestSource {
+			before := c.len()
+			charts := s.Charts(ctx, 12)
+			for _, ch := range charts {
+				for _, it := range ch.Items {
+					c.add(it.Title, "chart-"+ch.ID)
+				}
+			}
+			errStr := ""
+			for _, ch := range charts {
+				if ch.Error != "" {
+					errStr = ch.Error
+					break
+				}
+			}
+			return []HarvestSource{{ID: "charts", Count: c.len() - before, Error: errStr}}
+		}},
+	}
+}
+
+// HarvestKeywordsFrom 从第 start 个来源开始采集，每收到一个词就回调 onAdd
+// （用于边采边入队，避免长时间采集完才落盘）。返回本轮采集到的词数、各来源
+// 统计，以及下一轮应当从哪个来源开始（预算用完就顺移，保证各来源轮流跑到）。
+func (s *Searcher) HarvestKeywordsFrom(ctx context.Context, max, start int, onAdd func(string, string)) (int, []HarvestSource, int) {
+	if max <= 0 || max > harvestMaxKeywords {
+		max = harvestMaxKeywords
+	}
+	c := &keywordCollector{seen: map[string]bool{}, max: max, onAdd: onAdd}
+	steps := s.harvestSteps()
+	if start < 0 || start >= len(steps) {
+		start = 0
+	}
+	var sources []HarvestSource
+	next := 0
+	i := start
+	for ; i < len(steps); i++ {
+		if ctx.Err() != nil {
+			break
+		}
+		sources = append(sources, steps[i].run(ctx, c)...)
+		if ctx.Err() != nil {
+			i++
+			break
+		}
+	}
+	if i < len(steps) {
+		// 预算用完：剩下的来源本轮不跑，标记出来便于排查。
+		for j := i; j < len(steps); j++ {
+			sources = append(sources, HarvestSource{ID: steps[j].id, Error: "本轮采集预算用完，下次继续"})
+		}
+		next = i
+	}
+	if next >= len(steps) {
+		next = 0
+	}
+	return len(c.list), sources, next
+}
+
+// HarvestKeywords 采集全部来源（兼容旧调用）。
 func (s *Searcher) HarvestKeywords(ctx context.Context, max int) ([]HarvestCandidate, []HarvestSource) {
 	if max <= 0 || max > harvestMaxKeywords {
 		max = harvestMaxKeywords
 	}
 	c := &keywordCollector{seen: map[string]bool{}, max: max}
+	steps := s.harvestSteps()
 	var sources []HarvestSource
-
-	// 歌曲宝的四个榜单是这一版的重点：热歌、周搜索、周下载、热词。
-	// 先采它们，避免被酷我热词占满预算；每个榜单内部按分页抓取并去重。
-	sources = append(sources,
-		s.harvestGequbaoSource(ctx, c, "gequbao-hot-music", "/hot-music", gequbaoHotMusicPages, parseGequbaoMusicHTML),
-		s.harvestGequbaoSource(ctx, c, "gequbao-week-download", "/top/week-download", gequbaoWeekPages, parseGequbaoMusicHTML),
-		s.harvestGequbaoSource(ctx, c, "gequbao-week-search", "/top/week-search", gequbaoWeekPages, parseGequbaoSearchHTML),
-		s.harvestGequbaoSource(ctx, c, "gequbao-hot-words", "/hot-words", gequbaoHotWordsPages, parseGequbaoSearchHTML),
-	)
-
-	// QQ音乐三个页面：榜单取全榜 100 首（分页），歌手库取首页歌手名并补头部
-	// 歌手热门歌，分类页取分类歌单再取曲目；歌名和歌手名都进候选。
-	sources = append(sources,
-		s.HarvestQQToplist(ctx, c),
-		s.HarvestQQSingers(ctx, c),
-		s.HarvestQQCategory(ctx, c),
-	)
-
-	// 酷我三个页面：rankList 取全部榜单曲名，singers 取头部歌手的热门歌，
-	// playlists 取新歌单里的曲目；都带分页/数量保护，避免一次拉爆缓存。
-	sources = append(sources,
-		s.HarvestKuwoRanks(ctx, c),
-		s.HarvestKuwoSingers(ctx, c),
-		s.HarvestKuwoPlaylists(ctx, c),
-	)
-
-	// 酷我：官网搜索框热词 + 前几个热词的联想词。
-	var kuwoSeeds []string
-	if words, err := s.kuwoHotWords(ctx, ""); err != nil {
-		sources = append(sources, HarvestSource{ID: "kuwo-hot", Error: err.Error()})
-	} else {
-		before := c.len()
-		for _, w := range words {
-			c.add(w, "kuwo-hot")
-		}
-		kuwoSeeds = append(kuwoSeeds, words...)
-		sources = append(sources, HarvestSource{ID: "kuwo-hot", Count: c.len() - before})
-	}
-	if len(kuwoSeeds) > 0 {
-		before := c.len()
-		// 只展开前 5 个热词，每个取前 4 条联想：足够补充「搜索关键词」，
-		// 又不会把 20 个热词全部展开成上百个长尾词。
-		for i, seed := range kuwoSeeds {
-			if i >= 5 || c.len() >= c.max {
-				break
-			}
-			words, err := s.kuwoHotWords(ctx, seed)
-			if err != nil {
-				continue
-			}
-			for j, w := range words {
-				if j >= 4 {
-					break
-				}
-				c.add(w, "kuwo-suggest")
-			}
-		}
-		sources = append(sources, HarvestSource{ID: "kuwo-suggest", Count: c.len() - before})
-	}
-
-	// 歌曲宝首页「昨日搜索排行」等链接，作为四个榜单之外的补充。
-	before := c.len()
-	if words, err := s.gequbaoHotWords(ctx); err != nil {
-		sources = append(sources, HarvestSource{ID: "gequbao-hot", Error: err.Error()})
-	} else {
-		for _, w := range words {
-			c.add(w, "gequbao-hot")
-		}
-		sources = append(sources, HarvestSource{ID: "gequbao-hot", Count: c.len() - before})
-	}
-
-	// 三平台榜单曲名：网易云/酷狗/酷我没有独立热词接口时也能贡献「热门」。
-	before = c.len()
-	charts := s.Charts(ctx, 12)
-	if len(charts) > 0 {
-		for _, ch := range charts {
-			for _, it := range ch.Items {
-				c.add(it.Title, "chart-"+ch.ID)
-			}
-		}
-	}
-	chartErr := ""
-	for _, ch := range charts {
-		if ch.Error != "" {
-			chartErr = ch.Error
+	for _, st := range steps {
+		if ctx.Err() != nil {
 			break
 		}
+		sources = append(sources, st.run(ctx, c)...)
 	}
-	sources = append(sources, HarvestSource{ID: "charts", Count: c.len() - before, Error: chartErr})
-
 	return c.list, sources
 }
 
@@ -177,9 +234,10 @@ func (s *Searcher) PrewarmSearch(ctx context.Context, q string, limit int) (int,
 }
 
 type keywordCollector struct {
-	seen map[string]bool
-	list []HarvestCandidate
-	max  int
+	seen  map[string]bool
+	list  []HarvestCandidate
+	max   int
+	onAdd func(text, source string)
 }
 
 func (c *keywordCollector) len() int { return len(c.list) }
@@ -198,6 +256,9 @@ func (c *keywordCollector) add(text, source string) {
 	}
 	c.seen[k] = true
 	c.list = append(c.list, HarvestCandidate{Text: text, Source: source})
+	if c.onAdd != nil {
+		c.onAdd(text, source)
+	}
 }
 
 var harvestNoise = map[string]bool{

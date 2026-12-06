@@ -171,3 +171,23 @@ func TestHarvestQueueRequeuesStaleDone(t *testing.T) {
 		t.Fatalf("重新入队后应待跑 1 个，got %d", p)
 	}
 }
+
+func TestHarvestQueueEnqueueOnePersists(t *testing.T) {
+	dir := t.TempDir()
+	q := newHarvestQueue(dir)
+	q.enqueueOne("晴天", "kuwo-rank", time.Now())
+	q.enqueueOne("晴天", "kuwo-rank", time.Now()) // 去重
+	q.enqueueOne("夜曲", "qq-singers", time.Now())
+	if p, d, tot, _ := q.counts(); p != 2 || d != 0 || tot != 2 {
+		t.Fatalf("入队计数错误 pending=%d done=%d total=%d", p, d, tot)
+	}
+	q2 := newHarvestQueue(dir)
+	if p, d, tot, _ := q2.counts(); p != 2 || d != 0 || tot != 2 {
+		t.Fatalf("重启后应能重放 journal：pending=%d done=%d total=%d", p, d, tot)
+	}
+	q2.markDone("晴天", 3, "")
+	q3 := newHarvestQueue(dir)
+	if p, d, tot, _ := q3.counts(); p != 1 || d != 1 || tot != 2 {
+		t.Fatalf("完成标记未落盘：pending=%d done=%d total=%d", p, d, tot)
+	}
+}

@@ -39,9 +39,13 @@ const (
 	harvestMinute      = 30
 	harvestWorkers     = 3
 	harvestKeywordWait = 250 * time.Millisecond
-	harvestJobTimeout  = 6 * time.Hour
-	harvestPerKeyword  = 20 * time.Second
-	harvestCacheFresh  = 72 * time.Hour
+	harvestJobTimeout  = 4 * time.Hour // 每晚总预算，跑完就收，不无限跑
+	// 单轮采集预算：采集很慢（数万请求），给它单独封顶；到点立刻转去预热
+	// 队列里已有的词，剩下的来源下一轮从当前位置继续。
+	harvestCollectTimeout     = 90 * time.Minute
+	harvestIdleCollectTimeout = 15 * time.Minute
+	harvestPerKeyword         = 20 * time.Second
+	harvestCacheFresh         = 72 * time.Hour
 
 	// 白天空闲补跑（v4.2.0）：只在整机真闲着时单线程跑，避免和前台抢带宽/CPU。
 	harvestDayStartHour    = 8
@@ -57,19 +61,21 @@ const (
 )
 
 type harvestRun struct {
-	Trigger    string                `json:"trigger"` // schedule / manual
-	StartedAt  int64                 `json:"startedAt"`
-	EndedAt    int64                 `json:"endedAt,omitempty"`
-	Collected  int                   `json:"collected"`
-	Queued     int                   `json:"queued,omitempty"`   // 本轮新入队的词
-	Requeued   int                   `json:"requeued,omitempty"` // 缓存过期、重新排队刷新的词
-	Skipped    int                   `json:"skipped,omitempty"`  // 已有新鲜缓存，本轮不再重复打音源
-	Attempted  int                   `json:"attempted"`
-	WithResult int                   `json:"withResult"`
-	Errors     []string              `json:"errors,omitempty"`
-	Left       int                   `json:"left,omitempty"` // 本轮结束时还剩多少词在队列里
-	Note       string                `json:"note,omitempty"` // 提前收尾等原因
-	Sources    []music.HarvestSource `json:"sources,omitempty"`
+	Trigger     string                `json:"trigger"` // schedule / manual
+	StartedAt   int64                 `json:"startedAt"`
+	EndedAt     int64                 `json:"endedAt,omitempty"`
+	Collected   int                   `json:"collected"`
+	Queued      int                   `json:"queued,omitempty"`   // 本轮新入队的词
+	Requeued    int                   `json:"requeued,omitempty"` // 缓存过期、重新排队刷新的词
+	Skipped     int                   `json:"skipped,omitempty"`  // 已有新鲜缓存，本轮不再重复打音源
+	Attempted   int                   `json:"attempted"`
+	WithResult  int                   `json:"withResult"`
+	Errors      []string              `json:"errors,omitempty"`
+	Left        int                   `json:"left,omitempty"`        // 本轮结束时还剩多少词在队列里
+	CollectNext int                   `json:"collectNext,omitempty"` // 下一轮从第几个采集来源开始
+	CollectDone bool                  `json:"collectDone,omitempty"` // 本轮采集是否按预算收尾
+	Note        string                `json:"note,omitempty"`        // 提前收尾等原因
+	Sources     []music.HarvestSource `json:"sources,omitempty"`
 }
 
 type harvestJob struct {
@@ -78,10 +84,11 @@ type harvestJob struct {
 	queue *harvestQueue
 	kick  chan struct{}
 
-	mu      sync.Mutex
-	running bool
-	pending string
-	last    *harvestRun
+	mu          sync.Mutex
+	running     bool
+	pending     string
+	last        *harvestRun
+	collectNext int // 跨轮采集游标：从第几个来源开始
 
 	// 白天空闲判定：idleSince 是「连续空闲」的起点，lastIdle 是上一轮
 	// 白天空闲批次的时间，两轮之间至少隔 harvestIdleGap。
@@ -111,6 +118,7 @@ func (h *harvestJob) load() {
 	var r harvestRun
 	if json.Unmarshal(b, &r) == nil && r.StartedAt > 0 {
 		h.last = &r
+		h.collectNext = r.CollectNext
 	}
 }
 
@@ -350,24 +358,53 @@ func (h *harvestJob) run(trigger string) {
 		h.queue.resetClaims()
 	}
 
-	cands, sources := h.srv.o.Search.HarvestKeywords(ctx, 0)
+	// 采集单独封顶：数万请求跑不完，到点就停，把时间留给预热队列；
+	// 下次从游标指向的来源继续（来源内从第 1 页重扫，词按去重入队）。
+	collectBudget := harvestCollectTimeout
+	if mode == "idle" {
+		collectBudget = harvestIdleCollectTimeout
+	}
+	cctx, ccancel := context.WithTimeout(ctx, collectBudget)
+	var collectMu sync.Mutex
+	queued, requeued := 0, 0
+	r.CollectNext = h.collectNext
+	count, sources, next := h.srv.o.Search.HarvestKeywordsFrom(cctx, 0, h.collectNext, func(text, src string) {
+		if h.queue == nil {
+			return
+		}
+		a, rq := h.queue.enqueueOne(text, src, started)
+		collectMu.Lock()
+		if a {
+			queued++
+		}
+		if rq {
+			requeued++
+		}
+		collectMu.Unlock()
+	})
+	r.CollectDone = cctx.Err() != nil
+	ccancel()
+	h.collectNext = next
+	r.CollectNext = next
+	r.Collected = count
 	r.Sources = sources
-	r.Collected = len(cands)
 	for _, s := range sources {
 		if s.Error != "" {
 			r.Errors = append(r.Errors, s.ID+": "+s.Error)
 		}
 	}
-	queued, requeued := 0, 0
 	pending, done, total := 0, 0, 0
 	if h.queue != nil {
-		queued, requeued = h.queue.enqueue(cands, started)
+		h.queue.flush() // 把边采边追加的 journal 压成快照
 		pending, done, total, _ = h.queue.counts()
 	}
 	r.Queued = queued
 	r.Requeued = requeued
-	log.Printf("[mplay] %s采集：%d 个候选；新入队 %d，重新入队 %d；队列共 %d（待跑 %d，已完成 %d）",
-		label, r.Collected, queued, requeued, total, pending, done)
+	log.Printf("[mplay] %s采集：%d 个候选；新入队 %d，重新入队 %d；队列共 %d（待跑 %d，已完成 %d）；下一来源 #%d",
+		label, r.Collected, queued, requeued, total, pending, done, next)
+	if r.CollectDone {
+		log.Printf("[mplay] %s采集预算 %s 用完，剩余来源下次从 #%d 继续", label, collectBudget, next)
+	}
 
 	if mode == "idle" {
 		r.Note = "白天空闲补跑"
@@ -492,6 +529,12 @@ func (h *harvestJob) status() map[string]any {
 	}
 	if h.queue != nil {
 		pending, done, total, lastSave := h.queue.counts()
+		out["collect"] = map[string]any{
+			"next":        h.collectNext,
+			"budgetNight": harvestCollectTimeout.String(),
+			"budgetIdle":  harvestIdleCollectTimeout.String(),
+			"totalBudget": harvestJobTimeout.String(),
+		}
 		out["queue"] = map[string]any{
 			"pending":  pending,
 			"done":     done,
