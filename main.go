@@ -122,8 +122,9 @@ func main() {
 	subs := lyrics.NewSubtitleClient(cfg.OSAPIKey, cfg.OSUsername, cfg.OSPassword, cacheDir)
 	searcher := music.New(cfg)
 	// 搜索结果永久落盘（v2.0.0）：key 相同的查询下次直接命中，且能被同令牌实例取走。
-	// 夜间任务会预埋歌曲宝四榜等上千个热词（v4.1.0），容量留大一些，避免第二天就被真人搜索挤掉。
-	searchCache := music.NewSearchCache(cacheDir, music.CacheStamp(cfg), 2000)
+	// 每条只缓存前 60 条结果、最多 500 个查询：夜间热词会把上千条 400+ 结果写进来，
+	// 旧缓存曾涨到 109MB，启动 Unmarshal 要 70 多秒，表现就像进程崩了。
+	searchCache := music.NewSearchCache(cacheDir, music.CacheStamp(cfg), 500)
 	searcher.SetCache(searchCache)
 
 	// 跨实例：同令牌的其他 mplay 实例（v1.7.0）。本机名没配就用主机名。
@@ -197,6 +198,18 @@ func main() {
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	// 单独记一笔退出信号：进程被外部 kill 时，日志里能看出是 TERM 还是 INT，
+	// 而不是只留一句「已退出」难以判断是崩溃还是被结束。
+	sigLog := make(chan os.Signal, 1)
+	signal.Notify(sigLog, os.Interrupt, syscall.SIGTERM)
+	go func() {
+		select {
+		case s := <-sigLog:
+			log.Printf("[mplay] 收到退出信号: %v，开始关闭", s)
+		case <-ctx.Done():
+		}
+	}()
+	defer signal.Stop(sigLog)
 	if opts.Upd != nil {
 		opts.Upd.Start(ctx)
 	}

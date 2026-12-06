@@ -22,6 +22,15 @@ import (
 	"time"
 )
 
+// 搜索缓存是「可丢的加速层」，不能让磁盘上的历史结果拖垮启动：
+// 早期每条缓存会存下 400+ 条结果，夜里预热几百个热词后文件能到 100MB+，
+// 启动时 Unmarshal 要几十秒，进程看起来像挂了。这里给条数和单条结果数封顶，
+// 并在读取时直接跳过超限的旧文件，避免再次卡启动。
+const (
+	maxCacheResults = 60
+	maxCacheBytes   = 24 << 20
+)
+
 // CacheEntry 是一条搜索缓存。
 type CacheEntry struct {
 	Query   string   `json:"query"`
@@ -75,6 +84,12 @@ func (c *SearchCache) Path() string { return c.path }
 func normalizeQuery(q string) string { return strings.ToLower(strings.Join(strings.Fields(q), " ")) }
 
 func (c *SearchCache) load() {
+	if st, err := os.Stat(c.path); err == nil && st.Size() > maxCacheBytes {
+		log.Printf("[mplay] 搜索缓存 %.1fMB 超过 %dMB，跳过加载并另存为 .oversize（下次搜索会重建精简缓存）",
+			float64(st.Size())/(1<<20), maxCacheBytes>>20)
+		_ = os.Rename(c.path, c.path+".oversize")
+		return
+	}
 	b, err := os.ReadFile(c.path)
 	if err != nil {
 		if !os.IsNotExist(err) {
@@ -96,7 +111,13 @@ func (c *SearchCache) load() {
 		if e.Query == "" {
 			continue
 		}
+		if len(e.Results) > maxCacheResults {
+			e.Results = e.Results[:maxCacheResults]
+		}
 		c.m[normalizeQuery(e.Query)] = e
+	}
+	if len(c.m) > c.max {
+		c.trimLocked()
 	}
 }
 
@@ -128,6 +149,11 @@ func (c *SearchCache) Put(q string, limit int, results []Result, errs []string) 
 	key := normalizeQuery(q)
 	if key == "" {
 		return
+	}
+	// 只缓存前 60 条：400+ 条的夜间热词结果会把缓存撑到上百 MB，
+	// 而界面/共享实际用不到那么靠后的结果。
+	if len(results) > maxCacheResults {
+		results = results[:maxCacheResults]
 	}
 	e := CacheEntry{Query: strings.TrimSpace(q), Limit: limit, At: time.Now().Unix(), Results: results, Errors: errs}
 	c.mu.Lock()

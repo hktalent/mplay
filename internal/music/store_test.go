@@ -1,6 +1,7 @@
 package music
 
 import (
+	"os"
 	"path/filepath"
 	"testing"
 )
@@ -39,5 +40,28 @@ func TestTrimEntry(t *testing.T) {
 	}
 	if got := TrimEntry(e, 0); len(got) != 3 {
 		t.Fatalf("limit=0 应原样返回: %+v", got)
+	}
+}
+
+func TestSearchCacheSkipsOversizeFile(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "search-cache.json")
+	f, err := os.Create(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Truncate(maxCacheBytes + 1); err != nil {
+		f.Close()
+		t.Fatal(err)
+	}
+	f.Close()
+
+	c := NewSearchCache(dir, "stamp", 3)
+	defer c.Close()
+	if _, ok := c.Get("周杰伦"); ok {
+		t.Fatal("超大缓存不应被加载")
+	}
+	if _, err := os.Stat(p + ".oversize"); err != nil {
+		t.Fatalf("超大缓存应被另存为 .oversize: %v", err)
 	}
 }
