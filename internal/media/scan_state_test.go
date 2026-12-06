@@ -1,6 +1,7 @@
 package media
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -64,5 +65,32 @@ func TestCompletedScanRemovesState(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(libDir, scanStateFile)); !os.IsNotExist(err) {
 		t.Fatalf("扫描完成后应删除断点文件")
+	}
+}
+
+func TestScanStopsWhenDailyBudgetExhausted(t *testing.T) {
+	dir := t.TempDir()
+	libDir := filepath.Join(dir, "cache")
+	_ = os.MkdirAll(libDir, 0o755)
+	root := filepath.Join(dir, "music")
+	_ = os.MkdirAll(root, 0o755)
+	if err := os.WriteFile(filepath.Join(root, "a.mp3"), []byte("x"), 0o644); err != nil {
+		t.Skip("无法写测试文件")
+	}
+	l := NewLibrary(libDir, func() []string { return []string{root} })
+	today := scanDayKey(time.Now())
+	if err := l.saveScanState(&scanState{
+		Day: today, WorkedSec: int64(scanDailyBudget.Seconds()), Roots: []string{root},
+		Files:    []scanFile{{Path: filepath.Join(root, "a.mp3"), Size: 1, Mtime: 1}},
+		DirFiles: map[string][]string{},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	err := l.Scan(nil)
+	if !errors.Is(err, ErrScanPaused) {
+		t.Fatalf("额度用完应立即暂停，got=%v", err)
+	}
+	if _, err := os.Stat(filepath.Join(libDir, scanStateFile)); err != nil {
+		t.Fatalf("暂停后断点文件应保留: %v", err)
 	}
 }
