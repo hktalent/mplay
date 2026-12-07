@@ -4861,6 +4861,15 @@
       VF.hintTimer = setTimeout(function () { hint.classList.add('is-gone'); }, 3600);
     }
 
+    // 舞台从卡片尺寸变成 100vw/100vh 不会触发 window resize，
+    // 用 ResizeObserver 的插件自己能跟上，靠 window resize 的必须手动捅一下
+    function vfResize() {
+      requestAnimationFrame(function () {
+        window.dispatchEvent(new Event('resize'));
+        requestAnimationFrame(function () { window.dispatchEvent(new Event('resize')); });
+      });
+    }
+
     function enterVizFocus() {
       if (VF.on) return;
       if (!S.current || !$('viz') || $('viz').hidden) {
@@ -4874,6 +4883,7 @@
       vfHintFlash();
       cancelAnimationFrame(VF.raf);
       VF.raf = requestAnimationFrame(vfLoop);
+      vfResize();
       // 顺便吃下浏览器全屏（被拒绝也没关系，CSS 已经铺满了）
       const st = $('stage');
       if (st && st.requestFullscreen && !document.fullscreenElement) {
@@ -4889,6 +4899,7 @@
       document.body.classList.remove('viz-focus');
       if (vfLayer()) vfLayer().hidden = true;
       VF.cue = null;
+      vfResize();
       if (document.fullscreenElement) {
         try { const p = document.exitFullscreen(); if (p && p.catch) p.catch(function () {}); } catch (e) { /* 忽略 */ }
       }
