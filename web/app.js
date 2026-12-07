@@ -4917,16 +4917,25 @@
         exitVizFocus();
       }
     }, true);
-    // 双击频谱区域（#viz 是 pointer-events:none，事件落在 .art 上）
-    ['viz', 'art'].forEach(function (id) {
-      const el = $(id);
-      if (!el) return;
-      el.addEventListener('dblclick', function (ev) {
+    // 双击频谱区域：绑在 #stage 的捕获阶段——有的插件会吃掉 pointer 事件（iframe / video / canvas 自带监听），
+    // 冒泡阶段收不到，捕获阶段先拿到就一定生效。
+    const stageEl = $('stage');
+    if (stageEl) {
+      stageEl.addEventListener('dblclick', function (ev) {
         if (ev.altKey) return; // Alt+双击仍然循环切换样式
+        const inViz = ev.target && ev.target.closest && ev.target.closest('#viz, .art, #viz-focus');
+        if (!inViz && !VF.on) return;
         ev.preventDefault();
         toggleVizFocus();
-      });
-    });
+      }, true);
+    }
+    // Ctrl/⌘ + Shift + I：插件的双击被吃掉时的保险入口
+    document.addEventListener('keydown', function (ev) {
+      const k = (ev.key || '').toLowerCase();
+      if (k !== 'i' || !(ev.ctrlKey || ev.metaKey) || !ev.shiftKey || ev.altKey) return;
+      ev.preventDefault(); ev.stopPropagation();
+      toggleVizFocus();
+    }, true);
     if (vfLayer()) vfLayer().addEventListener('dblclick', function () { exitVizFocus(); });
     // connectEvents 和 init 不在同一层作用域：这里挂到 window 上，别处只认这个入口
     window.MPVF = {
