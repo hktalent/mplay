@@ -2,7 +2,7 @@
    - 只缓存应用壳（/、带版本号的 JS/CSS、图标），不缓存 API 和音频流。
    - 每次发版同步更新 CACHE 名；activate 会删掉旧缓存。
 */
-const CACHE = 'mplay-shell-v55';
+const CACHE = 'mplay-shell-v56';
 // 频谱引擎单独一个缓存：应用壳升级不会清掉它；插件版本号变化时 URL 变化，
 // 新版本重新下载，旧版本留在缓存里也不会被用到。
 const VIZ_CACHE = 'mplay-viz-v1';

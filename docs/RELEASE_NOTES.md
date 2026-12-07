@@ -1,3 +1,14 @@
+## 交互鱼缸 · Boids 鱼群（频谱插件 aquarium）
+
+- **它是什么**：一个新的 iframe 型频谱插件，整块画面就是一口玻璃缸——水体、水面波纹、沙床焦散、体积光柱、水草、岩石、气泡，70 条 Boids 鱼群在里面游。不画频谱柱、波形或任何图形，只用光、水、鱼表达音乐。
+- **缸体和频谱区域一样大**：`layout()` 用相机视锥反算缸体尺寸（迭代 3 次解前表面距离，`hy = tanHalf·distFront·1.12`、`hz = hy·1.12`、`hx` 按宽高比），所以无论播放页的小窗还是全屏，缸体都铺满这个 div，不留黑边；改窗口/切全屏即时重算。
+- **鱼群算法**：O(n²) 邻居循环，分离 ×2.0 / 对齐 ×0.85 / 聚合 ×0.5，感知半径 `unit·0.34`；缸壁用 margin 线性回推避免撞壁；转向用速度叉积平滑成侧倾 roll；尾鳍按 `sin(t·(5.4+size)+phase)` 摆动。身体/尾鳍各一套 `InstancedMesh`，共用矩阵。
+- **交互**：鼠标靠近＝惊吓，鱼群散开；点击＝投食，鱼追着食物走，吃到触发涟漪；拖动＝绕缸体转视角（yaw ±0.5、pitch −0.10~0.30）。
+- **音乐驱动**：父页面经 `postMessage` 送 48 段频谱 + energy + kick；能量决定游速（`0.30+energy·0.34`）、光柱亮度、水面波纹、焦散强度；底鼓上升沿触发整缸惊吓 + 气泡从缸底重发。
+- **暂停也活着**：不播放时鱼群以 0.22 的慢速漂游，画面不静止。
+- **工程**：`web/viz-embed/aquarium/{index.html,aquarium.js,three.min.js}`（Three.js 复用 ocean 的拷贝），`web/viz/plugins/aquarium.js` 薄包装走 `MPVizEmbed`，`viz-manifest.json` 新增条目（分组「整合引擎」order 60），图标 `web/viz/icons/aquarium.webp`；`scripts/bundle-web.sh` 扩到 7 个 embed 插件，`viz-meta.js` 注入版本串 `/viz-embed/<hash>/aquarium/index.html`，服务端 `vizVersionedName()` 通用映射无需改动。
+- **实测**：1440×733 与 786×350 两种容器下缸体均铺满；空转 59–61fps；投放频谱后鱼群明显加速、kick 触发惊吓；点击投食、拖动转视角、下拉可选中「交互鱼缸 · Boids 鱼群」。
+
 ## 猜你喜欢（收藏 ≥5 首自动推荐同类歌）
 
 - **触发**：登录用户自己的收藏达到 5 首起，发现页顶部出现「猜你喜欢」。低于 5 首不显示，也不会白算。

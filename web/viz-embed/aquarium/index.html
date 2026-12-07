@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Interactive Aquarium · Boids</title>
+<style>
+  html,body{margin:0;height:100%;background:#02121a;overflow:hidden;touch-action:none}
+  #tank{display:block;width:100%;height:100%;cursor:crosshair}
+  #hint{position:fixed;left:50%;bottom:14px;transform:translateX(-50%);opacity:0;
+    font:12px/1.6 -apple-system,"PingFang SC",system-ui,sans-serif;color:rgba(190,230,240,.5);
+    letter-spacing:.06em;pointer-events:none;transition:opacity .6s;white-space:nowrap}
+</style>
+</head>
+<body>
+<canvas id="tank"></canvas>
+<div id="hint">移动鼠标：鱼群会躲 · 点击：投食 · 拖动：转视角</div>
+<script>
+  // 提示只在大窗口出现，且 8 秒后自动淡出
+  (function(){
+    var h=document.getElementById('hint');
+    function show(){ if(innerWidth<760||innerHeight<420) return; h.style.opacity='1';
+      clearTimeout(show._t); show._t=setTimeout(function(){ h.style.opacity='0'; },8000); }
+    addEventListener('resize',show); show();
+    addEventListener('pointermove',show,{passive:true});
+  })();
+</script>
+<script src="three.min.js"></script>
+<script src="aquarium.js"></script>
+</body>
+</html>

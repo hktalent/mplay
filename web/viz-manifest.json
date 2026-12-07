@@ -463,5 +463,19 @@
     "icon": "/viz/icons/vizvideo.webp",
     "source": "plugin",
     "chunk": "vizvideo"
+  },
+  {
+    "id": "aquarium",
+    "label": "交互鱼缸 · Boids 鱼群",
+    "labelEn": "Interactive Aquarium · Boids",
+    "group": "整合引擎",
+    "groupEn": "Integrated Engines",
+    "groupOrder": 15,
+    "order": 60,
+    "stageClass": "viz-embed-on",
+    "description": "鱼群自己游：鼠标靠近散开、点击投食围过来、拖动转视角；音乐能量推高流速与光束，底鼓一响整缸受惊",
+    "icon": "/viz/icons/aquarium.webp",
+    "source": "plugin",
+    "chunk": "aquarium"
   }
 ]

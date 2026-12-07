@@ -94,7 +94,7 @@ CHUNK_NAMES=(
   scope led waterfall radar vu lissajous ripples speaker
   wspark wwater worb wfog wbloomsel wbloom wlinks
   neon sand cosmos solar
-  fountain galaxy fluid water ocean
+  fountain galaxy fluid water ocean aquarium
   vizvideo
 )
 : > "$TMPDIR/chunks.tsv"
@@ -116,14 +116,15 @@ VIZ_GALAXY="v$(hash_tree "$DIST/viz-embed/galaxy")"
 VIZ_FLUID="v$(hash_tree "$DIST/viz-embed/fluid")"
 VIZ_WATER="v$(hash_tree "$DIST/viz-embed/water")"
 VIZ_OCEAN="v$(hash_tree "$DIST/viz-embed/ocean")"
+VIZ_AQUARIUM="v$(hash_tree "$DIST/viz-embed/aquarium")"
 VIZ_SOLAR="v$(hash_tree "$DIST/solar-system")"
-VIZ_BUILD="v$( { printf '%s\n' "$VIZ_FOUNTAIN" "$VIZ_GALAXY" "$VIZ_FLUID" "$VIZ_WATER" "$VIZ_OCEAN" "$VIZ_SOLAR"; cut -d' ' -f2 "$TMPDIR/chunks.tsv"; } | shasum -a 256 | cut -c1-10)"
+VIZ_BUILD="v$( { printf '%s\n' "$VIZ_FOUNTAIN" "$VIZ_GALAXY" "$VIZ_FLUID" "$VIZ_WATER" "$VIZ_OCEAN" "$VIZ_AQUARIUM" "$VIZ_SOLAR"; cut -d' ' -f2 "$TMPDIR/chunks.tsv"; } | shasum -a 256 | cut -c1-10)"
 
 # 把压缩块的真实哈希写进清单：只有块内容变化时，对应 URL 才变化。
-python3 - "$WEB/viz-manifest.json" "$TMPDIR/chunks.tsv" "$TMPDIR/viz-meta.js" "$VIZ_FOUNTAIN" "$VIZ_GALAXY" "$VIZ_FLUID" "$VIZ_WATER" "$VIZ_OCEAN" "$VIZ_SOLAR" <<'PY'
+python3 - "$WEB/viz-manifest.json" "$TMPDIR/chunks.tsv" "$TMPDIR/viz-meta.js" "$VIZ_FOUNTAIN" "$VIZ_GALAXY" "$VIZ_FLUID" "$VIZ_WATER" "$VIZ_OCEAN" "$VIZ_AQUARIUM" "$VIZ_SOLAR" <<'PY'
 import json, sys
 manifest_path, chunks_path, out_path = sys.argv[1:4]
-heavy = dict(zip(['fountain', 'galaxy', 'fluid', 'water', 'ocean', 'solar'], sys.argv[4:10]))
+heavy = dict(zip(['fountain', 'galaxy', 'fluid', 'water', 'ocean', 'aquarium', 'solar'], sys.argv[4:11]))
 chunks = {}
 for line in open(chunks_path):
     name, ver = line.split()
