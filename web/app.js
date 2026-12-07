@@ -870,6 +870,7 @@
     S.view = view;
     document.body.classList.toggle('view-discover', view === 'discover');
     document.body.classList.toggle('view-player', view === 'player');
+    if (view !== 'player' && window.MPVF) window.MPVF.exit();
     if (view !== 'library') toggleLibActions(false);
     if (view === 'library' && S.pendingLibActions) {
       S.pendingLibActions = false;
@@ -4781,8 +4782,152 @@
 
     // 播放器
     if ($('btn-eq')) $('btn-eq').addEventListener('click', function () { window.MPFX.open(); });
+    /* ── 全屏频谱：双击画面 → 频谱铺满屏幕，歌词/字幕在中央按 KTV 逐字染色 ── */
+    const VF = { on: false, cue: null, raf: 0, hintTimer: 0, lastNext: '' };
+    const VF_ACCENT = { amber: '#ffd479', green: '#7dffa8', blue: '#7cc7ff', white: '#ffffff' };
+
+    function vfLayer() { return $('viz-focus'); }
+
+    function vfRender(cue) {
+      const line = $('vf-line'), sub = $('vf-sub'), next = $('vf-next');
+      if (!line) return;
+      const accent = VF_ACCENT[S.vizColor] || VF_ACCENT.amber;
+      line.style.setProperty('--vf-accent', accent);
+      line.innerHTML = '';
+      if (!cue || !cue.t) { line.textContent = S.doc ? '♪' : (S.lyricMsg || ''); }
+      else {
+        const words = cue.words && cue.words.length ? cue.words : null;
+        if (words) {
+          // 逐字（增强型 LRC / 逐字字幕）：每个字一条渐变，唱到哪亮到哪
+          words.forEach(function (w) {
+            const sp = document.createElement('span');
+            sp.className = 'seg';
+            sp.textContent = w.w;
+            sp.dataset.s = String(w.t || cue.s || 0);
+            sp.dataset.e = String(w.e == null ? (w.t || cue.s || 0) : w.e);
+            line.appendChild(sp);
+          });
+        } else {
+          const sp = document.createElement('span');
+          sp.className = 'seg';
+          sp.textContent = cue.t;
+          sp.dataset.s = String(cue.s || 0);
+          sp.dataset.e = String(cue.e || (cue.s || 0) + 3);
+          line.appendChild(sp);
+        }
+      }
+      if (sub) {
+        const tr = (cue && cue.tr) || '';
+        sub.textContent = tr;
+        sub.hidden = !tr;
+      }
+      if (next) {
+        let nx = '';
+        try {
+          const cues = (LV.doc && LV.doc.cues) || [];
+          const i = cue ? cues.indexOf(cue) : -1;
+          nx = i >= 0 && cues[i + 1] ? (cues[i + 1].t || '') : '';
+        } catch (e) { nx = ''; }
+        next.textContent = nx;
+      }
+    }
+
+    function vfFill(t) {
+      const line = $('vf-line');
+      if (!line) return;
+      const segs = line.querySelectorAll('.seg');
+      for (let i = 0; i < segs.length; i++) {
+        const s0 = Number(segs[i].dataset.s) || 0;
+        const e0 = Number(segs[i].dataset.e) || s0;
+        const f = e0 > s0 ? Math.max(0, Math.min(1, (t - s0) / (e0 - s0))) : (t >= s0 ? 1 : 0);
+        segs[i].style.setProperty('--f', (f * 100).toFixed(1) + '%');
+      }
+    }
+
+    function vfLoop() {
+      if (!VF.on) return;
+      VF.raf = requestAnimationFrame(vfLoop);
+      const t = (player.el && player.el.currentTime) || 0;
+      const cue = LV.activeCue ? LV.activeCue() : null;
+      if (cue !== VF.cue) { VF.cue = cue; vfRender(cue); }
+      vfFill(t);
+    }
+
+    function vfHintFlash() {
+      const hint = $('vf-hint');
+      if (!hint) return;
+      hint.classList.remove('is-gone');
+      clearTimeout(VF.hintTimer);
+      VF.hintTimer = setTimeout(function () { hint.classList.add('is-gone'); }, 3600);
+    }
+
+    function enterVizFocus() {
+      if (VF.on) return;
+      if (!S.current || !$('viz') || $('viz').hidden) {
+        toast(T('先选一个频谱样式，再双击画面全屏'));
+        return;
+      }
+      VF.on = true; VF.cue = null;
+      document.body.classList.add('viz-focus');
+      if (vfLayer()) { vfLayer().hidden = false; vfLayer().style.setProperty('--vf-accent', VF_ACCENT[S.vizColor] || VF_ACCENT.amber); }
+      vfRender(LV.activeCue ? LV.activeCue() : null);
+      vfHintFlash();
+      cancelAnimationFrame(VF.raf);
+      VF.raf = requestAnimationFrame(vfLoop);
+      // 顺便吃下浏览器全屏（被拒绝也没关系，CSS 已经铺满了）
+      const st = $('stage');
+      if (st && st.requestFullscreen && !document.fullscreenElement) {
+        try { const p = st.requestFullscreen({ navigationUI: 'hide' }); if (p && p.catch) p.catch(function () {}); } catch (e) { /* 忽略 */ }
+      }
+    }
+
+    function exitVizFocus() {
+      if (!VF.on) return;
+      VF.on = false;
+      cancelAnimationFrame(VF.raf); VF.raf = 0;
+      clearTimeout(VF.hintTimer);
+      document.body.classList.remove('viz-focus');
+      if (vfLayer()) vfLayer().hidden = true;
+      VF.cue = null;
+      if (document.fullscreenElement) {
+        try { const p = document.exitFullscreen(); if (p && p.catch) p.catch(function () {}); } catch (e) { /* 忽略 */ }
+      }
+    }
+
+    function toggleVizFocus() { if (VF.on) exitVizFocus(); else enterVizFocus(); }
+
+    document.addEventListener('fullscreenchange', function () {
+      // 用户按浏览器自己的退出全屏（Esc / F11）时，把我们的模式也一起收掉
+      if (VF.on && !document.fullscreenElement) exitVizFocus();
+    });
+    document.addEventListener('keydown', function (ev) {
+      if (ev.key === 'Escape' && VF.on) {
+        ev.preventDefault(); ev.stopPropagation();
+        exitVizFocus();
+      }
+    }, true);
+    // 双击频谱区域（#viz 是 pointer-events:none，事件落在 .art 上）
+    ['viz', 'art'].forEach(function (id) {
+      const el = $(id);
+      if (!el) return;
+      el.addEventListener('dblclick', function (ev) {
+        if (ev.altKey) return; // Alt+双击仍然循环切换样式
+        ev.preventDefault();
+        toggleVizFocus();
+      });
+    });
+    if (vfLayer()) vfLayer().addEventListener('dblclick', function () { exitVizFocus(); });
+    // connectEvents 和 init 不在同一层作用域：这里挂到 window 上，别处只认这个入口
+    window.MPVF = {
+      on: function () { return VF.on; },
+      enter: enterVizFocus,
+      exit: exitVizFocus,
+      toggle: toggleVizFocus
+    };
+
     // 频谱双击：按注册表当前顺序循环切换；第三方插件也会自动加入循环。
     const cycleViz = function (ev) {
+      if (!ev.altKey) return; // 双击现在归全屏频谱，Alt+双击才切下一个
       ev.preventDefault();
       const list = VIZ ? VIZ.list().map(function (p) { return p.id; }) :
         ['cosmos', 'neon', 'bars', 'mirror', 'dots', 'bands3'];
@@ -5881,7 +6026,8 @@
       toastErr: toastErr,
       fmtTime: fmtTime,
       itemFromEntry: itemFromEntry,
-      loadLibrary: function () { return loadLibrary(); }
+      loadLibrary: function () { return loadLibrary(); },
+      vizFocus: window.MPVF
     };
   }
 

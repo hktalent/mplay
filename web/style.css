@@ -3672,3 +3672,73 @@ body[data-song-view="list"] #search-results .cards-grid .track-row:hover .track-
   #viz-params .viz-param-dir { flex-wrap: wrap; }
   #viz-params .viz-param-dir .input { flex: 1 1 100%; }
 }
+
+/* ── 全屏频谱：双击画面进入，歌词 / 字幕在屏幕中央按 KTV 节奏逐字染色，Esc 还原 ── */
+body.viz-focus { overflow: hidden; }
+body.viz-focus .topbar,
+body.viz-focus .site-footer,
+body.viz-focus .player-path,
+body.viz-focus .player-bar,
+body.viz-focus .lyric-side,
+body.viz-focus .mini-bar,
+body.viz-focus .search-history,
+body.viz-focus .mp-ops-fab,
+body.viz-focus .mp-acct-fab,
+body.viz-focus .mp-sm-fab,
+body.viz-focus .stage-badges { display: none !important; }
+body.viz-focus #stage {
+  position: fixed; inset: 0; z-index: 300;
+  width: 100vw; height: 100vh; min-height: 0;
+  border: 0; border-radius: 0; background: #000;
+}
+body.viz-focus #stage .art { border-radius: 0; }
+body.viz-focus #stage .art-glow,
+body.viz-focus #stage .art-inner > img,
+body.viz-focus #stage .art-inner > .art-letter,
+body.viz-focus #stage .art-caption { opacity: 0; pointer-events: none; }
+body.viz-focus #stage #subtitle-overlay { display: none; }
+body.viz-focus #stage .viz.art-viz { opacity: 1; mix-blend-mode: normal; }
+body.viz-focus #stage .stage-badges { opacity: .4; }
+
+.viz-focus {
+  position: absolute; inset: 0; z-index: 6;
+  display: flex; align-items: center; justify-content: center;
+  padding: 7vh 8vw; pointer-events: none;
+  background: radial-gradient(120% 92% at 50% 50%, rgba(0, 0, 0, 0) 34%, rgba(0, 0, 0, .5) 100%);
+  animation: vf-in .22s ease-out;
+}
+@keyframes vf-in { from { opacity: 0; } to { opacity: 1; } }
+.viz-focus .vf-center { width: 100%; max-width: 1180px; text-align: center; }
+.viz-focus .vf-line {
+  font-size: clamp(26px, 4.2vw, 60px);
+  font-weight: 700; line-height: 1.3; letter-spacing: .02em;
+  color: rgba(255, 255, 255, .3);
+  text-shadow: 0 8px 34px rgba(0, 0, 0, .62);
+  word-break: break-word;
+}
+/* KTV：每个字（或整句）一条渐变，--f 由播放进度驱动，唱到哪儿亮到哪儿 */
+.viz-focus .vf-line .seg {
+  background-image: linear-gradient(90deg,
+    var(--vf-accent, #ffd479) var(--f, 0%),
+    rgba(255, 255, 255, .3) var(--f, 0%));
+  -webkit-background-clip: text; background-clip: text;
+  color: transparent; -webkit-text-fill-color: transparent;
+}
+.viz-focus .vf-sub {
+  margin-top: 1.1vh; font-size: clamp(14px, 1.6vw, 23px);
+  color: rgba(255, 255, 255, .62); text-shadow: 0 6px 22px rgba(0, 0, 0, .6);
+}
+.viz-focus .vf-next {
+  margin-top: 2.2vh; font-size: clamp(13px, 1.4vw, 20px);
+  color: rgba(255, 255, 255, .42); text-shadow: 0 6px 22px rgba(0, 0, 0, .55);
+}
+.viz-focus .vf-hint {
+  position: absolute; left: 0; right: 0; bottom: 22px;
+  text-align: center; font-size: 12.5px; letter-spacing: .04em;
+  color: rgba(255, 255, 255, .5); transition: opacity .5s;
+}
+.viz-focus .vf-hint.is-gone { opacity: 0; }
+@media (max-width: 640px) {
+  .viz-focus { padding: 8vh 6vw; }
+  .viz-focus .vf-next { display: none; }
+}

@@ -20,7 +20,7 @@
 <title>mplay 随身影音 · 本地曲库与在线搜歌播放器</title>
 <link rel="icon" href="/static/icon.png" type="image/png" sizes="64x64">
 <link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
-<link rel="stylesheet" href="/style.min.css?v=20261207z8">
+<link rel="stylesheet" href="/style.min.css?v=20261207zf">
 <meta property="og:locale" content="zh_CN">
 <meta property="og:locale:alternate" content="en_US">
 <meta property="og:type" content="website">
@@ -65,8 +65,8 @@
   ]
 }
 </script>
-<link rel="preload" href="/app.bundle.js?v=20261207z8" as="script">
-<script defer src="/app.bundle.js?v=20261207z8" nonce="__CSP_NONCE__"></script>
+<link rel="preload" href="/app.bundle.js?v=20261207zf" as="script">
+<script defer src="/app.bundle.js?v=20261207zf" nonce="__CSP_NONCE__"></script>
 </head>
 <body>
 <header class="topbar">
@@ -287,6 +287,14 @@
           <div class="subtitle-overlay" id="subtitle-overlay" hidden>
             <div class="sub-line" id="sub-line"></div>
             <div class="sub-trans" id="sub-trans"></div>
+          </div>
+          <div class="viz-focus" id="viz-focus" hidden aria-live="polite">
+            <div class="vf-center">
+              <div class="vf-line" id="vf-line"></div>
+              <div class="vf-sub" id="vf-sub" hidden></div>
+              <div class="vf-next" id="vf-next"></div>
+            </div>
+            <div class="vf-hint" id="vf-hint">双击画面或按 Esc 退出全屏频谱</div>
           </div>
           <div class="stage-badges" id="stage-badges"></div>
           <div class="stage-msg" id="stage-msg" hidden></div>
