@@ -724,6 +724,39 @@
   // 从播放页按路径/返回键回搜索时，用离开前的快照原地恢复，
   // 不再重新打接口 —— 否则同样的查询会换一批结果，观感就是「页面刷新了」。
   let lastSearchSnapshot = null;
+  // v3.4.5：搜索结果是「一次请求的快照」，刷新/从播放页回搜索时重新打接口
+  // 会换一批结果（音源排序、缓存命中都在变），所以存一份到 sessionStorage，
+  // 同一个查询原样恢复，只有用户主动重新搜索才刷新。
+  const SEARCH_SNAP_KEY = 'mplay.searchSnap.v1';
+  function persistSearchSnap(snap) {
+    if (!snap) return;
+    try {
+      const body = JSON.stringify(snap);
+      if (body.length < 2 * 1024 * 1024) sessionStorage.setItem(SEARCH_SNAP_KEY, body);
+    } catch (e) { /* 配额满/隐私模式：不影响搜索本身 */ }
+  }
+  function readSearchSnap() {
+    try {
+      const raw = sessionStorage.getItem(SEARCH_SNAP_KEY);
+      return raw ? JSON.parse(raw) : null;
+    } catch (e) { return null; }
+  }
+  function applySearchSnap(snap) {
+    if (!snap || !snap.data || !snap.q) return false;
+    lastSearchSnapshot = snap;
+    S.lastQuery = snap.q;
+    LS.set('lastQuery', snap.q);
+    S.searchMode = snap.mode === 'lyric' ? 'lyric' : 'song';
+    S.searchPage = Math.max(1, Number(snap.page) || 1);
+    const input = $('q');
+    if (input) input.value = snap.q;
+    syncSegmented();
+    syncSearchClear();
+    hideSearchHistory();
+    if (S.searchMode === 'lyric') renderLyricSearch(snap.data);
+    else renderSongSearch(snap.data, snap.lib || { items: [], total: 0 }, S.searchPage);
+    return true;
+  }
   let restoreSearchOnRoute = false;
   // 从播放页回原界面时保留原 DOM（收藏/列表/发现的滚动和已加载内容都不重来）。
   let restoreOriginView = false;
@@ -919,15 +952,14 @@
       syncSegmented();
       syncSearchClear();
       hideSearchHistory();
-      const snap = lastSearchSnapshot;
-      if (restoreSearchOnRoute && snap && snap.q === q && snap.mode === mode) {
+      const snap = lastSearchSnapshot || readSearchSnap();
+      if (snap && snap.q === q && snap.mode === mode) {
+        // 同一个查询：原样恢复上次那批结果，别重新打接口换一批。
+        const scroll = restoreSearchOnRoute && snap.scroll;
         restoreSearchOnRoute = false;
-        S.lastQuery = q;
-        S.searchPage = snap.page;
-        if (mode === 'lyric') renderLyricSearch(snap.data);
-        else renderSongSearch(snap.data, snap.lib, snap.page);
+        applySearchSnap(snap);
         const sv = $('search-results');
-        if (sv && snap.scroll) requestAnimationFrame(function () { sv.scrollTop = snap.scroll; });
+        if (sv && scroll) requestAnimationFrame(function () { sv.scrollTop = scroll; });
       } else {
         restoreSearchOnRoute = false;
         runSearch(q);
@@ -2863,6 +2895,13 @@
     mode = mode === 'lyric' ? 'lyric' : 'song';
     const input = $('q');
     if (!q) {
+      // 输入框空着直接点搜索：回到上一次的查询与结果，而不是一片空白。
+      const snap = lastSearchSnapshot || readSearchSnap();
+      if (snap && snap.q) {
+        applySearchSnap(snap);
+        go('search', { q: snap.q, mode: snap.mode });
+        return;
+      }
       if (input) input.focus();
       return;
     }
@@ -2912,6 +2951,7 @@
       if (S.searchMode === 'lyric') {
         const data = await api('/api/search/lyrics?q=' + encodeURIComponent(q));
         lastSearchSnapshot = { q: q, page: page, mode: 'lyric', data: data, lib: null };
+        persistSearchSnap(lastSearchSnapshot);
         renderLyricSearch(data);
         hideSearchPager();
       } else {
@@ -2925,6 +2965,7 @@
           .catch(function (e) { return { query: q, results: [], total: 0, page: page, pageSize: 20, totalPages: 1, errors: [e.message || '在线音源不可用'] }; });
         const lib = await libP;
         lastSearchSnapshot = { q: q, page: page, mode: 'song', data: data, lib: lib };
+        persistSearchSnap(lastSearchSnapshot);
         renderSongSearch(data, lib, page);
       }
     } catch (e) {
@@ -6222,11 +6263,15 @@
     }
     show(r.view);
     if (r.view === 'search' && r.params.get('q')) {
-      $('q').value = r.params.get('q');
+      const bootQ = r.params.get('q');
+      $('q').value = bootQ;
       S.searchMode = r.params.get('mode') === 'lyric' ? 'lyric' : 'song';
       syncSegmented();
       syncSearchClear();
-      runSearch(r.params.get('q'));
+      const snap = readSearchSnap();
+      if (!(snap && snap.q === bootQ && snap.mode === S.searchMode && applySearchSnap(snap))) {
+        runSearch(bootQ);
+      }
     }
 
     try {

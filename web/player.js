@@ -169,11 +169,20 @@
       el.setAttribute('hidden', '');
     }
     el.setAttribute('playsinline', '');
+    // 元素一旦进过 WebAudio 就永久绑定，之后放跨域音源会被静音（进度照走没声音）。
+    // 遇到这种就先改用同源中转地址，宁可绕一道也不能静音。
+    if (el.__mpSrc && !canFX(item) && item.fallbackUrl && canFX({ url: item.fallbackUrl })) {
+      item = Object.assign({}, item, { url: item.fallbackUrl, fallbackUrl: '', viaProxy: true });
+      this.item = item;
+    }
     el.src = item.url;
     el.load();
     // 只有「用户调过 EQ / 开过空间音效」才建 WebAudio 链：默认播放路径保持原样，
     // 对端直连（可能跨域无 CORS）也不会因为进了 WebAudio 而静音。
-    if (this.fx || this.wantFX()) this.fxActive = this.ensureFX(item);
+    if (this.fx || this.wantFX()) {
+      this.fxActive = this.ensureFX(item);
+      if (this.fx && canFX(item)) this.attachFX(el);
+    }
     if (this.isVideo) {
       el.style.objectFit = 'contain';
     }
@@ -2291,12 +2300,13 @@
       const up = !!this.fxOpts.upsample;
       if (up) opts.sampleRate = 48000; // 不支持时浏览器会忽略，不影响播放
       const ctx = new AC(opts);
-      const src = ctx.createMediaElementSource(this.el);
-      // 记住「元素 → 源节点」：无缝播放换掉播放元素后要把它接回同一条链
-      this.el.__mpSrc = src;
+      // v3.4.5：这里只搭链、不碰播放元素。跨域音源一旦被 createMediaElementSource
+      // 接管就会被浏览器永久静音——进度条照走、一点声音没有，而且不可撤销。
+      // 元素在 attachFX 时才接进来，而且只接同源地址。
+      const src = ctx.createGain();
+      src.gain.value = 1;
       const elGain = ctx.createGain();
       elGain.gain.value = 1;
-      this.el.__mpGain = elGain;
 
       // 1) EQ（沿用 v1.9.0 的三段）
       const low = ctx.createBiquadFilter();
@@ -2412,6 +2422,7 @@
       this.applySpace(this.space);
       this.applyFx(this.fxOpts);
       this.applyVolume();
+      if (this.item && canFX(this.item)) this.attachFX(this.el);
       this.startDynamics();
       return true;
     } catch (e) {
@@ -2425,6 +2436,8 @@
   Player.prototype.attachFX = function (el) {
     const fx = this.fx;
     if (!fx || !fx.ctx || !el) return null;
+    // 跨域元素接进 WebAudio = 静音；没设 src 的元素也一样，宁可不接。
+    if (!canAnalyze(el.currentSrc || el.src || '')) return null;
     try {
       let src = el.__mpSrc;
       if (!src) { src = fx.ctx.createMediaElementSource(el); el.__mpSrc = src; }
@@ -2630,8 +2643,8 @@
     if (this.fx || !this.wantFX()) return;
     const run = function () {
       if (self.fx) return;
-      // 还没选歌，只要给 canFX 一个同源地址把链路建起来；真正播放时
-      // createMediaElementSource 已经绑定在同一个 <video> 上，直接复用。
+      // 还没选歌，先把链搭好（不含任何元素，不会静音任何音源）；
+      // 真正播放时由 attachFX 把同源元素接进链，第一次出声就只剩媒体请求。
       self.fxActive = self.ensureFX({ url: global.location.origin + '/' });
     };
     if (global.requestIdleCallback) {

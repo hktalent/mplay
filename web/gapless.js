@@ -119,10 +119,7 @@
     try { cur.removeAttribute('id'); } catch (e) {}
     try { homeEl.setAttribute('id', 'video'); } catch (e) {}
     p.el = homeEl;
-    if (p.fx && p.attachFX) {
-      var hn = p.attachFX(homeEl);
-      if (hn && p.fx) { try { p.fx.src.disconnect(); } catch (e) {} p.fx.src = hn.src; }
-    }
+    if (p.fx && p.attachFX) p.attachFX(homeEl);
     rebind(homeEl);
     p.isVideo = true;
     try { window.dispatchEvent(new CustomEvent('mplay:element')); } catch (e) {}
@@ -198,10 +195,7 @@
     }
 
     var promoted = aux;
-    if (p.fx && p.attachFX) {
-      var gn = p.attachFX(promoted);
-      if (gn && p.fx) { try { p.fx.src.disconnect(); } catch (e) {} p.fx.src = gn.src; }
-    }
+    if (p.fx && p.attachFX) p.attachFX(promoted);
     p.el = promoted;
     aux = null;
     promoteToDOM(old, promoted);
