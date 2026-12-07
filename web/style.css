@@ -3643,10 +3643,31 @@ body[data-song-view="list"] #search-results .cards-grid .track-row:hover .track-
 .stage.viz-video-on .art-artist { color: rgba(255, 255, 255, 0.74); }
 .stage.viz-video-on .art .art-viz canvas { border-radius: 0; }
 
-/* 频谱插件独有参数（设置 → 频谱样式下方） */
-#viz-params { margin: 2px 0 10px; }
+/* 频谱插件独有参数：紧贴「频谱样式」选择器，标题直接写插件名，视觉上属于这个插件 */
+#viz-params {
+  margin: 0 0 12px;
+  padding: 12px 14px 10px;
+  border: 1px solid var(--line, rgba(255, 255, 255, 0.08));
+  border-left: 2px solid var(--accent, #f0b24a);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.025);
+}
+#viz-params .viz-params-head {
+  display: flex; align-items: baseline; justify-content: space-between; gap: 12px;
+  margin-bottom: 8px; flex-wrap: wrap;
+}
+#viz-params .viz-params-head b { font-size: 13.5px; }
+#viz-params .viz-params-head span { font-size: 11.5px; color: var(--cover-dim, #9fb0c6); }
+#viz-params .viz-params-empty { margin: 0; }
 #viz-params .field-row { margin: 6px 0; }
+#viz-params .viz-param-dir { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; }
+#viz-params .viz-param-dir .input { flex: 1 1 auto; min-width: 0; }
 #viz-params .viz-param-range { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0; }
 #viz-params .viz-param-range input { flex: 1; min-width: 0; }
 #viz-params .viz-param-range b { min-width: 54px; text-align: right; font-size: 12px; color: var(--cover-dim, #9fb0c6); }
 #viz-params .mini-btn.is-on { border-color: var(--accent); color: var(--accent); }
+@media (max-width: 640px) {
+  #viz-params { padding: 10px 11px 8px; }
+  #viz-params .viz-param-dir { flex-wrap: wrap; }
+  #viz-params .viz-param-dir .input { flex: 1 1 100%; }
+}

@@ -97,8 +97,13 @@
       this.ro = new ResizeObserver(() => { /* 纯视频，不需要按尺寸重绘 */ });
       this.ro.observe(el0);
     }
-    // 设置页保存目录后派发 mpviz:videos：立刻重拉，不用切走再切回。
-    this.onCfg = () => this.load();
+    // 参数面板里改目录（mpviz:reload）或老事件（mpviz:videos）都会立刻重拉清单。
+    this.onCfg = (ev) => {
+      const cfg = ev && ev.detail && ev.detail.config;
+      if (cfg && cfg !== 'vizVideoDir') return;
+      this.load();
+    };
+    document.addEventListener('mpviz:reload', this.onCfg);
     document.addEventListener('mpviz:videos', this.onCfg);
 
     this.load();
@@ -126,13 +131,21 @@
   };
 
   // 拉服务端清单（设置里的目录）。
-  VizVideo.prototype.load = function () {
+  // 服务端在受 TCC 保护的目录上可能先返回 loading（后台还在扫），这里自动重试，
+  // 不要一上来就提示「目录里没有视频」。
+  VizVideo.prototype.load = function (retry) {
     if (this.dead) return;
+    const n = retry || 0;
     fetch('/api/viz/videos', { cache: 'no-store' })
       .then((r) => r.json())
       .then((d) => {
         if (this.dead) return;
         const list = (d && d.videos) || [];
+        if (d && d.loading) {
+          if (!this.list.length) this.hintText('正在读取视频目录…', false);
+          if (n < 40) this.retryTimer = setTimeout(() => this.load(n + 1), 1200);
+          return;
+        }
         if (!list.length) {
           this.hintText((d && d.error) || '视频目录里没有可用视频', true);
           return;
@@ -337,7 +350,9 @@
 
   VizVideo.prototype.destroy = function () {
     this.dead = true;
+    if (this.retryTimer) clearTimeout(this.retryTimer);
     if (this.ro) this.ro.disconnect();
+    document.removeEventListener('mpviz:reload', this.onCfg);
     document.removeEventListener('mpviz:videos', this.onCfg);
     this.vids.forEach((v) => {
       try {
@@ -361,6 +376,9 @@
     stageClass: 'viz-video-on',
     description: '设置里指定本地视频目录，静音逐个播放，播完自动下一支，画面本身就是频谱',
     params: [
+      { key: 'dir', label: '视频目录', type: 'dir', config: 'vizVideoDir', default: '',
+        placeholder: '绝对路径，例如 /Users/you/Movies/风景',
+        help: '按文件名顺序静音轮播这个目录（含三层子目录）里的视频。放「影片」目录最稳：下载 / 桌面 / 文稿受 macOS 隐私保护，后台服务读不到会被卡住。' },
       { key: 'fit', label: '画面裁切', type: 'select', default: 'cover',
         options: [{ value: 'cover', label: '铺满（裁切边缘）' }, { value: 'contain', label: '完整显示（留黑边）' }],
         help: '竖屏风景用「铺满」更满；宽画幅用「完整显示」不裁切。' },

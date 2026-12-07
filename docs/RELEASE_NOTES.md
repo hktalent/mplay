@@ -3,15 +3,18 @@
 - **纯视频，不画频谱**：这个插件把整块封面区交给本地视频，静音循环播放，"画面本身就是频谱"。没有频谱带、没有柱状图，也不吃音频数据。
 - **静音与自动轮播**：两块 `<video>` 在设 `src` 之前就置位 `muted / defaultMuted / volume=0 / playsInline`，声音永远来自播放器；一块播一块预载，`ended` 自动下一支，交叉淡入可调；解码不了（mkv / HEVC）自动跳过，整轮都失败才停在提示上。
 - **不依赖播放器状态**：选中插件就开始无声轮播，播放器暂停只影响频谱数据，风景底图照常走。
-- **两条取片路径**：① 设置里配「视频频谱素材」目录，服务端 `GET /api/viz/videos` 递归三层列视频，`GET /api/viz/video?n=<rel>` 走 `http.ServeContent` 的 Range 流（206 + `Content-Range`，路径穿越 404）；② 直接点画面里的「选择本地视频文件夹」，浏览器读目录给 blob，完全不需要服务端配置。
+- **两条取片路径**：① 在插件自己的参数里配「视频目录」，服务端 `GET /api/viz/videos` 递归三层列视频，`GET /api/viz/video?n=<rel>` 走 `http.ServeContent` 的 Range 流（206 + `Content-Range`，路径穿越 404）；② 直接点画面里的「选择本地视频文件夹」，浏览器读目录给 blob，完全不需要服务端配置。
 - **配置项 `vizVideoDir`**：只接受绝对路径，空串清除，`/api/config` 对外脱敏。
+- **目录扫描不阻塞请求**：`/api/viz/videos` 改成「立刻返回快照 + 后台扫描」，按目录分开缓存。macOS 的「下载 / 桌面 / 文稿」受隐私保护，launchd 起的后台进程 `open(2)` 会一直挂着，原来的同步 walk 会让接口卡几十秒、前端永远黑屏；现在最多等 2.5 秒就先返回 `loading`，前端自动重试，25 秒还没扫完就换成「把这个目录放到影片目录，或直接在画面里选文件夹」的提示。
 
 ## 频谱插件自有参数（MPViz params）
 
 - **插件可声明参数**：`MPViz.register({ params: [{key, label, type, default, ...}] })`，类型支持 `range / number / select / switch / text`，可带 `min / max / step / unit / help / options`。
-- **设置页自动生成控件**：频谱样式下方新增「频谱参数」区，按当前插件的 schema 渲染，改完立即生效（不需要重开播放），值存 `localStorage['mpviz.params.v1']`，随插件走。
+- **就挂在选择器下面**：设置 →「频谱样式」选中哪个插件，紧贴着就显示「<插件名> 的参数」，换插件立刻换成它自己的参数；没有声明参数的插件明确显示「这个插件没有可调参数」。
+- **设置页自动生成控件**：按当前插件的 schema 渲染，改完立即生效（不需要重开播放），值存 `localStorage['mpviz.params.v1']`，随插件走。
 - **下发链路**：创建插件时通过 `ctx.params` 传入；改了以后 `MPViz.setParams(id, patch)` → `player.setVizParams(id, values)` → 渲染器的 `setParam(key, value)`。插件不实现 `setParam` 就只存值，不影响运行。
-- **vizvideo 的参数**：画面裁切（铺满 / 完整显示）、切换淡入（0–2000ms）、播放顺序（文件名 / 随机）。
+- **`dir` 类型参数**：插件可以声明 `{key:'dir', type:'dir', config:'vizVideoDir'}`，设置页直接给「输入框 + 选择目录 + 清空」，值存服务端配置（多端可读），改完派发 `mpviz:reload` 让插件自己重载。原来独立的「视频频谱素材」卡片已删掉，视频目录现在就在这个插件的参数里。
+- **vizvideo 的参数**：视频目录、画面裁切（铺满 / 完整显示）、切换淡入（0–2000ms）、播放顺序（文件名 / 随机）。
 
 ## 曲库扫描限时 + 断点续扫
 

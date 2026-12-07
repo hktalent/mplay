@@ -39,7 +39,7 @@
      值存在 localStorage，创建插件时通过 ctx.params 传进去，改完实时 setParam。 */
   function normalizeParams(arr) {
     if (!Array.isArray(arr)) return [];
-    const types = { range: 1, number: 1, select: 1, switch: 1, text: 1 };
+    const types = { range: 1, number: 1, select: 1, switch: 1, text: 1, dir: 1 };
     const out = [];
     arr.forEach(function (d) {
       if (!d || d.key == null || d.key === '') return;
@@ -55,6 +55,9 @@
         step: Number(d.step) || 1,
         unit: String(d.unit || ''),
         help: String(d.help || ''),
+        // type=dir 的参数落在服务端配置里（例如视频目录），config 指明 /api/config 的字段名。
+        config: d.config ? String(d.config) : '',
+        placeholder: String(d.placeholder || ''),
         options: Array.isArray(d.options) ? d.options.map(function (o) {
           return { value: String(o && o.value), label: String((o && o.label) || (o && o.value)) };
         }) : []

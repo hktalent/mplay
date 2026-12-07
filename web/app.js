@@ -2310,23 +2310,38 @@
   }
   // 每个频谱插件可以声明自己的参数（MPViz.params），这里按 schema 生成控件。
   // 值存在 localStorage（MPViz.setParams），改完立刻转发给正在跑的渲染器。
+  /* 频谱参数：就挂在「频谱样式」选择器下面，永远只显示当前选中插件自己的参数。
+     插件在 MPViz.register({...}) 里声明 params，这里按 schema 生成控件；没有声明就明确说
+     「该插件没有可调参数」，而不是把整块藏起来让人以为坏了。 */
   function renderVizParams() {
     const box = $('viz-params');
     if (!box || !VIZ || !VIZ.params) return;
-    const id = S.vizStyle || VIZ.defaultId;
+    const id = VIZ.resolve(S.vizStyle) ? VIZ.resolve(S.vizStyle).id : (S.vizStyle || VIZ.defaultId);
     let defs = [];
     try { defs = VIZ.params(id) || []; } catch (e) { defs = []; }
+    const meta = VIZ.get ? VIZ.get(id) : null;
+    const name = meta ? vizLabel(meta) : id;
     box.innerHTML = '';
+    box.hidden = false;
+
+    const head = document.createElement('div');
+    head.className = 'viz-params-head';
+    head.innerHTML = '<b></b><span class="tiny"></span>';
+    head.querySelector('b').textContent = name + T(' 的参数');
+    head.querySelector('span').textContent = defs.length
+      ? (defs.length + T(' 项，改完立即生效'))
+      : T('这个插件没有可调参数');
+    box.appendChild(head);
+
     if (!defs.length) {
-      box.hidden = true;
+      const p = document.createElement('p');
+      p.className = 'tiny viz-params-empty';
+      p.textContent = T('换一个频谱样式，这里就换成它自己的参数。');
+      box.appendChild(p);
       return;
     }
-    box.hidden = false;
+
     const vals = VIZ.paramValues(id);
-    const head = document.createElement('p');
-    head.className = 'tiny';
-    head.textContent = T('这个频谱独有的参数，改完立即生效');
-    box.appendChild(head);
 
     defs.forEach(function (d) {
       const row = document.createElement('div');
@@ -2342,7 +2357,66 @@
         if (player && player.setVizParams) player.setVizParams(id, next);
       };
 
-      if (d.type === 'select') {
+      if (d.type === 'dir') {
+        // 目录类参数存服务端 config（外网/多端也能读到），改完直接派发到插件。
+        const cfgKey = d.config || d.key;
+        const wrap = document.createElement('div');
+        wrap.className = 'viz-param-dir';
+        const inp = document.createElement('input');
+        inp.type = 'text';
+        inp.id = uid;
+        inp.className = 'input';
+        inp.spellcheck = false;
+        inp.autocomplete = 'off';
+        inp.placeholder = d.placeholder || T('绝对路径，例如 /Users/you/Movies/风景');
+        const cur = S.config ? (S.config[cfgKey] || '') : '';
+        inp.value = cur;
+        const pick = document.createElement('button');
+        pick.type = 'button';
+        pick.className = 'mini-btn';
+        pick.textContent = T('选择目录');
+        const clear = document.createElement('button');
+        clear.type = 'button';
+        clear.className = 'mini-btn ghost';
+        clear.textContent = T('清空');
+
+        const commit = function (v, quiet) {
+          if (v && v.charAt(0) !== '/') {
+            toast(T('请填绝对路径（以 / 开头），或用「选择目录」'), true);
+            return;
+          }
+          const patch = {};
+          patch[cfgKey] = v;
+          patchConfig(patch, function (err) {
+            if (err) return;
+            if (S.config) S.config[cfgKey] = v;
+            inp.value = v;
+            try {
+              document.dispatchEvent(new CustomEvent('mpviz:reload', { detail: { config: cfgKey, value: v } }));
+            } catch (e) { /* 老浏览器忽略 */ }
+            if (!quiet) toast(v ? T('已保存，插件立刻换用新设置') : T('已清空'));
+          });
+        };
+
+        inp.addEventListener('keydown', function (ev) {
+          if (ev.key === 'Enter') { ev.preventDefault(); commit(this.value.trim()); }
+        });
+        inp.addEventListener('change', function () { commit(this.value.trim()); });
+        pick.addEventListener('click', function () {
+          const btn = this;
+          btn.disabled = true;
+          api('/api/pick/folder', { method: 'POST' }).then(function (res) {
+            btn.disabled = false;
+            if (res && res.ok && res.path) return commit(res.path);
+            if (res && res.error) toast(res.error, true);
+          }).catch(function (e) { btn.disabled = false; toastErr(e); });
+        });
+        clear.addEventListener('click', function () { commit(''); });
+        wrap.appendChild(inp);
+        wrap.appendChild(pick);
+        wrap.appendChild(clear);
+        row.appendChild(wrap);
+      } else if (d.type === 'select') {
         const sel = document.createElement('select');
         sel.id = uid;
         sel.className = 'select';
@@ -3993,13 +4067,6 @@
         : (c.keepAwakeActive ? T('已生效') : T('未生效'));
       $('tag-awake').className = 'tag' + (c.keepAwakeActive ? ' tag-on' : '');
     }
-    if ($('in-vizvideo') && !$('in-vizvideo').dataset.touched) {
-      $('in-vizvideo').value = c.vizVideoDir || '';
-    }
-    if ($('tag-vizvideo')) {
-      $('tag-vizvideo').textContent = c.vizVideoDir ? T('已配置') : T('未配置');
-      $('tag-vizvideo').className = 'tag' + (c.vizVideoDir ? ' tag-on' : '');
-    }
 
     if ($('awake-hint')) {
       $('awake-hint').textContent = !c.keepAwake
@@ -5112,62 +5179,6 @@
         patchConfig({ downloadDir: $('in-dl-dir').value.trim() }, function (err) {
           if (!err) { toast(T('已保存')); if (S.config) S.config.downloadDir = $('in-dl-dir').value.trim(); }
         });
-      });
-    }
-
-    if ($('in-vizvideo')) {
-      $('in-vizvideo').addEventListener('input', function () {
-        this.dataset.touched = '1';
-        if ($('vizvideo-hint')) $('vizvideo-hint').textContent = T('改动还没保存：点「保存并生效」后插件会立刻换用新目录。');
-      });
-    }
-    const saveVizDir = function (value, msg) {
-      patchConfig({ vizVideoDir: value }, function (err) {
-        if (err) return;
-        if (S.config) S.config.vizVideoDir = value;
-        if ($('in-vizvideo')) $('in-vizvideo').dataset.touched = '';
-        if ($('tag-vizvideo')) {
-          $('tag-vizvideo').textContent = value ? T('已配置') : T('未配置');
-          $('tag-vizvideo').className = 'tag' + (value ? ' tag-on' : '');
-        }
-        if ($('vizvideo-hint') && msg) $('vizvideo-hint').textContent = msg;
-        // 已选中的「视频频谱」插件立刻重拉清单，不用切走再切回。
-        try {
-          document.dispatchEvent(new CustomEvent('mpviz:videos', { detail: { dir: value } }));
-        } catch (e) { /* 老浏览器忽略 */ }
-        toast(value ? T('视频目录已保存') : T('已清空视频目录'));
-      });
-    };
-    if ($('btn-vizvideo-save')) {
-      $('btn-vizvideo-save').addEventListener('click', function () {
-        const v = ($('in-vizvideo') ? $('in-vizvideo').value : '').trim();
-        if (v && v.charAt(0) !== '/') {
-          toast(T('请填绝对路径（以 / 开头），或用「选择目录」'), true);
-          return;
-        }
-        saveVizDir(v, v ? T('目录已生效；切到「视频频谱 · 本地视频轮播」即可看到画面。') : '');
-      });
-    }
-    if ($('btn-vizvideo-clear')) {
-      $('btn-vizvideo-clear').addEventListener('click', function () {
-        if ($('in-vizvideo')) $('in-vizvideo').value = '';
-        saveVizDir('', T('已清空：插件会提示去设置里选目录。'));
-      });
-    }
-    if ($('btn-vizvideo-pick')) {
-      $('btn-vizvideo-pick').addEventListener('click', function () {
-        const btn = this;
-        btn.disabled = true;
-        toast(T('正在打开系统文件夹选择框…'));
-        api('/api/pick/folder', { method: 'POST' }).then(function (res) {
-          btn.disabled = false;
-          if (res && res.ok && res.path) {
-            if ($('in-vizvideo')) $('in-vizvideo').value = res.path;
-            saveVizDir(res.path, T('目录已生效；切到「视频频谱 · 本地视频轮播」即可看到画面。'));
-            return;
-          }
-          if (res && res.error) toast(res.error, true);
-        }).catch(function (e) { btn.disabled = false; toastErr(e); });
       });
     }
 

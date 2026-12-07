@@ -12,12 +12,15 @@
 package server
 
 import (
+	"errors"
 	"mime"
 	"net/http"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
+	"time"
 )
 
 // vizVideoExts 是允许播放的容器。浏览器原生能解的主要是 mp4/webm/ogv，
@@ -108,27 +111,102 @@ func urlEscape(s string) string {
 	return r.Replace(s)
 }
 
-// handleVizVideos 返回目录与视频清单。前端插件创建时拉一次。
+// 目录扫描的缓存与并发保护。
+//
+// 为什么不能同步 walk：macOS 上新换过签名的二进制访问「下载 / 桌面」这类受 TCC
+// 保护的目录时，open(2) 会一直挂着等系统授权；同步扫会把接口拖死，前端永远黑屏。
+// 这里改成「后台扫 + 立刻返回快照」：卡住只卡后台 goroutine，请求永远不阻塞。
+// 缓存按目录分开记，换目录不会沿用上一份清单。
+type vizEntry struct {
+	items []vizVideoItem
+	at    time.Time
+	err   error
+}
+
+var (
+	vizMu       sync.Mutex
+	vizByDir    = map[string]*vizEntry{}
+	vizInflight = map[string]time.Time{} // dir -> 开始时间
+)
+
 func (s *Server) handleVizVideos(w http.ResponseWriter, r *http.Request) {
 	dir := s.vizVideoDir()
-	list, err := listVizVideos(dir)
+	list, loading, err := vizListSnapshot(dir)
 	resp := map[string]any{
-		"dir":    dir,
-		"count":  len(list),
-		"videos": list,
+		"dir":     dir,
+		"count":   len(list),
+		"videos":  list,
+		"loading": loading,
 	}
 	if dir == "" {
-		resp["error"] = "还没配置视频目录：设置 → 频谱视频目录"
-	} else if st, e := os.Stat(dir); e != nil || !st.IsDir() {
-		resp["error"] = "目录不存在或不可读：" + dir
+		resp["error"] = "还没配置视频目录：在上面「视频目录」里选一个文件夹"
+	} else if loading && len(list) == 0 {
+		resp["error"] = "正在读取视频目录…"
 	} else if err != nil {
-		resp["error"] = "列目录失败：" + err.Error()
+		resp["error"] = err.Error()
 	} else if len(list) == 0 {
 		resp["error"] = "目录里没有可播放的视频（支持 mp4 / webm / ogv / mov / mkv）"
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, resp)
 }
+
+func vizListSnapshot(dir string) ([]vizVideoItem, bool, error) {
+	if dir == "" {
+		return nil, false, nil
+	}
+	vizMu.Lock()
+	e := vizByDir[dir]
+	fresh := e != nil && time.Since(e.at) < 20*time.Second
+	var cached []vizVideoItem
+	if e != nil {
+		cached = e.items
+	}
+	startedAt, inflight := vizInflight[dir]
+	if !fresh && !inflight {
+		vizInflight[dir] = time.Now()
+		startedAt = time.Now()
+	}
+	if !fresh && inflight && time.Since(startedAt) > vizScanStuck {
+		// 扫描卡太久（多半是被系统隐私保护拦住），换个说法提示，别让前端一直转圈。
+		vizMu.Unlock()
+		return cached, false, errors.New("这个目录读不出来（扫描卡住了）：macOS 会拦住「下载 / 桌面」等受保护目录。" +
+			"把视频放到「影片」或其它普通目录，或者直接在画面里点「选择本地视频文件夹」")
+	}
+	vizMu.Unlock()
+
+	if !fresh && !inflight {
+		go func() {
+			list, err := listVizVideos(dir)
+			vizMu.Lock()
+			vizByDir[dir] = &vizEntry{items: list, at: time.Now(), err: err}
+			delete(vizInflight, dir)
+			vizMu.Unlock()
+		}()
+	}
+	if fresh {
+		return cached, false, e.err
+	}
+
+	deadline := time.Now().Add(waitVizList)
+	for time.Now().Before(deadline) {
+		time.Sleep(40 * time.Millisecond)
+		vizMu.Lock()
+		got := vizByDir[dir]
+		vizMu.Unlock()
+		if got != nil && got.at.After(startedAt) {
+			return got.items, false, got.err
+		}
+	}
+	return cached, true, nil
+}
+
+// waitVizList 是单次请求愿意为「首次扫描」等的时间。正常目录几十毫秒就回来了，
+// 这点等待足够；遇上系统拦截就先把 loading 交出去，前端自己重试。
+const waitVizList = 2500 * time.Millisecond
+
+// vizScanStuck 之后不再声称「正在读取」，改为给出可操作的提示。
+const vizScanStuck = 25 * time.Second
 
 // handleVizVideo 按 ?n=<相对路径> 流出一个视频，支持 Range（拖动进度条）。
 func (s *Server) handleVizVideo(w http.ResponseWriter, r *http.Request) {
