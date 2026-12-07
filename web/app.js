@@ -84,6 +84,7 @@
     current: null,
     doc: null,
     lyricMsg: '',
+    lyricKind: '', // ok / none / instrumental / loading：全屏频谱据此决定要不要倒计时重试
     nowText: '',
     nowTrans: '',
     searchMode: 'song',
@@ -2199,6 +2200,7 @@
   async function loadLyricFor(item, force, pick) {
     try {
       $('btn-lyric-refetch').disabled = true;
+      S.lyricKind = 'loading';
       S.lyricMsg = T('正在找歌词…');
       setNowLyric('', '', 'is-tip');
       let data;
@@ -2220,6 +2222,7 @@
       }
       applyLyric(data, item);
     } catch (e) {
+      S.lyricKind = 'none';
       S.lyricMsg = T('没有歌词');
       LV.empty(T('没找到歌词'), e && e.payload && e.payload.hint ? e.payload.hint : (e.message || ''));
       $('lyric-source').textContent = T('无歌词');
@@ -2236,6 +2239,7 @@
     if (doc && doc.instrumental) {
       // 歌词库确认是纯音乐：不再显示「没找到歌词」，直接说清楚，也别让人反复点重试
       S.doc = null;
+      S.lyricKind = 'instrumental';
       S.lyricMsg = T('无歌词，纯音乐');
       const note = doc.note || T('无歌词，纯音乐');
       LV.empty(note, T('这首歌没有歌词（纯音乐）。需要的话可以点「导入」自己放一份 .lrc。'));
@@ -2246,6 +2250,7 @@
     }
     if (!doc || !doc.cues || !doc.cues.length) {
       S.doc = null;
+      S.lyricKind = 'none';
       S.lyricMsg = T('没有歌词');
       LV.empty(T('没找到歌词'), T('可以点「导入」放一份 .lrc/.srt，或点「选择」手动挑一份在线歌词。'));
       $('lyric-source').textContent = T('无歌词');
@@ -2254,6 +2259,7 @@
       return;
     }
     S.doc = doc;
+    S.lyricKind = 'ok';
     S.lyricMsg = '';
     LV.setOffset(LV.offset);
     LV.setDoc(doc);
@@ -4807,13 +4813,90 @@
 
     function vfLayer() { return $('viz-focus'); }
 
+    /* ── 歌词没拿到时：全屏里显示倒计时，自动「识别 → 拉取」反复重试 ──
+       地址栏那套拉取（同名文件 / 内嵌标签 / 缓存 / 歌词库）都走 loadLyricFor(force)，
+       这里只负责节奏与提示：开场先给 3 秒让首轮请求落地，还空就按 3→5→8→12→20→30 秒
+       退避重试，最多 6 次；纯音乐 / 视频不重试。 */
+    const VF_RETRY_WAIT = [3, 5, 8, 12, 20, 30];
+    let VF_RETRY = null;
+
+    function vfHasLyrics() { return !!(S.doc && S.doc.cues && S.doc.cues.length); }
+    function vfRetryGiveUp() {
+      const item = S.current;
+      if (!item || item.kind === 'video') return true;
+      if (S.lyricKind === 'instrumental') return true;
+      return false;
+    }
+    function vfRetryStart() {
+      if (vfHasLyrics() || vfRetryGiveUp()) { VF_RETRY = null; return; }
+      VF_RETRY = { item: S.current, i: 0, at: Date.now() + VF_RETRY_WAIT[0] * 1000, busy: false, dead: false, tick: '' };
+    }
+    function vfRetryStop() { VF_RETRY = null; }
+    function vfRetryText() {
+      if (!VF_RETRY) return '';
+      if (VF_RETRY.dead) return T('重试也失败了 · 可点「导入」放一份 .lrc');
+      if (VF_RETRY.busy) {
+        const sec = Math.max(0, Math.round((Date.now() - (VF_RETRY.busyAt || Date.now())) / 1000));
+        return T('正在重新识别歌词…') + (sec >= 3 ? ' (' + sec + 's)' : '');
+      }
+      const left = Math.max(1, Math.ceil((VF_RETRY.at - Date.now()) / 1000));
+      return T('没找到歌词') + ' · ' + left + 's ' + T('后重试') + ' (' + (VF_RETRY.i + 1) + '/' + VF_RETRY_WAIT.length + ')';
+    }
+    function vfRetryTick() {
+      const r = VF_RETRY;
+      if (!r || r.dead || r.busy || !VF.on) return;
+      if (r.item !== S.current) { vfRetryStart(); return; }
+      if (vfHasLyrics() || vfRetryGiveUp()) { VF_RETRY = null; return; }
+      if (Date.now() < r.at) return;
+      const item = r.item;
+      r.busy = true; r.busyAt = Date.now(); r.i++;
+      const done = function () {
+        if (!VF_RETRY || VF_RETRY !== r) return;
+        r.busy = false;
+        if (vfHasLyrics()) { VF_RETRY = null; VF.cue = null; vfRender(LV.activeCue ? LV.activeCue() : null); return; }
+        if (vfRetryGiveUp() || r.i >= VF_RETRY_WAIT.length) { r.dead = true; return; }
+        r.at = Date.now() + VF_RETRY_WAIT[r.i] * 1000;
+      };
+      // 前两次走轻量路径（同名文件 / 内嵌 / 缓存，几百毫秒就有结果），
+      // 还空才 force=1 重新识别整个链路（会真的去在线库捞，慢一些）。
+      const force = r.i > 2;
+      Promise.resolve().then(function () { return loadLyricFor(item, force); }).catch(function () {}).then(done);
+    }
+    // 倒计时每秒都要变，但 vfRender 只在换句时调用；这里单独刷新等待态文案
+    function vfWaitPaint() {
+      const line = $('vf-line');
+      if (!line || !VF_RETRY || VF.cue) return;
+      const txt = vfRetryText();
+      if (!txt || txt === VF_RETRY.tick) return;
+      VF_RETRY.tick = txt;
+      line.innerHTML = '';
+      const sp = document.createElement('span');
+      sp.className = 'seg vf-wait';
+      sp.dataset.s = '0';
+      sp.dataset.e = '0';
+      sp.textContent = txt;
+      line.appendChild(sp);
+    }
+
     function vfRender(cue) {
       const line = $('vf-line'), sub = $('vf-sub'), next = $('vf-next');
       if (!line) return;
       const accent = VF_ACCENT[S.vizColor] || VF_ACCENT.amber;
       line.style.setProperty('--vf-accent', accent);
       line.innerHTML = '';
-      if (!cue || !cue.t) { line.textContent = S.doc ? '♪' : (S.lyricMsg || ''); }
+      if (!cue || !cue.t) {
+        const wait = (VF.on && VF_RETRY && !VF_RETRY.dead) ? vfRetryText() : '';
+        if (wait) {
+          const sp = document.createElement('span');
+          sp.className = 'seg vf-wait';
+          sp.dataset.s = '0'; sp.dataset.e = '0';
+          sp.textContent = wait;
+          line.appendChild(sp);
+          if (VF_RETRY) VF_RETRY.tick = wait;
+        } else {
+          line.textContent = S.doc ? '♪' : (S.lyricMsg || '');
+        }
+      }
       else {
         const words = cue.words && cue.words.length ? cue.words : null;
         if (words) {
@@ -4870,6 +4953,8 @@
       const cue = LV.activeCue ? LV.activeCue() : null;
       if (cue !== VF.cue) { VF.cue = cue; vfRender(cue); }
       vfFill(t);
+      vfRetryTick();
+      vfWaitPaint();
     }
 
     function vfHintFlash() {
@@ -4898,6 +4983,7 @@
       VF.on = true; VF.cue = null;
       document.body.classList.add('viz-focus');
       if (vfLayer()) { vfLayer().hidden = false; vfLayer().style.setProperty('--vf-accent', VF_ACCENT[S.vizColor] || VF_ACCENT.amber); }
+      vfRetryStart();
       vfRender(LV.activeCue ? LV.activeCue() : null);
       vfHintFlash();
       cancelAnimationFrame(VF.raf);
@@ -4921,6 +5007,7 @@
       clearTimeout(VF.hintTimer);
       document.body.classList.remove('viz-focus');
       if (vfLayer()) vfLayer().hidden = true;
+      vfRetryStop();
       VF.cue = null;
       vfResize();
       if (document.fullscreenElement) {

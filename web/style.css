@@ -3772,3 +3772,13 @@ body.viz-focus .viz-tip { display: none; }
 /* iframe 型频谱（solar / embed）：iframe 会吞掉双击，上面盖一层透明命中区，
    只为了让「双击全屏」在 iframe 上也有效；纯 canvas / video 插件不需要。 */
 .viz-hit { position: absolute; inset: 0; z-index: 2; background: transparent; cursor: default; }
+
+/* 全屏频谱里「没找到歌词 · 3s 后重试」这类等待提示：比歌词小一号、半透明、别闪 */
+#vf-line .seg.vf-wait {
+  --f: 100%;
+  background: none;
+  -webkit-text-fill-color: rgba(255, 255, 255, .62);
+  font-size: .78em;
+  font-weight: 500;
+  letter-spacing: .02em;
+}
