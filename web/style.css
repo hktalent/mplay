@@ -3701,7 +3701,9 @@ body.viz-focus #stage .viz.art-viz { opacity: 1; mix-blend-mode: normal; }
 body.viz-focus #stage .stage-badges { opacity: .4; }
 
 .viz-focus {
-  position: absolute; inset: 0; z-index: 6;
+  position: absolute; inset: 0;
+  /* 独立合成层：原生全屏里 iframe / video 会被提到单独一层，光靠 z-index 压不住 */
+  transform: translateZ(0); will-change: transform; z-index: 6;
   display: flex; align-items: center; justify-content: center;
   padding: 7vh 8vw; pointer-events: none;
   background: radial-gradient(120% 92% at 50% 50%, rgba(0, 0, 0, 0) 34%, rgba(0, 0, 0, .5) 100%);
@@ -3766,3 +3768,7 @@ body.viz-focus .viz-tip { display: none; }
 /* 频谱参数面板底部：缩略图缺失时的手动补救 */
 .viz-shot-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 4px; }
 .viz-shot-row .tiny { flex: 1 1 auto; min-width: 160px; }
+
+/* iframe 型频谱（solar / embed）：iframe 会吞掉双击，上面盖一层透明命中区，
+   只为了让「双击全屏」在 iframe 上也有效；纯 canvas / video 插件不需要。 */
+.viz-hit { position: absolute; inset: 0; z-index: 2; background: transparent; cursor: default; }

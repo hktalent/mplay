@@ -2305,6 +2305,7 @@
       if ($('in-viz')) $('in-viz').value = actual;
       if ($('fx-viz')) $('fx-viz').value = actual;
       updateVizIcon();
+      syncVizHit();
       renderVizParams();
       return actual;
     });
@@ -4902,9 +4903,13 @@
       cancelAnimationFrame(VF.raf);
       VF.raf = requestAnimationFrame(vfLoop);
       vfResize();
-      // 顺便吃下浏览器全屏（被拒绝也没关系，CSS 已经铺满了）
+      // 顺便吃下浏览器全屏（被拒绝也没关系，CSS 已经铺满了）。
+      // iframe 型插件（solar / 各种 embed）在原生全屏里会被 Chrome 提成独立合成层，
+      // 盖在歌词层上面——画面有、歌词没，正是这个坑。这类插件只走 CSS 铺满，
+      // 原生全屏留给纯 canvas / video 的插件。
       const st = $('stage');
-      if (st && st.requestFullscreen && !document.fullscreenElement) {
+      const hasFrame = !!($('viz') && $('viz').querySelector('iframe'));
+      if (st && st.requestFullscreen && !document.fullscreenElement && !hasFrame) {
         try { const p = st.requestFullscreen({ navigationUI: 'hide' }); if (p && p.catch) p.catch(function () {}); } catch (e) { /* 忽略 */ }
       }
     }
@@ -4962,6 +4967,21 @@
       exit: exitVizFocus,
       toggle: toggleVizFocus
     };
+
+    /* iframe 型插件自己吃指针事件，双击到不了父文档；盖一层透明命中区把双击接回来。
+       只在真有 iframe 时出现，canvas / video 插件不受影响。 */
+    function syncVizHit() {
+      const viz = $('viz'), hit = $('viz-hit');
+      if (!viz || !hit) return;
+      const on = !!viz.querySelector('iframe');
+      hit.hidden = !on;
+    }
+    (function watchVizFrames() {
+      const viz = $('viz');
+      if (!viz || typeof MutationObserver !== 'function') return;
+      new MutationObserver(syncVizHit).observe(viz, { childList: true });
+      syncVizHit();
+    })();
 
     /* 频谱缩略图：出厂只有一部分插件带图，新插件（vizvideo 等）在设置里就是灰框。
        这里在插件真的画起来的时候截一帧回传，服务端落到缓存目录并优先于出厂图。
