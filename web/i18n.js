@@ -963,6 +963,31 @@
     ["当前只监听 ", "Currently listening only on "],
     ["（回环地址）", " (loopback)"],
 
+    // ── 猜你喜欢（v4.4.0）──────────────────────────────────────
+    ["猜你喜欢", "For You"],
+    ["按你的收藏口味推荐", "Based on your favorites"],
+    ["（按歌手）", " (by artist)"],
+    ["正在按你的收藏重新找歌…", "Rebuilding from your favorites…"],
+    ["换一批", "Refresh"],
+    ["全选可下载", "Select all downloadable"],
+    ["清空", "Clear"],
+    ["后台下载", "Download"],
+    ["勾选后后台下载", "Check to download in background"],
+    ["下载中…", "Downloading…"],
+    ["后台下载中…", "Downloading in background…"],
+    ["因为「", "Because “"],
+    ["」", "”"],
+    ["推荐只根据你自己的收藏计算，收藏不会共享给任何人。", "Recommendations use only your own favorites. Favorites are never shared."],
+    ["还没找到合适的同类歌", "No similar songs found yet"],
+    ["选中的歌暂时没有可下载的地址", "The selected songs have no downloadable address"],
+    ["已提交 ", "Queued "],
+    [" 首，后台下载中", " tracks — downloading in background"],
+    ["后台下载 ", "Downloading "],
+    [" · 失败 ", " · failed "],
+    ["下载完成：", "Download finished: "],
+    ["，失败 ", ", failed "],
+    [" 首", " tracks"],
+    ["只有本机直连（127.0.0.1）才能后台下载", "Background download is only available from this machine"],
   ];
 
   var RE_CJK = /[\u3400-\u9fff\uf900-\ufaff]/;

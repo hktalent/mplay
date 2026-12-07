@@ -119,6 +119,8 @@ func (s *Server) publicConfig(local bool) map[string]any {
 		"nodeName":            s.nodeName(),
 		"nodeId":              s.nodeID(),
 		"share":               cfg.Share,
+		"shareFavorites":      cfg.ShareFavorites,
+		"local":               local,
 		"swarm":               s.swarmInfo(),
 		"watch":               watch,
 		"peerCount":           len(cfg.Peers),
@@ -167,6 +169,7 @@ type configPatch struct {
 	NodeName            *string          `json:"nodeName"`
 	Peers               *[]config.Peer   `json:"peers"`
 	Share               *bool            `json:"share"`
+	ShareFavorites      *bool            `json:"shareFavorites"`
 	KeepAwake           *bool            `json:"keepAwake"`
 	VizVideoDir         *string          `json:"vizVideoDir"`
 }
@@ -336,6 +339,9 @@ func (s *Server) handlePostConfig(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		cfg.VizVideoDir = dir
+	}
+	if p.ShareFavorites != nil {
+		cfg.ShareFavorites = *p.ShareFavorites
 	}
 	// v2.2.8 起共享固定开启：旧客户端传来的 share:false 直接忽略。
 	cfg.Share = true

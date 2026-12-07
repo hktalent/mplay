@@ -68,7 +68,9 @@ func (s *Server) initDLNA() {
 			return out
 		},
 		Favorites: func() []dlna.Item {
-			if s.fav == nil {
+			// 收藏默认不共享（v4.4.0）：DLNA 没有账号概念，暴露出去等于
+			// 把登录者的私人口味播给整片局域网。
+			if s.fav == nil || !s.o.Cfg.ShareFavorites {
 				return nil
 			}
 			out := make([]dlna.Item, 0, 16)

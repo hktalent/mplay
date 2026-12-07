@@ -126,6 +126,11 @@ type Config struct {
 	// 字段保留只为读写旧配置不报错，运行时恒为 true。
 	Share bool `json:"share"`
 
+	// ShareFavorites 决定「DLNA 里看不看得到收藏」（v4.4.0）。默认关：
+	// 收藏是私人口味，只属于登录者；DLNA 没有账号概念，一开就等于把
+	// 收藏播给同一局域网的所有设备看。需要时再手动打开。
+	ShareFavorites bool `json:"shareFavorites,omitempty"`
+
 	path string
 
 	// mu 保护字段读写：/api/config 允许并发请求，配置对象是共享的。

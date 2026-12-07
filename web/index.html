@@ -20,7 +20,7 @@
 <title>mplay 随身影音 · 本地曲库与在线搜歌播放器</title>
 <link rel="icon" href="/static/icon.png" type="image/png" sizes="64x64">
 <link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
-<link rel="stylesheet" href="/style.min.css?v=20261207zn">
+<link rel="stylesheet" href="/style.min.css?v=20261207zp">
 <meta property="og:locale" content="zh_CN">
 <meta property="og:locale:alternate" content="en_US">
 <meta property="og:type" content="website">
@@ -65,8 +65,8 @@
   ]
 }
 </script>
-<link rel="preload" href="/app.bundle.js?v=20261207zn" as="script">
-<script defer src="/app.bundle.js?v=20261207zn" nonce="__CSP_NONCE__"></script>
+<link rel="preload" href="/app.bundle.js?v=20261207zp" as="script">
+<script defer src="/app.bundle.js?v=20261207zp" nonce="__CSP_NONCE__"></script>
 </head>
 <body>
 <header class="topbar">
@@ -110,6 +110,24 @@
   <!-- 发现（v3.5.0）：热门榜单 / 大家在搜 / 听歌榜 / 下载队列 -->
   <section class="view" id="view-discover" hidden>
     <div class="disc-wrap">
+      <!-- 猜你喜欢（v4.4.0）：收藏 ≥5 首后按口味推荐同类歌 -->
+      <section class="disc-panel rec-panel" id="rec-panel" hidden>
+        <div class="rec-head">
+          <div class="rec-title-wrap">
+            <h2 class="rec-title">猜你喜欢</h2>
+            <p class="rec-sub" id="rec-sub"></p>
+            <div class="rec-tastes" id="rec-tastes"></div>
+          </div>
+          <div class="rec-acts">
+            <button class="btn ghost tiny" id="rec-pick-all" type="button" hidden>全选可下载</button>
+            <button class="btn ghost tiny" id="rec-clear" type="button" hidden>清空</button>
+            <button class="btn tiny" id="rec-dl" type="button" hidden>后台下载</button>
+            <button class="btn ghost tiny" id="rec-more" type="button">换一批</button>
+          </div>
+        </div>
+        <div class="chart-list cards-grid" id="rec-list"></div>
+        <p class="rec-note" id="rec-note"></p>
+      </section>
       <div class="trend-strip">
         <span class="trend-label">大家在搜</span>
         <div class="trend-chips" id="trend-chips"></div>

@@ -295,6 +295,8 @@ func New(o Options) *Server {
 	s.mux.HandleFunc("GET /api/download/batch/{id}", s.handleDownloadBatchStatus)
 	s.mux.HandleFunc("GET /api/downloads", s.handleDownloadJobs)
 	// 收藏（v2.0.0）
+	s.mux.HandleFunc("GET /api/recommend", s.handleRecommend)
+	s.mux.HandleFunc("POST /api/recommend/download", s.handleRecommendDownload)
 	s.mux.HandleFunc("GET /api/favorites", s.handleFavorites)
 	s.mux.HandleFunc("POST /api/favorites", s.handleFavoriteAdd)
 	s.mux.HandleFunc("DELETE /api/favorites/{id}", s.handleFavoriteRemove)
