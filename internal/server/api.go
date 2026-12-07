@@ -9,6 +9,7 @@ import (
 	"mime"
 	"net/http"
 	"os"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -40,6 +41,15 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 		// 健康检查是对外开放的（监控用），不能顺手把媒体目录的绝对路径送出去
 		"roots": len(s.o.Cfg.MediaDirs),
 	})
+}
+
+// vizDirPublic 在非本机直连时隐去绝对路径，只保留「是否配置」。
+func vizDirPublic(dir string, local bool) string {
+	dir = strings.TrimSpace(dir)
+	if dir == "" || local {
+		return dir
+	}
+	return ""
 }
 
 func (s *Server) handleVersion(w http.ResponseWriter, r *http.Request) {
@@ -89,6 +99,7 @@ func (s *Server) publicConfig(local bool) map[string]any {
 		"enableNeteaseLyric":  cfg.EnableNeteaseLyric,
 		"allowLan":            cfg.AllowLAN,
 		"keepAwake":           cfg.KeepAwake,
+		"vizVideoDir":         vizDirPublic(cfg.VizVideoDir, local),
 		"keepAwakeSupported":  keepawake.Supported(),
 		"keepAwakeActive":     awakeActive,
 		"keepAwakeError":      awakeErr,
@@ -157,6 +168,7 @@ type configPatch struct {
 	Peers               *[]config.Peer   `json:"peers"`
 	Share               *bool            `json:"share"`
 	KeepAwake           *bool            `json:"keepAwake"`
+	VizVideoDir         *string          `json:"vizVideoDir"`
 }
 
 func (s *Server) handlePostConfig(w http.ResponseWriter, r *http.Request) {
@@ -315,6 +327,15 @@ func (s *Server) handlePostConfig(w http.ResponseWriter, r *http.Request) {
 				log.Printf("[mplay] 设置防锁屏/休眠失败: %v", err)
 			}
 		}
+	}
+	if p.VizVideoDir != nil {
+		// 空串表示清除；只接受绝对路径，避免把相对路径解析到进程工作目录。
+		dir := strings.TrimSpace(*p.VizVideoDir)
+		if dir != "" && !filepath.IsAbs(dir) {
+			errJSON(w, http.StatusBadRequest, nil, "频谱视频目录必须是绝对路径")
+			return
+		}
+		cfg.VizVideoDir = dir
 	}
 	// v2.2.8 起共享固定开启：旧客户端传来的 share:false 直接忽略。
 	cfg.Share = true

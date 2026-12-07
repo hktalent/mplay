@@ -3873,6 +3873,14 @@
         : (c.keepAwakeActive ? T('已生效') : T('未生效'));
       $('tag-awake').className = 'tag' + (c.keepAwakeActive ? ' tag-on' : '');
     }
+    if ($('in-vizvideo') && !$('in-vizvideo').dataset.touched) {
+      $('in-vizvideo').value = c.vizVideoDir || '';
+    }
+    if ($('tag-vizvideo')) {
+      $('tag-vizvideo').textContent = c.vizVideoDir ? T('已配置') : T('未配置');
+      $('tag-vizvideo').className = 'tag' + (c.vizVideoDir ? ' tag-on' : '');
+    }
+
     if ($('awake-hint')) {
       $('awake-hint').textContent = !c.keepAwake
         ? T('关闭时：锁屏不影响后台服务，但系统空闲睡眠或合盖后进程会被挂起、端口不再应答。')
@@ -4984,6 +4992,62 @@
         patchConfig({ downloadDir: $('in-dl-dir').value.trim() }, function (err) {
           if (!err) { toast(T('已保存')); if (S.config) S.config.downloadDir = $('in-dl-dir').value.trim(); }
         });
+      });
+    }
+
+    if ($('in-vizvideo')) {
+      $('in-vizvideo').addEventListener('input', function () {
+        this.dataset.touched = '1';
+        if ($('vizvideo-hint')) $('vizvideo-hint').textContent = T('改动还没保存：点「保存并生效」后插件会立刻换用新目录。');
+      });
+    }
+    const saveVizDir = function (value, msg) {
+      patchConfig({ vizVideoDir: value }, function (err) {
+        if (err) return;
+        if (S.config) S.config.vizVideoDir = value;
+        if ($('in-vizvideo')) $('in-vizvideo').dataset.touched = '';
+        if ($('tag-vizvideo')) {
+          $('tag-vizvideo').textContent = value ? T('已配置') : T('未配置');
+          $('tag-vizvideo').className = 'tag' + (value ? ' tag-on' : '');
+        }
+        if ($('vizvideo-hint') && msg) $('vizvideo-hint').textContent = msg;
+        // 已选中的「视频频谱」插件立刻重拉清单，不用切走再切回。
+        try {
+          document.dispatchEvent(new CustomEvent('mpviz:videos', { detail: { dir: value } }));
+        } catch (e) { /* 老浏览器忽略 */ }
+        toast(value ? T('视频目录已保存') : T('已清空视频目录'));
+      });
+    };
+    if ($('btn-vizvideo-save')) {
+      $('btn-vizvideo-save').addEventListener('click', function () {
+        const v = ($('in-vizvideo') ? $('in-vizvideo').value : '').trim();
+        if (v && v.charAt(0) !== '/') {
+          toast(T('请填绝对路径（以 / 开头），或用「选择目录」'), true);
+          return;
+        }
+        saveVizDir(v, v ? T('目录已生效；切到「视频频谱 · 本地视频轮播」即可看到画面。') : '');
+      });
+    }
+    if ($('btn-vizvideo-clear')) {
+      $('btn-vizvideo-clear').addEventListener('click', function () {
+        if ($('in-vizvideo')) $('in-vizvideo').value = '';
+        saveVizDir('', T('已清空：插件会提示去设置里选目录。'));
+      });
+    }
+    if ($('btn-vizvideo-pick')) {
+      $('btn-vizvideo-pick').addEventListener('click', function () {
+        const btn = this;
+        btn.disabled = true;
+        toast(T('正在打开系统文件夹选择框…'));
+        api('/api/pick/folder', { method: 'POST' }).then(function (res) {
+          btn.disabled = false;
+          if (res && res.ok && res.path) {
+            if ($('in-vizvideo')) $('in-vizvideo').value = res.path;
+            saveVizDir(res.path, T('目录已生效；切到「视频频谱 · 本地视频轮播」即可看到画面。'));
+            return;
+          }
+          if (res && res.error) toast(res.error, true);
+        }).catch(function (e) { btn.disabled = false; toastErr(e); });
       });
     }
 

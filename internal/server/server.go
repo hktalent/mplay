@@ -300,6 +300,8 @@ func New(o Options) *Server {
 	s.mux.HandleFunc("DELETE /api/favorites/{id}", s.handleFavoriteRemove)
 	s.mux.HandleFunc("GET /api/remote/lyric", s.handleRemoteLyric)
 	s.mux.HandleFunc("GET /api/sources", s.handleSources)
+	s.mux.HandleFunc("GET /api/viz/videos", s.handleVizVideos)
+	s.mux.HandleFunc("GET /api/viz/video", s.handleVizVideo)
 	s.mux.HandleFunc("POST /api/pick/folder", s.handlePickFolder)
 	s.mux.HandleFunc("POST /api/open", s.handleOpen)
 	s.mux.HandleFunc("GET /api/peer/snapshot", s.handlePeerSnapshot)

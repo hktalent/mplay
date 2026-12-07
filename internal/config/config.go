@@ -116,6 +116,11 @@ type Config struct {
 	// 其他平台没有对应语义，打开也只会得到「不支持」。
 	KeepAwake bool `json:"keepAwake,omitempty"`
 
+	// VizVideoDir 是「视频频谱」插件的素材目录（v4.3.0）：插件按文件名顺序
+	// 逐个无声播放里面的视频。留空表示不启用，插件会提示去设置里选目录。
+	// 只读、只列视频扩展名；文件通过 /api/viz/video 流式读取，不进入曲库。
+	VizVideoDir string `json:"vizVideoDir,omitempty"`
+
 	// Share 是 v1.8.0 留下的兼容字段。v2.2.8 起「在线共享」固定开启：
 	// 同一令牌下的实例总能看到/点播本机曲库与导入列表，不再提供关闭开关。
 	// 字段保留只为读写旧配置不报错，运行时恒为 true。

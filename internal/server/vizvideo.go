@@ -1,0 +1,181 @@
+// vizvideo.go 是「视频频谱」插件的服务端部分。
+//
+// 插件本身跑在浏览器里，但浏览器没法读本地目录，所以这里做三件事：
+//  1. 按配置里的 vizVideoDir 列出目录内的视频文件（递归、按路径排序、去重）；
+//  2. 用一个只读接口把文件按 Range 流出去（复用 ServeContent，支持拖动进度）；
+//  3. 把目录写进 /api/config，前端设置页选完目录即时生效，不用重启。
+//
+// 安全边界：
+//   - 只认 vizVideoDir 之下的文件，路径里出现 .. 或跳出目录一律 404；
+//   - 只放行视频扩展名，目录/其它文件不可读；
+//   - 不做鉴权绕过：走的是和 /media 同一套中间件，远程仍需令牌。
+package server
+
+import (
+	"mime"
+	"net/http"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+)
+
+// vizVideoExts 是允许播放的容器。浏览器原生能解的主要是 mp4/webm/ogv，
+// mkv/mov 放进去是为了本机 Safari/Chrome 能放的情况，放不了前端会自动跳过。
+var vizVideoExts = map[string]bool{
+	".mp4": true, ".m4v": true, ".webm": true, ".ogv": true,
+	".mov": true, ".mkv": true,
+}
+
+// vizVideoDepth 限制递归层数：视频目录一般是「一个目录一堆片子」，
+// 允许一层子目录足够，再深容易把整块盘卷进来。
+const vizVideoDepth = 3
+
+type vizVideoItem struct {
+	Name string `json:"name"` // 显示名（去掉扩展名）
+	Rel  string `json:"rel"`  // 相对 vizVideoDir 的路径，作为流接口参数
+	Ext  string `json:"ext"`
+	Size int64  `json:"size"`
+	Mime string `json:"mime,omitempty"`
+	URL  string `json:"url"` // 直接给 <video src>
+}
+
+// vizVideoDir 返回当前配置的视频目录（每次现读，配置改完立即生效）。
+func (s *Server) vizVideoDir() string {
+	if s == nil || s.o.Cfg == nil {
+		return ""
+	}
+	return strings.TrimSpace(s.o.Cfg.VizVideoDir)
+}
+
+// listVizVideos 列出目录里的视频。目录不存在/没配时返回空列表与 nil 错误，
+// 由调用方决定怎么提示（前端要区分「没配」和「配了但目录空」）。
+func listVizVideos(dir string) ([]vizVideoItem, error) {
+	out := []vizVideoItem{}
+	st, err := os.Stat(dir)
+	if err != nil || !st.IsDir() {
+		return out, nil
+	}
+	root := filepath.Clean(dir)
+	baseDepth := strings.Count(root, string(os.PathSeparator))
+	walkErr := filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
+		if err != nil {
+			return nil // 单个子目录不可读不影响整份列表
+		}
+		if d.IsDir() {
+			name := d.Name()
+			if path != root && strings.HasPrefix(name, ".") {
+				return filepath.SkipDir
+			}
+			if strings.Count(path, string(os.PathSeparator))-baseDepth >= vizVideoDepth {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		ext := strings.ToLower(filepath.Ext(path))
+		if !vizVideoExts[ext] {
+			return nil
+		}
+		info, err := d.Info()
+		if err != nil || info.Size() == 0 {
+			return nil
+		}
+		rel, err := filepath.Rel(root, path)
+		if err != nil {
+			return nil
+		}
+		rel = filepath.ToSlash(rel)
+		out = append(out, vizVideoItem{
+			Name: strings.TrimSuffix(filepath.Base(path), filepath.Ext(path)),
+			Rel:  rel,
+			Ext:  ext,
+			Size: info.Size(),
+			Mime: mime.TypeByExtension(ext),
+			URL:  "/api/viz/video?n=" + urlEscape(rel),
+		})
+		return nil
+	})
+	if walkErr != nil {
+		return out, walkErr
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Rel < out[j].Rel })
+	return out, nil
+}
+
+// urlEscape 只编码会破坏 query 的字符，保留中文原样（浏览器会自己编码）。
+func urlEscape(s string) string {
+	r := strings.NewReplacer("&", "%26", "#", "%23", "+", "%2B", "?", "%3F", " ", "%20")
+	return r.Replace(s)
+}
+
+// handleVizVideos 返回目录与视频清单。前端插件创建时拉一次。
+func (s *Server) handleVizVideos(w http.ResponseWriter, r *http.Request) {
+	dir := s.vizVideoDir()
+	list, err := listVizVideos(dir)
+	resp := map[string]any{
+		"dir":    dir,
+		"count":  len(list),
+		"videos": list,
+	}
+	if dir == "" {
+		resp["error"] = "还没配置视频目录：设置 → 频谱视频目录"
+	} else if st, e := os.Stat(dir); e != nil || !st.IsDir() {
+		resp["error"] = "目录不存在或不可读：" + dir
+	} else if err != nil {
+		resp["error"] = "列目录失败：" + err.Error()
+	} else if len(list) == 0 {
+		resp["error"] = "目录里没有可播放的视频（支持 mp4 / webm / ogv / mov / mkv）"
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, resp)
+}
+
+// handleVizVideo 按 ?n=<相对路径> 流出一个视频，支持 Range（拖动进度条）。
+func (s *Server) handleVizVideo(w http.ResponseWriter, r *http.Request) {
+	dir := s.vizVideoDir()
+	if dir == "" {
+		http.NotFound(w, r)
+		return
+	}
+	rel := strings.TrimSpace(r.URL.Query().Get("n"))
+	if rel == "" || strings.Contains(rel, "..") {
+		http.NotFound(w, r)
+		return
+	}
+	root, err := filepath.Abs(filepath.Clean(dir))
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	full, err := filepath.Abs(filepath.Join(root, filepath.FromSlash(rel)))
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	// Join 之后再校验一次前缀，防止符号链接或奇怪相对路径跳出目录。
+	if full != root && !strings.HasPrefix(full, root+string(os.PathSeparator)) {
+		http.NotFound(w, r)
+		return
+	}
+	if !vizVideoExts[strings.ToLower(filepath.Ext(full))] {
+		http.NotFound(w, r)
+		return
+	}
+	f, err := os.Open(full)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil || st.IsDir() {
+		http.NotFound(w, r)
+		return
+	}
+	if ct := mime.TypeByExtension(strings.ToLower(filepath.Ext(full))); ct != "" {
+		w.Header().Set("Content-Type", ct)
+	}
+	w.Header().Set("Cache-Control", "private, max-age=3600")
+	// 同一浏览器可能并发拉两个视频做交叉淡入：都走 Range，不会互相阻塞。
+	http.ServeContent(w, r, filepath.Base(full), st.ModTime(), f)
+}

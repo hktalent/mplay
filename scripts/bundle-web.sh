@@ -95,6 +95,7 @@ CHUNK_NAMES=(
   wspark wwater worb wfog wbloomsel wbloom wlinks
   neon sand cosmos solar
   fountain galaxy fluid water ocean
+  vizvideo
 )
 : > "$TMPDIR/chunks.tsv"
 for name in "${CHUNK_NAMES[@]}"; do

@@ -447,5 +447,21 @@
     "icon": "/viz/icons/bands3.webp",
     "source": "plugin",
     "chunk": "bands3"
+  },
+  {
+    "id": "vizvideo",
+    "label": "视频频谱 · 本地视频轮播",
+    "labelEn": "Video Visualizer · Local Clips",
+    "group": "视频",
+    "groupEn": "Video",
+    "groupOrder": 50,
+    "order": 10,
+    "stageClass": "viz-video-on",
+    "description": "设置里指定本地视频目录，逐个静音播放，播完自动下一支，频谱叠加在画面底部",
+    "author": "",
+    "version": "",
+    "icon": "/viz/icons/vizvideo.webp",
+    "source": "plugin",
+    "chunk": "vizvideo"
   }
 ]

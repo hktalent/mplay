@@ -3627,3 +3627,18 @@ body[data-song-view="list"] #search-results .cards-grid .track-row:hover .track-
   }
   body.view-player .art-caption { left: 14px; right: 48px; }
 }
+
+/* 视频频谱（vizvideo）：整块封面区交给本地视频，文字压在暗角上保证可读 */
+.stage.viz-video-on .art-glow { opacity: 0.04; }
+.stage.viz-video-on .art .viz.art-viz {
+  opacity: 1; mix-blend-mode: normal; background: #05060a; z-index: 1;
+}
+.stage.viz-video-on .art::after {
+  pointer-events: none;
+  background: radial-gradient(85% 78% at 50% 38%, rgba(0, 0, 0, 0) 34%, rgba(0, 0, 0, 0.42) 100%),
+    linear-gradient(180deg, rgba(0, 0, 0, 0.02), rgba(0, 0, 0, 0.62));
+}
+.stage.viz-video-on .art-caption { pointer-events: none; z-index: 4; }
+.stage.viz-video-on .art-title { color: #fff; text-shadow: 0 8px 28px rgba(0, 0, 0, 0.75); }
+.stage.viz-video-on .art-artist { color: rgba(255, 255, 255, 0.74); }
+.stage.viz-video-on .art .art-viz canvas { border-radius: 0; }
