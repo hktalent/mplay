@@ -2334,6 +2334,24 @@
       : T('这个插件没有可调参数');
     box.appendChild(head);
 
+    // 缩略图缺失时它就是唯一的补救入口，所以放这儿、永远可见。
+    const foot = document.createElement('div');
+    foot.className = 'viz-shot-row';
+    const shotBtn = document.createElement('button');
+    shotBtn.type = 'button';
+    shotBtn.className = 'mini-btn ghost';
+    shotBtn.textContent = T('重新截缩略图');
+    const shotTip = document.createElement('span');
+    shotTip.className = 'tiny';
+    shotTip.textContent = T('在播放页让这个频谱跑起来时点一下，取当前帧当预览图');
+    shotBtn.addEventListener('click', function () {
+      const ok = window.MPVS && window.MPVS.capture ? window.MPVS.capture(true) : false;
+      if (!ok) toast(T('现在截不到画面：先到播放页让这个频谱跑起来'), true);
+    });
+    foot.appendChild(shotBtn);
+    foot.appendChild(shotTip);
+    box.appendChild(foot);
+
     if (!defs.length) {
       const p = document.createElement('p');
       p.className = 'tiny viz-params-empty';
@@ -4944,6 +4962,94 @@
       exit: exitVizFocus,
       toggle: toggleVizFocus
     };
+
+    /* 频谱缩略图：出厂只有一部分插件带图，新插件（vizvideo 等）在设置里就是灰框。
+       这里在插件真的画起来的时候截一帧回传，服务端落到缓存目录并优先于出厂图。
+       判定「缺图」两条路：HEAD 探测 404、或者 <img> 加载失败。 */
+    const VIZ_SHOT = { miss: {}, tries: {}, timer: 0 };
+    function vizShotUrl(id) { return '/viz/previews/' + encodeURIComponent(id) + '.jpg'; }
+    function vizShotNeed(id) { return !!id && !!VIZ_SHOT.miss[id] && (VIZ_SHOT.tries[id] || 0) < 12; }
+
+    document.addEventListener('error', function (ev) {
+      const el = ev.target;
+      if (!el || el.tagName !== 'IMG') return;
+      const m = /\/viz\/previews\/([a-z0-9_-]+)\.jpg/i.exec(el.getAttribute('src') || '');
+      if (m) VIZ_SHOT.miss[decodeURIComponent(m[1]).toLowerCase()] = 1;
+    }, true);
+
+    function vizShotProbe(id) {
+      if (!id || VIZ_SHOT.probed === id) return;
+      VIZ_SHOT.probed = id;
+      fetch(vizShotUrl(id), { method: 'HEAD', cache: 'no-store' })
+        .then(function (r) { if (!r.ok) VIZ_SHOT.miss[id] = 1; else delete VIZ_SHOT.miss[id]; })
+        .catch(function () { /* 离线时别乱标记 */ });
+    }
+
+    // 从正在跑的插件里取一帧：canvas 直接读，video 画到临时画布上。
+    function vizShotGrab() {
+      const viz = $('viz');
+      if (!viz || viz.hidden) return null;
+      const cv = viz.querySelector('canvas');
+      const vd = viz.querySelector('video');
+      let src = null, w = 0, h = 0;
+      if (cv && cv.width > 32 && cv.height > 18) { src = cv; w = cv.width; h = cv.height; }
+      else if (vd && vd.videoWidth > 32 && vd.currentTime > 0.05) { src = vd; w = vd.videoWidth; h = vd.videoHeight; }
+      if (!src) return null;                      // iframe 型插件（solar）截不了，直接放弃
+      const W = 480, H = Math.max(120, Math.round(W * h / w));
+      const c = document.createElement('canvas');
+      c.width = W; c.height = H;
+      const g = c.getContext('2d');
+      if (!g) return null;
+      g.fillStyle = '#05070a'; g.fillRect(0, 0, W, H);
+      try { g.drawImage(src, 0, 0, W, H); } catch (e) { return null; }
+      try { return c.toDataURL('image/jpeg', 0.82); } catch (e) { return null; }
+    }
+
+    function vizShotRefresh(id) {
+      const path = vizShotUrl(id), ts = Date.now();
+      document.querySelectorAll('img').forEach(function (img) {
+        const src = (img.getAttribute('src') || '').split('?')[0];
+        if (src === path) img.src = path + '?t=' + ts;
+      });
+      if (VIZ && VIZ.refreshThumbs) { try { VIZ.refreshThumbs(id); } catch (e) { /* 忽略 */ } }
+      updateVizIcon();
+    }
+
+    function vizShotCapture(id, manual) {
+      const data = vizShotGrab();
+      if (!data) return false;
+      VIZ_SHOT.tries[id] = (VIZ_SHOT.tries[id] || 0) + 1;
+      fetch('/api/viz/preview?id=' + encodeURIComponent(id), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ image: data })
+      }).then(function (r) { return r.ok ? r.json() : null; }).then(function (res) {
+        if (!res || !res.ok) return;
+        delete VIZ_SHOT.miss[id];
+        vizShotRefresh(id);
+        if (manual) toast(T('缩略图已更新'));
+      }).catch(function () { /* 下次再试 */ });
+      return true;
+    }
+
+    function vizShotTick() {
+      if (!S.current || document.visibilityState !== 'visible') return;
+      const p = VIZ && VIZ.resolve ? VIZ.resolve(S.vizStyle) : null;
+      if (!p || !p.id) return;
+      vizShotProbe(p.id);
+      if (!vizShotNeed(p.id)) return;
+      const audio = document.querySelector('audio');
+      if (audio && audio.paused) return;          // 没在放就先别截，避免截到黑帧
+      vizShotCapture(p.id);
+    }
+    window.MPVS = {
+      capture: function (manual) {
+        const p = VIZ && VIZ.resolve ? VIZ.resolve(S.vizStyle) : null;
+        return p && p.id ? vizShotCapture(p.id, manual !== false) : false;
+      }
+    };
+    VIZ_SHOT.timer = setInterval(vizShotTick, 4000);
+    window.addEventListener('pagehide', function () { clearInterval(VIZ_SHOT.timer); });
 
     // 频谱双击：按注册表当前顺序循环切换；第三方插件也会自动加入循环。
     const cycleViz = function (ev) {

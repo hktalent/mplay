@@ -302,6 +302,7 @@ func New(o Options) *Server {
 	s.mux.HandleFunc("GET /api/sources", s.handleSources)
 	s.mux.HandleFunc("GET /api/viz/videos", s.handleVizVideos)
 	s.mux.HandleFunc("GET /api/viz/video", s.handleVizVideo)
+	s.mux.HandleFunc("POST /api/viz/preview", s.handleVizPreviewSave)
 	s.mux.HandleFunc("POST /api/pick/folder", s.handlePickFolder)
 	s.mux.HandleFunc("POST /api/open", s.handleOpen)
 	s.mux.HandleFunc("GET /api/peer/snapshot", s.handlePeerSnapshot)
@@ -639,6 +640,10 @@ func (s *Server) handleStatic(w http.ResponseWriter, r *http.Request) {
 	}
 	if strings.Contains(name, "..") {
 		http.NotFound(w, r)
+		return
+	}
+	// 频谱缩略图：运行时截的图优先于 embed 里的出厂图
+	if s.serveVizPreviewRuntime(w, r, name) {
 		return
 	}
 	var data []byte

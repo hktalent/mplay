@@ -559,6 +559,18 @@
     };
   }
 
+  // 缩略图被重截后，把选择器按钮和下拉行里的 old 图换成新图（服务端是 no-cache，
+  // 加个时间戳保证不会命中内存里的旧帧）。
+  function refreshThumbs(id) {
+    if (!id) return;
+    const path = '/viz/previews/' + encodeURIComponent(id) + '.jpg';
+    const bust = path + '?t=' + Date.now();
+    document.querySelectorAll('img').forEach(function (img) {
+      const src = (img.getAttribute('src') || '').split('?')[0];
+      if (src === path) img.src = bust;
+    });
+  }
+
   const MPViz = {
     apiVersion: API_VERSION,
     customGroup: CUSTOM_GROUP,
@@ -579,6 +591,7 @@
     fillSelect: fillSelect,
     enhanceSelect: enhanceSelect,
     syncSelect: syncSelect,
+    refreshThumbs: refreshThumbs,
     destroySelect: destroySelect,
     onChange: onChange,
     params: params,

@@ -3762,3 +3762,7 @@ body.viz-focus #stage .stage-badges { opacity: .4; }
 .viz-tip-alt { margin-left: 2px; opacity: .8; }
 body.viz-focus .viz-tip { display: none; }
 @media (max-width: 640px) { .viz-tip { display: none; } }
+
+/* 频谱参数面板底部：缩略图缺失时的手动补救 */
+.viz-shot-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 4px; }
+.viz-shot-row .tiny { flex: 1 1 auto; min-width: 160px; }
