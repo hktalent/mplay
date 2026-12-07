@@ -20,7 +20,7 @@
 <title>mplay 随身影音 · 本地曲库与在线搜歌播放器</title>
 <link rel="icon" href="/static/icon.png" type="image/png" sizes="64x64">
 <link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
-<link rel="stylesheet" href="/style.min.css?v=20261207z4">
+<link rel="stylesheet" href="/style.min.css?v=20261207z5">
 <meta property="og:locale" content="zh_CN">
 <meta property="og:locale:alternate" content="en_US">
 <meta property="og:type" content="website">
@@ -65,8 +65,8 @@
   ]
 }
 </script>
-<link rel="preload" href="/app.bundle.js?v=20261207z4" as="script">
-<script defer src="/app.bundle.js?v=20261207z4" nonce="__CSP_NONCE__"></script>
+<link rel="preload" href="/app.bundle.js?v=20261207z5" as="script">
+<script defer src="/app.bundle.js?v=20261207z5" nonce="__CSP_NONCE__"></script>
 </head>
 <body>
 <header class="topbar">
@@ -771,6 +771,7 @@
             </div>
           </div>
         </div>
+        <div id="viz-params" hidden></div>
         <div class="field-row">
           <label for="in-viz-color">频谱配色</label>
           <select id="in-viz-color" class="select">
@@ -791,16 +792,16 @@
           <span class="tag" id="tag-vizvideo"></span>
         </header>
         <p class="card-desc">给「视频频谱 · 本地视频轮播」插件准备一个本地目录：选中该插件后，会按文件名顺序逐个静音播放目录里的视频，播完自动切下一支，频谱叠在画面底部。视频只提供画面，声音始终来自播放器。</p>
-        <div class="field-row">
-          <label for="in-vizvideo">视频目录</label>
-          <input id="in-vizvideo" class="input" type="text" placeholder="绝对路径，例如 /Users/you/Movies/viz" spellcheck="false">
-          <button class="mini-btn" id="btn-vizvideo-pick" type="button">选择目录</button>
+        <div style="display:block">
+          <label for="in-vizvideo" style="display:block;margin-bottom:8px">视频目录（绝对路径）</label>
+          <div style="display:flex;gap:8px;align-items:center">
+            <input id="in-vizvideo" class="input" type="text" placeholder="例如 /Users/you/Movies/风景" spellcheck="false" autocomplete="off" style="flex:1;min-width:0">
+            <button class="mini-btn" id="btn-vizvideo-pick" type="button">选择目录</button>
+            <button class="btn ghost" id="btn-vizvideo-save" type="button">保存</button>
+            <button class="btn ghost" id="btn-vizvideo-clear" type="button">清空</button>
+          </div>
         </div>
-        <div class="row end">
-          <button class="btn ghost" id="btn-vizvideo-save" type="button">保存并生效</button>
-          <button class="btn ghost" id="btn-vizvideo-clear" type="button">清空</button>
-        </div>
-        <p class="tiny" id="vizvideo-hint">支持 mp4 / webm / ogv / mov / mkv，最多递归三层子目录；改动即时生效，不用重启。</p>
+        <p class="tiny" id="vizvideo-hint">支持 mp4 / webm / ogv / mov / mkv，最多递归三层子目录，按文件名顺序循环；保存后立即生效，不用重启。也可以在播放页选中该频谱后，直接在画面里点「选择本地视频文件夹」，由浏览器读本地目录（不需要这条配置）。</p>
       </section>
 
       <section class="card" id="card-update" hidden>

@@ -1,13 +1,17 @@
 ## 频谱插件：本地视频轮播（vizvideo）
 
-- **新增插件 `视频频谱 · 本地视频轮播`**（`web/viz/plugins/vizvideo.js`，注册 id `vizvideo`，分组「视频」）：在播放页把整块封面区交给本地视频，一块播放、一块预装载，淡入 700ms 交叉切换。
-- **静音播放**：两块 `<video>` 在设置 `src` 之前就把 `muted / defaultMuted / volume=0 / playsInline` 全部置位，声音永远来自播放器，视频只提供画面。
-- **自动轮播**：`ended` → 切下一支，按文件名循环；解码失败（例如浏览器不支持 mkv）自动跳过，整轮都失败才停在提示上；播放/暂停跟随播放器状态。
-- **频谱叠加**：底部 22% 画一条半透明频谱带（跟随配色：琥珀/荧光绿/电光蓝/冷白），带暗底渐变保证亮画面上也看得清；底鼓与 punch 给画面轻微推近与亮度呼吸，暂停时一起冻结。
-- **后端目录接口**：`GET /api/viz/videos` 递归三层列出配置目录里的视频（mp4/m4v/webm/ogv/mov/mkv），返回 `rel` 相对路径与播放 URL；`GET /api/viz/video?n=<rel>` 是带前缀校验的 Range 流（`http.ServeContent`，206 + `Content-Range` 已验证），路径穿越返回 404。
-- **配置项 `vizVideoDir`**：只接受绝对路径，空串表示清除；`/api/config` 对外回显走脱敏（非本机直连时清空）。
-- **设置页新增「视频频谱素材」卡片**：输入框 + 「选择目录」（走系统文件夹选择）+ 「保存并生效」/「清空」；保存后广播 `mpviz:videos`，已选中的插件立刻重拉清单，不用切走再切回。
-- **样式**：`.stage.viz-video-on` 下封面区铺满视频、压暗封面与光晕、标题改用白字压在暗角上。
+- **纯视频，不画频谱**：这个插件把整块封面区交给本地视频，静音循环播放，"画面本身就是频谱"。没有频谱带、没有柱状图，也不吃音频数据。
+- **静音与自动轮播**：两块 `<video>` 在设 `src` 之前就置位 `muted / defaultMuted / volume=0 / playsInline`，声音永远来自播放器；一块播一块预载，`ended` 自动下一支，交叉淡入可调；解码不了（mkv / HEVC）自动跳过，整轮都失败才停在提示上。
+- **不依赖播放器状态**：选中插件就开始无声轮播，播放器暂停只影响频谱数据，风景底图照常走。
+- **两条取片路径**：① 设置里配「视频频谱素材」目录，服务端 `GET /api/viz/videos` 递归三层列视频，`GET /api/viz/video?n=<rel>` 走 `http.ServeContent` 的 Range 流（206 + `Content-Range`，路径穿越 404）；② 直接点画面里的「选择本地视频文件夹」，浏览器读目录给 blob，完全不需要服务端配置。
+- **配置项 `vizVideoDir`**：只接受绝对路径，空串清除，`/api/config` 对外脱敏。
+
+## 频谱插件自有参数（MPViz params）
+
+- **插件可声明参数**：`MPViz.register({ params: [{key, label, type, default, ...}] })`，类型支持 `range / number / select / switch / text`，可带 `min / max / step / unit / help / options`。
+- **设置页自动生成控件**：频谱样式下方新增「频谱参数」区，按当前插件的 schema 渲染，改完立即生效（不需要重开播放），值存 `localStorage['mpviz.params.v1']`，随插件走。
+- **下发链路**：创建插件时通过 `ctx.params` 传入；改了以后 `MPViz.setParams(id, patch)` → `player.setVizParams(id, values)` → 渲染器的 `setParam(key, value)`。插件不实现 `setParam` 就只存值，不影响运行。
+- **vizvideo 的参数**：画面裁切（铺满 / 完整显示）、切换淡入（0–2000ms）、播放顺序（文件名 / 随机）。
 
 ## 曲库扫描限时 + 断点续扫
 

@@ -3642,3 +3642,11 @@ body[data-song-view="list"] #search-results .cards-grid .track-row:hover .track-
 .stage.viz-video-on .art-title { color: #fff; text-shadow: 0 8px 28px rgba(0, 0, 0, 0.75); }
 .stage.viz-video-on .art-artist { color: rgba(255, 255, 255, 0.74); }
 .stage.viz-video-on .art .art-viz canvas { border-radius: 0; }
+
+/* 频谱插件独有参数（设置 → 频谱样式下方） */
+#viz-params { margin: 2px 0 10px; }
+#viz-params .field-row { margin: 6px 0; }
+#viz-params .viz-param-range { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0; }
+#viz-params .viz-param-range input { flex: 1; min-width: 0; }
+#viz-params .viz-param-range b { min-width: 54px; text-align: right; font-size: 12px; color: var(--cover-dim, #9fb0c6); }
+#viz-params .mini-btn.is-on { border-color: var(--accent); color: var(--accent); }

@@ -278,6 +278,8 @@
         setVizStyle(S.vizStyle);
       }
       refreshVizSelects();
+      // 插件块刚注册上来时它才带上 params，这里补画一次参数区。
+      renderVizParams();
       if ($('viz-gallery') && !$('viz-gallery').hidden) renderVizGallery();
     });
   }
@@ -2302,9 +2304,121 @@
       if ($('in-viz')) $('in-viz').value = actual;
       if ($('fx-viz')) $('fx-viz').value = actual;
       updateVizIcon();
+      renderVizParams();
       return actual;
     });
   }
+  // 每个频谱插件可以声明自己的参数（MPViz.params），这里按 schema 生成控件。
+  // 值存在 localStorage（MPViz.setParams），改完立刻转发给正在跑的渲染器。
+  function renderVizParams() {
+    const box = $('viz-params');
+    if (!box || !VIZ || !VIZ.params) return;
+    const id = S.vizStyle || VIZ.defaultId;
+    let defs = [];
+    try { defs = VIZ.params(id) || []; } catch (e) { defs = []; }
+    box.innerHTML = '';
+    if (!defs.length) {
+      box.hidden = true;
+      return;
+    }
+    box.hidden = false;
+    const vals = VIZ.paramValues(id);
+    const head = document.createElement('p');
+    head.className = 'tiny';
+    head.textContent = T('这个频谱独有的参数，改完立即生效');
+    box.appendChild(head);
+
+    defs.forEach(function (d) {
+      const row = document.createElement('div');
+      row.className = 'field-row';
+      const label = document.createElement('label');
+      const uid = 'vizp-' + d.key;
+      label.setAttribute('for', uid);
+      label.textContent = T(d.label);
+      row.appendChild(label);
+
+      const apply = function (v) {
+        const next = VIZ.setParams(id, (function () { const o = {}; o[d.key] = v; return o; })());
+        if (player && player.setVizParams) player.setVizParams(id, next);
+      };
+
+      if (d.type === 'select') {
+        const sel = document.createElement('select');
+        sel.id = uid;
+        sel.className = 'select';
+        (d.options || []).forEach(function (o) {
+          const opt = document.createElement('option');
+          opt.value = o.value;
+          opt.textContent = T(o.label);
+          sel.appendChild(opt);
+        });
+        sel.value = String(vals[d.key]);
+        sel.addEventListener('change', function () { apply(this.value); });
+        row.appendChild(sel);
+      } else if (d.type === 'switch') {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.id = uid;
+        b.className = 'mini-btn';
+        const paint = function (on) {
+          b.textContent = on ? T('开') : T('关');
+          b.classList.toggle('is-on', !!on);
+        };
+        paint(!!vals[d.key]);
+        b.addEventListener('click', function () {
+          const on = !b.classList.contains('is-on');
+          paint(on);
+          apply(on ? 1 : 0);
+        });
+        row.appendChild(b);
+      } else if (d.type === 'range') {
+        const wrap = document.createElement('div');
+        wrap.className = 'viz-param-range';
+        const inp = document.createElement('input');
+        inp.type = 'range';
+        inp.id = uid;
+        inp.min = d.min;
+        inp.max = d.max;
+        inp.step = d.step;
+        inp.value = vals[d.key];
+        const out = document.createElement('b');
+        const paint = function (v) { out.textContent = v + (d.unit || ''); };
+        paint(inp.value);
+        inp.addEventListener('input', function () { paint(this.value); });
+        inp.addEventListener('change', function () { apply(this.value); });
+        wrap.appendChild(inp);
+        wrap.appendChild(out);
+        row.appendChild(wrap);
+      } else if (d.type === 'number') {
+        const inp = document.createElement('input');
+        inp.type = 'number';
+        inp.id = uid;
+        inp.className = 'input';
+        inp.min = d.min;
+        inp.max = d.max;
+        inp.step = d.step;
+        inp.value = vals[d.key];
+        inp.addEventListener('change', function () { apply(this.value); });
+        row.appendChild(inp);
+      } else {
+        const inp = document.createElement('input');
+        inp.type = 'text';
+        inp.id = uid;
+        inp.className = 'input';
+        inp.value = vals[d.key] == null ? '' : vals[d.key];
+        inp.addEventListener('change', function () { apply(this.value); });
+        row.appendChild(inp);
+      }
+      box.appendChild(row);
+      if (d.help) {
+        const h = document.createElement('p');
+        h.className = 'tiny';
+        h.textContent = T(d.help);
+        box.appendChild(h);
+      }
+    });
+  }
+
   function setVizColor(color) {
     S.vizColor = color || 'amber';
     LS.set('vizColor', S.vizColor);
@@ -3797,6 +3911,12 @@
   function renderSettings() {
     const c = S.config || {};
     startCrawlPoll();
+    // 频谱参数按当前插件动态生成；插件是懒加载的，等它的块到了再画。
+    if (VIZ && VIZ.ensure) {
+      Promise.resolve(VIZ.ensure(S.vizStyle || VIZ.defaultId)).then(renderVizParams).catch(function () {});
+    } else {
+      renderVizParams();
+    }
 
     const set = function (id, val) {
       const el = $(id);

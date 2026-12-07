@@ -1785,9 +1785,12 @@
           spectrum: self,
           player: self.player,
           color: self.color || 'amber',
-          plugin: p
+          plugin: p,
+          // 插件自己声明的参数（设置页生成控件，值存在 localStorage）
+          params: reg.paramValues ? reg.paramValues(p.id) : null
         });
         if (!inst || inst.failed) { dispose(inst); return null; }
+        if (!inst.__vizId) inst.__vizId = p.id;
         return inst;
       } catch (e) {
         console.error('[MPViz] 插件 ' + p.id + ' 创建失败', e);
@@ -1863,6 +1866,17 @@
       this._stageClass = nextClass;
     }
     return this.pluginId || null;
+  };
+
+  // 设置页改了某个插件的参数：只把它转发给支持 setParam 的渲染器。
+  Spectrum.prototype.setParams = function (id, values) {
+    this.bars.forEach(function (r) {
+      if (!r || typeof r.setParam !== 'function') return;
+      if (id && r.__vizId && r.__vizId !== id) return;
+      Object.keys(values || {}).forEach(function (k) {
+        try { r.setParam(k, values[k]); } catch (e) { /* 单个参数出错不影响其它 */ }
+      });
+    });
   };
 
   Spectrum.prototype.setColor = function (name) {
@@ -2630,6 +2644,12 @@
   Player.prototype.setVizStyle = function (style) {
     if (!this.spectrum) return null;
     return this.spectrum.setStyle(style);
+  };
+
+  // 插件参数热更新（设置页的「频谱参数」改一下就生效，不用重开播放）
+  Player.prototype.setVizParams = function (id, values) {
+    if (!this.spectrum) return;
+    this.spectrum.setParams(id, values);
   };
 
   Player.prototype.setVizColor = function (name) {

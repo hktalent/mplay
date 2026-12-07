@@ -21,6 +21,7 @@
   const PLUGIN_CHUNKS = global.MPVIZ_PLUGIN_CHUNKS || Object.create(null);
   const MANIFEST = Array.isArray(global.MPVIZ_MANIFEST) ? global.MPVIZ_MANIFEST : [];
   const CUSTOM_GROUP = '自定义插件';
+  const PARAM_KEY = 'mpviz.params.v1';
   const plugins = Object.create(null);
   const chunkLoading = Object.create(null);
   const listeners = [];
@@ -33,6 +34,74 @@
   }
 
   function fail(msg) { throw new Error('[MPViz] ' + msg); }
+
+  /* 每个插件可以声明自己的参数：设置页按这份 schema 自动生成控件，
+     值存在 localStorage，创建插件时通过 ctx.params 传进去，改完实时 setParam。 */
+  function normalizeParams(arr) {
+    if (!Array.isArray(arr)) return [];
+    const types = { range: 1, number: 1, select: 1, switch: 1, text: 1 };
+    const out = [];
+    arr.forEach(function (d) {
+      if (!d || d.key == null || d.key === '') return;
+      const key = String(d.key);
+      if (out.some(function (x) { return x.key === key; })) return;
+      out.push({
+        key: key,
+        label: String(d.label || key),
+        type: types[d.type] ? d.type : 'text',
+        default: d.default,
+        min: d.min == null ? 0 : Number(d.min),
+        max: d.max == null ? 100 : Number(d.max),
+        step: Number(d.step) || 1,
+        unit: String(d.unit || ''),
+        help: String(d.help || ''),
+        options: Array.isArray(d.options) ? d.options.map(function (o) {
+          return { value: String(o && o.value), label: String((o && o.label) || (o && o.value)) };
+        }) : []
+      });
+    });
+    return out;
+  }
+
+  function readStore() {
+    try {
+      const raw = global.localStorage && global.localStorage.getItem(PARAM_KEY);
+      const obj = raw ? JSON.parse(raw) : null;
+      return (obj && typeof obj === 'object') ? obj : Object.create(null);
+    } catch (e) {
+      return Object.create(null);
+    }
+  }
+
+  function writeStore(data) {
+    try {
+      if (global.localStorage) global.localStorage.setItem(PARAM_KEY, JSON.stringify(data));
+    } catch (e) { /* 隐私模式下写不进去就算了 */ }
+  }
+
+  function params(id) {
+    const p = get(id);
+    return (p && p.params) || [];
+  }
+
+  function paramValues(id) {
+    const saved = readStore()[id] || {};
+    const out = Object.create(null);
+    params(id).forEach(function (d) {
+      out[d.key] = saved[d.key] === undefined ? d.default : saved[d.key];
+    });
+    return out;
+  }
+
+  function setParams(id, patch) {
+    if (!has(id) || !patch || typeof patch !== 'object') return paramValues(id);
+    const store = readStore();
+    store[id] = Object.assign({}, store[id] || {}, patch);
+    writeStore(store);
+    const values = paramValues(id);
+    emit('params', get(id), values);
+    return values;
+  }
 
   function normalize(def) {
     if (!def || typeof def !== 'object') fail('插件必须是对象');
@@ -53,6 +122,7 @@
       version: String(def.version || ''),
       icon: String(def.icon || ('/viz/icons/' + id + '.webp')),
       source: def.source === 'builtin' ? 'builtin' : 'plugin',
+      params: normalizeParams(def.params),
       create: def.create
     };
   }
@@ -81,6 +151,7 @@
       icon: String(m.icon || ('/viz/icons/' + id + '.webp')),
       source: m.source === 'builtin' ? 'builtin' : 'plugin',
       chunk: String(m.chunk || ''),
+      params: [],
       lazy: true,
       create: null
     };
@@ -97,8 +168,9 @@
   function get(id) { return (id && plugins[id]) || null; }
   function resolve(id) { return get(id) || get(defaultId) || list()[0] || null; }
 
-  function emit(type, plugin) {
+  function emit(type, plugin, values) {
     const detail = { type: type, plugin: plugin, list: list(), defaultId: defaultId };
+    if (values) detail.values = values;
     for (let i = 0; i < listeners.length; i++) {
       try { listeners[i](detail); } catch (e) { /* 单个订阅者出错不影响其它人 */ }
     }
@@ -506,6 +578,9 @@
     syncSelect: syncSelect,
     destroySelect: destroySelect,
     onChange: onChange,
+    params: params,
+    paramValues: paramValues,
+    setParams: setParams,
     esc: esc
   };
   Object.defineProperty(MPViz, 'defaultId', {
