@@ -69,7 +69,7 @@
     config: null,
     desktop: false,
     lib: {
-      authErr: false, items: [], total: 0, stats: null, roots: [], pageSize: 20, loadingMore: false,
+      authErr: false, items: [], total: 0, stats: null, roots: [], pageSize: 11, loadingMore: false,
       chats: {}, watch: null },
     // v2.2.3 同曲聊天状态：只跟随当前播放这首，心跳 15s，服务端 60s 过期
     chat: { track: '', on: false, count: 0, self: false, timer: 0, lastToast: '' },
@@ -1136,7 +1136,18 @@
       s = document.createElement('div');
       s.id = 'lib-sentinel';
       s.className = 'lib-sentinel';
-      s.setAttribute('aria-hidden', 'true');
+      // 每页只拉 11 首后，短屏/窗很宽时列表可能滚不动——给一个能点的「加载更多」，别让翻页卡死
+      s.innerHTML = '<button class="btn ghost lib-more" type="button"></button>';
+      const b = s.querySelector('.lib-more');
+      if (b) {
+        b.textContent = T('加载更多');
+        b.addEventListener('click', function () { loadMoreLibrary(); });
+      }
+    }
+    const more = s.querySelector('.lib-more');
+    if (more) {
+      const left = Math.max(0, (S.lib.total || 0) - S.lib.items.length);
+      more.textContent = T('加载更多') + (left > 0 ? ' · ' + left + T(' 首') : '');
     }
     if (s.parentNode !== list) list.appendChild(s);
   }
@@ -1151,7 +1162,6 @@
     if (sentinel && sentinel.parentNode === list) list.insertBefore(frag, sentinel);
     else list.appendChild(frag);
     updateLibSentinel();
-    scheduleMaybeFillLibrary();
   }
 
   // 字体/布局稳定后再检查一次，避免 20 条刚好填满时误判成「已可滚动」。
@@ -1282,7 +1292,7 @@
     list.appendChild(frag);
 
     updateLibSentinel();
-    scheduleMaybeFillLibrary();
+    updateLibSentinel();
   }
 
   function lyricBadge(e) {
@@ -4622,7 +4632,13 @@
 
   // 歌曲列表视图：区块 / 列表，记住用户选择，和文件管理器一样可切换。
   // 手机端固定条目模式，不受桌面端保存的区块偏好影响。
-  let songView = LS.get('songView', 'grid') === 'list' ? 'list' : 'grid';
+  // 默认一律列表视图：之前存过 grid 的老用户也迁一次（迁移标记只认一次，之后仍可手动切回区块）
+  let songView = LS.get('songView', 'list') === 'list' ? 'list' : 'grid';
+  if (!LS.get('songViewDefaultList') && songView !== 'list') {
+    songView = 'list';
+    LS.set('songView', 'list');
+  }
+  LS.set('songViewDefaultList', '1');
   const songViewMQ = window.matchMedia ? window.matchMedia('(max-width: 760px)') : { matches: false };
   function applySongView(v) {
     if (v) {
@@ -4725,10 +4741,7 @@
         if (remain < 700) loadMoreLibrary();
       }, { passive: true });
     }
-    window.addEventListener('resize', function () {
-      setTimeout(maybeFillLibrary, 120);
-      setTimeout(maybeFillLibrary, 400);
-    });
+    // 不再在 resize 时偷偷补页：每页就是 11 首，要更多就点「加载更多」或滚到底
 
     $('lib-sort').value = S.sort;
     $('lib-sort').addEventListener('change', function () {

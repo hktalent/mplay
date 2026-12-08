@@ -34,6 +34,8 @@
     ["静音 / 取消静音（M）", "Mute / unmute (M)"],
     ["音量", "Volume"],
     ["全屏", "Fullscreen"],
+    ["加载更多", "Load more"],
+    [" 首", " left"],
     ["退出", "Exit"],
     ["退出全屏频谱", "Exit fullscreen visualizer"],
     ["点右上角「退出」或双击画面离开全屏 · 手机返回键同样有效", "Tap ✕ at the top-right, double-tap the picture, or press Back to leave fullscreen"],
