@@ -20,7 +20,7 @@
 <title>mplay 随身影音 · 本地曲库与在线搜歌播放器</title>
 <link rel="icon" href="/static/icon.png" type="image/png" sizes="64x64">
 <link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
-<link rel="stylesheet" href="/style.min.css?v=20261207zr">
+<link rel="stylesheet" href="/style.min.css?v=20261207zs">
 <meta property="og:locale" content="zh_CN">
 <meta property="og:locale:alternate" content="en_US">
 <meta property="og:type" content="website">
@@ -65,8 +65,8 @@
   ]
 }
 </script>
-<link rel="preload" href="/app.bundle.js?v=20261207zr" as="script">
-<script defer src="/app.bundle.js?v=20261207zr" nonce="__CSP_NONCE__"></script>
+<link rel="preload" href="/app.bundle.js?v=20261207zs" as="script">
+<script defer src="/app.bundle.js?v=20261207zs" nonce="__CSP_NONCE__"></script>
 </head>
 <body>
 <header class="topbar">
@@ -308,16 +308,18 @@
             <div class="sub-trans" id="sub-trans"></div>
           </div>
           <div class="viz-focus" id="viz-focus" hidden aria-live="polite">
+            <button class="vf-close" id="vf-close" type="button" aria-label="退出全屏频谱"><span aria-hidden="true">✕</span><em>退出</em></button>
             <div class="vf-center">
               <div class="vf-line" id="vf-line"></div>
               <div class="vf-sub" id="vf-sub" hidden></div>
               <div class="vf-next" id="vf-next"></div>
             </div>
-            <div class="vf-hint" id="vf-hint">双击画面、Ctrl+Shift+I 或按 Esc 退出全屏频谱</div>
+            <div class="vf-hint" id="vf-hint">点右上角「退出」或双击画面离开全屏 · 手机返回键同样有效</div>
           </div>
           <div class="viz-tip" id="viz-tip"><span>全屏频谱</span><kbd>Ctrl</kbd><i>+</i><kbd>Shift</kbd><i>+</i><kbd>I</kbd><span class="viz-tip-alt">或双击画面</span></div>
           <div class="stage-badges" id="stage-badges"></div>
           <div class="stage-msg" id="stage-msg" hidden></div>
+
         </div>
 
         <div class="player-bar">
@@ -1005,6 +1007,15 @@
     <div class="viz-gallery-grid" id="viz-gallery-grid"></div>
   </div>
 </div>
+
+<!-- 手机手势的浮层提示：音量 / 亮度 / 进度 / 倍速 -->
+<div class="mp-hud" id="mp-hud" hidden aria-hidden="true">
+  <div class="mp-hud-row"><span class="mp-hud-ico" id="mp-hud-ico"></span><span class="mp-hud-val" id="mp-hud-val"></span></div>
+  <div class="mp-hud-bar"><i id="mp-hud-fill"></i></div>
+</div>
+
+<!-- 手势调亮度用的压暗层（手机调不了系统亮度，这里只压画面） -->
+<div class="mp-dim" id="mp-dim" aria-hidden="true"></div>
 
 </body>
 </html>

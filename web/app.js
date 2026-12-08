@@ -4849,7 +4849,7 @@
     // 播放器
     if ($('btn-eq')) $('btn-eq').addEventListener('click', function () { window.MPFX.open(); });
     /* ── 全屏频谱：双击画面 → 频谱铺满屏幕，歌词/字幕在中央按 KTV 逐字染色 ── */
-    const VF = { on: false, cue: null, raf: 0, hintTimer: 0, lastNext: '' };
+    const VF = { on: false, cue: null, raf: 0, hintTimer: 0, lastNext: '', hist: false };
     const VF_ACCENT = { amber: '#ffd479', green: '#7dffa8', blue: '#7cc7ff', white: '#ffffff' };
 
     function vfLayer() { return $('viz-focus'); }
@@ -5030,6 +5030,10 @@
       cancelAnimationFrame(VF.raf);
       VF.raf = requestAnimationFrame(vfLoop);
       vfResize();
+      // 手机上唯一的「返回」就是系统返回键：入栈一格，按下时就退全屏而不是退页面
+      if (!VF.hist) {
+        try { history.pushState({ mpVizFocus: 1 }, ''); VF.hist = true; } catch (e) { /* 忽略 */ }
+      }
       // 顺便吃下浏览器全屏（被拒绝也没关系，CSS 已经铺满了）。
       // iframe 型插件（solar / 各种 embed）在原生全屏里会被 Chrome 提成独立合成层，
       // 盖在歌词层上面——画面有、歌词没，正是这个坑。这类插件只走 CSS 铺满，
@@ -5041,8 +5045,14 @@
       }
     }
 
-    function exitVizFocus() {
+    function exitVizFocus(evOrFlag) {
       if (!VF.on) return;
+      // 自己点「退出」时把那格 history 弹掉，免得返回键多按一次；由 popstate 触发的就别再 back
+      const fromPop = !!(evOrFlag && evOrFlag.type === 'popstate') || evOrFlag === true;
+      if (VF.hist) {
+        VF.hist = false;
+        if (!fromPop) { try { history.back(); } catch (e) { /* 忽略 */ } }
+      }
       VF.on = false;
       cancelAnimationFrame(VF.raf); VF.raf = 0;
       clearTimeout(VF.hintTimer);
@@ -5074,6 +5084,7 @@
     if (stageEl) {
       stageEl.addEventListener('dblclick', function (ev) {
         if (ev.altKey) return; // Alt+双击仍然循环切换样式
+        if (VF.touchAt && Date.now() - VF.touchAt < 700) return; // 触摸双击已经处理过，别再来一次
         const inViz = ev.target && ev.target.closest && ev.target.closest('#viz, .art, #viz-focus');
         if (!inViz && !VF.on) return;
         ev.preventDefault();
@@ -5088,6 +5099,136 @@
       toggleVizFocus();
     }, true);
     if (vfLayer()) vfLayer().addEventListener('dblclick', function () { exitVizFocus(); });
+    if ($('vf-close')) $('vf-close').addEventListener('click', function (ev) { ev.preventDefault(); ev.stopPropagation(); exitVizFocus(); });
+    // 系统返回键：进入全屏时压了一格 history，这里把它接住
+    window.addEventListener('popstate', function (ev) { if (VF.on) exitVizFocus(ev); });
+    /* ── 手机手势（对齐 QQ 音乐听歌页）────────────────────────────────
+       右侧竖滑 = 音量    左侧竖滑 = 亮度    横滑 = 拖进度
+       单击 = 播放/暂停    双击 = 全屏频谱    长按 = 2 倍速（松手还原）
+       只在 touch / pen 上生效，鼠标（桌面）完全不受影响。
+       #stage 已经 touch-action:none，拖动不会连带滚页面。 */
+    (function mobileGestures() {
+      const stage = $('stage');
+      if (!stage) return;
+      const hudEl = $('mp-hud'), hudIco = $('mp-hud-ico'), hudVal = $('mp-hud-val'), hudFill = $('mp-hud-fill');
+      const DIM = $('mp-dim');
+      const LS_BRIGHT = 'mplay.screenBright';
+      const cl = function (v, a, b) { return v < a ? a : (v > b ? b : v); };
+
+      let bright = 0.88;
+      try { const b = parseFloat(localStorage.getItem(LS_BRIGHT)); if (b >= 0.15 && b <= 1) bright = b; } catch (e) { /* 忽略 */ }
+      function paintDim() { if (DIM) DIM.style.opacity = String((1 - bright) * 0.85); }
+      paintDim();
+
+      let hudTimer = 0;
+      function hud(ico, text, frac, hold) {
+        if (!hudEl) return;
+        hudEl.hidden = false;
+        hudEl.style.animation = 'none'; void hudEl.offsetWidth; hudEl.style.animation = '';
+        if (hudIco) hudIco.textContent = ico || '';
+        if (hudVal) hudVal.textContent = text || '';
+        if (hudFill) hudFill.style.width = (cl(frac || 0, 0, 1) * 100) + '%';
+        clearTimeout(hudTimer);
+        if (!hold) hudTimer = setTimeout(function () { hudEl.hidden = true; }, 800);
+      }
+      function fmtTime(sec) {
+        sec = Math.max(0, Math.round(sec || 0));
+        const m = Math.floor(sec / 60), ss = sec % 60;
+        return m + ':' + (ss < 10 ? '0' + ss : ss);
+      }
+
+      const g = { id: null, mode: '', moved: false, x0: 0, y0: 0, left: 0, w: 1, h: 1,
+                  vol0: 0.8, br0: 0.88, seek0: 0, tar: 0, dur: 0, lp: 0 };
+      let tapTimer = 0;
+
+      function clearLP() { if (g.lp) { clearTimeout(g.lp); g.lp = 0; } }
+      function release(ev) {
+        if (stage.releasePointerCapture && g.id != null) { try { stage.releasePointerCapture(g.id); } catch (e) { /* 忽略 */ } }
+      }
+
+      stage.addEventListener('pointerdown', function (ev) {
+        if (ev.pointerType === 'mouse') return;
+        if (g.id !== null) return; // 只认第一根手指
+        if (ev.target && ev.target.closest && ev.target.closest('button, a, input, select, label, .seek-row, .player-bar, .stage-badges, .chat-chip')) return;
+        const r = stage.getBoundingClientRect();
+        g.id = ev.pointerId; g.mode = ''; g.moved = false;
+        g.x0 = ev.clientX; g.y0 = ev.clientY;
+        g.left = r.left; g.w = Math.max(1, r.width); g.h = Math.max(1, r.height);
+        g.vol0 = player._volume == null ? 0.8 : player._volume;
+        g.br0 = bright;
+        g.seek0 = player.el.currentTime || 0;
+        g.dur = player.el.duration || 0;
+        if (stage.setPointerCapture) { try { stage.setPointerCapture(ev.pointerId); } catch (e) { /* 忽略 */ } }
+        clearLP();
+      }, { capture: true, passive: true });
+
+      stage.addEventListener('pointermove', function (ev) {
+        if (g.id !== ev.pointerId) return;
+        const dx = ev.clientX - g.x0, dy = ev.clientY - g.y0;
+        if (!g.moved) {
+          // 先等手指走够 24px，方向才稳；否则第一下小碎动会把模式锁死在 'none'
+          if (Math.abs(dx) < 24 && Math.abs(dy) < 24) return;
+          g.moved = true;
+          clearLP();
+          if (Math.abs(dx) > Math.abs(dy) * 1.35) g.mode = 'seek';
+          else if (Math.abs(dy) > Math.abs(dx) * 1.35) {
+            const isVid = (S.current && S.current.kind === 'video') || !!player.isVideo;
+            // 右半边一律音量；左半边只有视频才调亮度，听歌时左右都能调音量
+            g.mode = (!isVid || g.x0 > g.left + g.w / 2) ? 'volume' : 'bright';
+          }
+          else g.mode = 'none';
+        }
+        if (g.mode === 'volume') {
+          // 整屏高度 = 50% 音量；上滑变大、下滑变小
+          const v = cl(g.vol0 + (-dy / g.h) * 0.5, 0, 5);
+          player.setVolume(v);
+          hud(v < 0.01 ? '🔇' : '🔊', Math.round(v * 100) + '%', Math.min(1, v), true);
+        } else if (g.mode === 'bright') {
+          bright = cl(g.br0 + (-dy / g.h) * 0.8, 0.15, 1);
+          paintDim();
+          hud('☀️', Math.round(bright * 100) + '%', bright, true);
+        } else if (g.mode === 'seek') {
+          const span = g.dur > 0 ? Math.min(g.dur, 180) : 90;
+          g.tar = cl(g.seek0 + (dx / g.w) * span, 0, g.dur > 0 ? g.dur : g.seek0 + span);
+          hud('⏱', fmtTime(g.tar) + ' / ' + fmtTime(g.dur), g.dur > 0 ? g.tar / g.dur : 0, true);
+        }
+      }, { capture: true, passive: true });
+
+      function finish(ev, cancelled) {
+        if (g.id !== ev.pointerId) return;
+        clearLP();
+        const mode = g.mode, moved = g.moved;
+        if (moved && mode === 'seek') {
+          player.seekTo(g.tar);
+          hud('⏱', fmtTime(g.tar), g.dur > 0 ? g.tar / g.dur : 0, false);
+        } else if (moved && mode === 'bright') {
+          try { localStorage.setItem(LS_BRIGHT, String(bright)); } catch (e) { /* 忽略 */ }
+        } else if (!moved && !cancelled) {
+          // 单击播放/暂停；280ms 内的第二下留给「双击全屏」
+          if (tapTimer) {
+            clearTimeout(tapTimer); tapTimer = 0;
+            VF.touchAt = Date.now();
+            toggleVizFocus();
+          } else {
+            tapTimer = setTimeout(function () { tapTimer = 0; player.toggle(); }, 280);
+          }
+        }
+        release(ev);
+        g.id = null; g.mode = ''; g.moved = false;
+      }
+      stage.addEventListener('pointerup', function (ev) { finish(ev, false); }, { capture: true, passive: true });
+      stage.addEventListener('pointercancel', function (ev) { finish(ev, true); }, { capture: true, passive: true });
+
+      // 手势说明只给手机看，而且只提醒一次
+      try {
+        if (!localStorage.getItem('mplay.gestureTip') && window.matchMedia && window.matchMedia('(pointer: coarse)').matches) {
+          setTimeout(function () {
+            toast(T('手势') + '：' + T('右侧上下滑调音量') + ' · ' + T('横滑拖进度') + ' · ' + T('单击暂停/继续') + ' · ' + T('双击全屏'));
+            try { localStorage.setItem('mplay.gestureTip', '1'); } catch (e) { /* 忽略 */ }
+          }, 600);
+        }
+      } catch (e) { /* 忽略 */ }
+    })();
     // connectEvents 和 init 不在同一层作用域：这里挂到 window 上，别处只认这个入口
     window.MPVF = {
       on: function () { return VF.on; },

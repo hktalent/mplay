@@ -3740,9 +3740,29 @@ body.viz-focus #stage .stage-badges { opacity: .4; }
   color: rgba(255, 255, 255, .5); transition: opacity .5s;
 }
 .viz-focus .vf-hint.is-gone { opacity: 0; }
+/* 退出全屏：手机上没键盘、也没 Esc，右上角给一个能直接点的按钮 */
+.viz-focus .vf-close {
+  position: absolute;
+  top: calc(10px + env(safe-area-inset-top, 0px));
+  right: calc(12px + env(safe-area-inset-right, 0px));
+  z-index: 9; pointer-events: auto;
+  display: inline-flex; align-items: center; gap: 6px;
+  height: 36px; padding: 0 13px 0 11px; border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, .22);
+  background: rgba(8, 14, 20, .55); -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px);
+  color: rgba(255, 255, 255, .88); font: inherit; font-size: 13px; letter-spacing: .04em;
+  cursor: pointer; opacity: .78; transition: opacity .2s ease, background .2s ease;
+}
+.viz-focus .vf-close em { font-style: normal; }
+.viz-focus .vf-close > span { font-size: 15px; line-height: 1; opacity: .9; }
+.viz-focus .vf-close:hover { opacity: 1; background: rgba(8, 14, 20, .8); }
+.viz-focus .vf-close:active { transform: scale(.96); }
 @media (max-width: 640px) {
-  .viz-focus { padding: 8vh 6vw; }
+  .viz-focus { padding: 8vh 6vw 12vh; }
   .viz-focus .vf-next { display: none; }
+  /* 手指要能一按就中：按钮放大、常亮，提示文字跟着往上挪，别被刘海挡住 */
+  .viz-focus .vf-close { height: 42px; padding: 0 15px 0 13px; font-size: 14px; opacity: .95; }
+  .viz-focus .vf-hint { bottom: calc(16px + env(safe-area-inset-bottom, 0px)); font-size: 12px; }
 }
 
 /* 频谱右上角的「怎么全屏」提示：有的插件吃掉双击，这里把入口明写出来 */
@@ -3771,7 +3791,32 @@ body.viz-focus .viz-tip { display: none; }
 
 /* iframe 型频谱（solar / embed）：iframe 会吞掉双击，上面盖一层透明命中区，
    只为了让「双击全屏」在 iframe 上也有效；纯 canvas / video 插件不需要。 */
-.viz-hit { position: absolute; inset: 0; z-index: 2; background: transparent; cursor: default; }
+.viz-hit { position: absolute; inset: 0; z-index: 2; background: transparent; cursor: default; touch-action: none; }
+/* 舞台自己接管触摸手势（音量/亮度/进度），别再让浏览器顺手滚页面或缩放 */
+#stage, .viz-hit, body.viz-focus #stage { touch-action: none; }
+#stage { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+
+/* ── 手机手势浮层：音量 / 亮度 / 进度 / 倍速 ── */
+.mp-hud {
+  position: fixed; left: 50%; top: 22%; transform: translate(-50%, -50%);
+  z-index: 340; pointer-events: none; min-width: 132px; max-width: 60vw;
+  padding: 12px 17px 13px; border-radius: 14px;
+  background: rgba(6, 12, 18, .74);
+  -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px);
+  border: 1px solid rgba(255, 255, 255, .14);
+  color: #fff; text-align: center; font-size: 13.5px; letter-spacing: .02em;
+  box-shadow: 0 14px 44px rgba(0, 0, 0, .48);
+  animation: mp-hud-in .12s ease-out;
+}
+.mp-hud-row { display: flex; align-items: center; justify-content: center; gap: 8px; }
+.mp-hud-ico { font-size: 17px; line-height: 1; }
+.mp-hud-val { font-variant-numeric: tabular-nums; }
+.mp-hud-bar { margin-top: 10px; height: 4px; border-radius: 99px; background: rgba(255, 255, 255, .18); overflow: hidden; }
+.mp-hud-bar i { display: block; height: 100%; width: 0; border-radius: 99px; background: linear-gradient(90deg, var(--accent, #7cc7ff), #ffd479); }
+@keyframes mp-hud-in { from { opacity: 0; transform: translate(-50%, -50%) scale(.93); } to { opacity: 1; transform: translate(-50%, -50%) scale(1); } }
+
+/* 手势亮度：只压画面，不拦事件 */
+.mp-dim { position: fixed; inset: 0; z-index: 320; background: #000; opacity: 0; pointer-events: none; transition: opacity .1s linear; }
 
 /* 全屏频谱里「没找到歌词 · 3s 后重试」这类等待提示：比歌词小一号、半透明、别闪 */
 #vf-line .seg.vf-wait {
