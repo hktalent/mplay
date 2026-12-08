@@ -15,7 +15,6 @@ import (
 	"time"
 
 	"github.com/hktalent/mplay/internal/media"
-	"github.com/hktalent/mplay/internal/music"
 	"github.com/hktalent/mplay/internal/playlists"
 )
 
@@ -181,13 +180,16 @@ func (s *Server) playlistDetail(p playlists.Playlist) map[string]any {
 	out := make([]map[string]any, 0, len(p.Tracks))
 	for i := range p.Tracks {
 		t := p.Tracks[i]
-		// 酷我这类在线歌：列表里只存 rid，播放时现解析直链（签名会过期）。
-		if rid, ok := strings.CutPrefix(t.ID, "kuwo:"); ok {
+		// 在线歌（酷我/网易云/酷狗/歌曲宝）：列表里只存 id，播放时由服务端
+		// 现取直链（签名会过期，存下来就废了）。
+		if stream, sourceName, ok := remoteStream(t.ID, ""); ok {
 			row := map[string]any{
 				"title": t.Title, "artist": t.Artist, "album": t.Album,
 				"duration": t.Duration, "id": t.ID, "playable": true, "remote": true,
-				"stream": music.KuwoStreamURL(rid), "kind": "audio",
-				"sourceName": "酷我音乐",
+				"stream": stream, "kind": "audio",
+			}
+			if sourceName != "" {
+				row["sourceName"] = sourceName
 			}
 			out = append(out, row)
 			continue

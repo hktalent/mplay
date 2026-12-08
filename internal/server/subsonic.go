@@ -178,7 +178,7 @@ func writeSub(w http.ResponseWriter, r *http.Request, payload *sx, code int, msg
 }
 
 // s2Version 由 main 的 version 变量在启动时注入（避免两处版本号漂移）。
-var s2Version = "3.4.8"
+var s2Version = "3.4.9"
 
 // SetSubsonicVersion 供 main 注入真实版本号。
 func SetSubsonicVersion(v string) { s2Version = v }

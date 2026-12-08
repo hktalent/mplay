@@ -32,6 +32,12 @@ import (
 
 const gequbaoBase = "https://www.gequbao.com"
 
+// gequbaoStreamPath 是「按站内 id 现取直链」的代理路径。
+const gequbaoStreamPath = "/api/gequbao/stream/"
+
+// GequbaoStreamURL 是给前端播放用的相对地址。
+func GequbaoStreamURL(id string) string { return gequbaoStreamPath + id }
+
 // gequbaoUAs 是轮换用的桌面浏览器 UA：站点按 UA + 频率做风控，
 // 固定 UA 连续请求更容易被 429。每次请求随机取一条。
 var gequbaoUAs = []string{
@@ -182,7 +188,7 @@ func (s *Searcher) searchGequbao(ctx context.Context, q string, limit int) ([]Re
 			SourceName: "歌曲宝",
 			Title:      title,
 			Artist:     artist,
-			Stream:     "/api/gequbao/stream/" + id,
+			Stream:     GequbaoStreamURL(id),
 			Page:       gequbaoBase + "/music/" + id,
 			Preview:    false,
 			Format:     "mp3",

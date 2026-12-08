@@ -85,6 +85,17 @@ func (s *Server) handleFavorites(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		}
+		// 曲库/酷我之外还有网易云、酷狗、歌曲宝、iTunes、自定义音源……
+		// 以前这些收藏只回 id 不回 stream，刷新或换设备后就「有歌没地址」放不出来。
+		if _, has := m["stream"]; !has {
+			if stream, sourceName, ok := remoteStream(it.ID, it.Stream); ok {
+				m["stream"] = stream
+				m["mode"] = "remote"
+				if sourceName != "" {
+					m["sourceName"] = sourceName
+				}
+			}
+		}
 		out = append(out, m)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": out, "count": len(out)})
