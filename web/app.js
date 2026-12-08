@@ -4865,7 +4865,95 @@
     const VF = { on: false, cue: null, raf: 0, hintTimer: 0, lastNext: '', hist: false };
     const VF_ACCENT = { amber: '#ffd479', green: '#7dffa8', blue: '#7cc7ff', white: '#ffffff' };
 
-    function vfLayer() { return $('viz-focus'); }
+    // 全屏歌词层的元素引用必须缓存：iframe 插件那一挂要把整层搬进子框架，
+    // 搬完父文档里 getElementById 就查不到了（节点本身没变，引用一直有效）。
+    const VF_EL = { layer: null, line: null, sub: null, next: null, hint: null, close: null };
+    function vfCacheEls() {
+      VF_EL.layer = VF_EL.layer || $('viz-focus');
+      VF_EL.line = VF_EL.line || $('vf-line');
+      VF_EL.sub = VF_EL.sub || $('vf-sub');
+      VF_EL.next = VF_EL.next || $('vf-next');
+      VF_EL.hint = VF_EL.hint || $('vf-hint');
+      VF_EL.close = VF_EL.close || $('vf-close');
+    }
+    function vfLayer() { return VF_EL.layer || $('viz-focus'); }
+    vfCacheEls();
+
+    /* ── iframe 类频谱插件：歌词层要搬进子框架 ─────────────────────────
+       Chrome 会把 <iframe>（尤其里面是 WebGL）提成独立合成层，压过父文档任何 z-index：
+       实测 elementFromPoint 永远命中 iframe、原生全屏时歌词被画面盖住、双击也接不回来。
+       唯一稳的办法是把歌词层真正的搬进 iframe 文档里（同源可 adopt），退出时搬回来。 */
+    const VF_HOST = { doc: null };
+
+    function vfFrameDoc() {
+      const viz = $('viz');
+      if (!viz) return null;
+      const f = viz.querySelector('iframe');
+      if (!f) return null;
+      try { const d = f.contentDocument; if (d && d.body && d.head) return d; } catch (e) { /* 跨域 */ }
+      return null;
+    }
+
+    // 把父文档里 .viz-focus / .vf-* 的样式规则抄一份进 iframe（同源样式表可读），
+    // 保证两边的字号/配色/安全区完全一致，不用维护第二套 CSS。
+    function vfCssText() {
+      let txt = '';
+      try {
+        const sheets = document.styleSheets;
+        for (let i = 0; i < sheets.length; i++) {
+          let rules = null;
+          try { rules = sheets[i].cssRules; } catch (e) { continue; }
+          if (!rules) continue;
+          for (let j = 0; j < rules.length; j++) {
+            const r = rules[j];
+            if (r.type === 7) { if (r.name === 'vf-in') txt += r.cssText + '\n'; continue; }
+            const sel = r.selectorText || '';
+            if (sel.indexOf('.viz-focus') < 0 && sel.indexOf('.vf-') < 0) continue;
+            txt += r.cssText + '\n';
+          }
+        }
+      } catch (e) { /* 读不到就只靠基础样式 */ }
+      return txt +
+        'html,body{height:100%;margin:0;background:#000;}' +
+        '.viz-focus{position:fixed !important;inset:0 !important;}' +
+        'body::after{content:none;}';
+    }
+
+    function vfAdoptLayer() {
+      const layer = vfLayer();
+      if (!layer) return;
+      const d = vfFrameDoc();
+      if (!d) { vfRestoreLayer(); return; }
+      if (VF_HOST.doc === d && d.getElementById('viz-focus')) return;
+      vfRestoreLayer();
+      try {
+        if (!d.querySelector('style[data-vf]')) {
+          const st = document.createElement('style');
+          st.setAttribute('data-vf', '1');
+          st.textContent = vfCssText();
+          d.head.appendChild(st);
+        }
+        d.documentElement.style.cssText = 'height:100%;overflow:hidden;background:#000;';
+        d.body.style.cssText = 'height:100%;margin:0;overflow:hidden;background:#000;';
+        const node = d.adoptNode(layer);
+        node.hidden = false;
+        d.body.appendChild(node);
+        VF_HOST.doc = d;
+      } catch (e) { VF_HOST.doc = null; }
+    }
+
+    function vfRestoreLayer() {
+      const d = VF_HOST.doc;
+      const layer = vfLayer();
+      VF_HOST.doc = null;
+      if (!d || !layer) return;
+      try {
+        const node = document.adoptNode(layer);
+        node.hidden = true;
+        const st = $('stage');
+        if (st) st.appendChild(node); else document.body.appendChild(node);
+      } catch (e) { /* 忽略 */ }
+    }
 
     /* ── 歌词没拿到时：全屏里显示倒计时，自动「识别 → 拉取」反复重试 ──
        地址栏那套拉取（同名文件 / 内嵌标签 / 缓存 / 歌词库）都走 loadLyricFor(force)，
@@ -4918,7 +5006,7 @@
     }
     // 倒计时每秒都要变，但 vfRender 只在换句时调用；这里单独刷新等待态文案
     function vfWaitPaint() {
-      const line = $('vf-line');
+      const line = VF_EL.line;
       if (!line || !VF_RETRY || VF.cue) return;
       const txt = vfRetryText();
       if (!txt || txt === VF_RETRY.tick) return;
@@ -4933,7 +5021,7 @@
     }
 
     function vfRender(cue) {
-      const line = $('vf-line'), sub = $('vf-sub'), next = $('vf-next');
+      const line = VF_EL.line, sub = VF_EL.sub, next = VF_EL.next;
       if (!line) return;
       const accent = VF_ACCENT[S.vizColor] || VF_ACCENT.amber;
       line.style.setProperty('--vf-accent', accent);
@@ -4989,7 +5077,7 @@
     }
 
     function vfFill(t) {
-      const line = $('vf-line');
+      const line = VF_EL.line;
       if (!line) return;
       const segs = line.querySelectorAll('.seg');
       for (let i = 0; i < segs.length; i++) {
@@ -5012,7 +5100,7 @@
     }
 
     function vfHintFlash() {
-      const hint = $('vf-hint');
+      const hint = VF_EL.hint;
       if (!hint) return;
       hint.classList.remove('is-gone');
       clearTimeout(VF.hintTimer);
@@ -5021,11 +5109,69 @@
 
     // 舞台从卡片尺寸变成 100vw/100vh 不会触发 window resize，
     // 用 ResizeObserver 的插件自己能跟上，靠 window resize 的必须手动捅一下
+    // 真·浏览器全屏：整个文档一起进全屏（地址栏、标签栏都没了），不是「铺满当前窗口」。
+    // 浏览器要求用户手势，双击那一下若被判失败（某些浏览器会吃掉 dblclick 的激活态），
+    // 记一个 fsAsk，等用户下一次点/按键时再补一次，绝不把用户困在假全屏里。
+    function vfWantFullscreen() {
+      if (vfFsElement()) return;
+      // 目标就是 #stage：频谱和歌词层都在里面，进的是真·浏览器全屏（不是铺满窗口）
+      const el = $('stage');
+      if (!el) return;
+      try {
+        const p = el.requestFullscreen
+          ? el.requestFullscreen({ navigationUI: 'hide' })
+          : el.webkitRequestFullscreen();
+        if (p && p.then) p.then(function () { VF.fsAsk = false; }).catch(function () { VF.fsAsk = true; });
+        else VF.fsAsk = false;
+      } catch (e) { VF.fsAsk = true; }
+    }
+    function vfPokeFrames() {
+      const viz = $('viz');
+      if (!viz) return;
+      const frames = viz.querySelectorAll('iframe');
+      for (let i = 0; i < frames.length; i++) {
+        try {
+          const w = frames[i].contentWindow;
+          if (w) w.dispatchEvent(new Event('resize'));
+        } catch (e) { /* 跨域就跳过 */ }
+      }
+    }
     function vfResize() {
       requestAnimationFrame(function () {
         window.dispatchEvent(new Event('resize'));
-        requestAnimationFrame(function () { window.dispatchEvent(new Event('resize')); });
+        vfPokeFrames();
+        requestAnimationFrame(function () { window.dispatchEvent(new Event('resize')); vfPokeFrames(); });
       });
+      setTimeout(function () { window.dispatchEvent(new Event('resize')); vfPokeFrames(); }, 320);
+    }
+    // 同源 iframe 插件会自己吃键盘：焦点一旦落进子框架，父窗口的 Esc 就收不到，
+    // 只能把 Esc 也挂到子框架里，保证「按 Esc 一定退得出来」。
+    function vfBindFrames() {
+      const viz = $('viz');
+      if (!viz || typeof viz.querySelectorAll !== 'function') return;
+      const frames = viz.querySelectorAll('iframe');
+      for (let i = 0; i < frames.length; i++) {
+        const f = frames[i];
+        if (f.dataset && f.dataset.vfEsc) continue;
+        try {
+          const w = f.contentWindow;
+          if (!w || typeof w.addEventListener !== 'function') continue;
+          // iframe 插件被 Chrome 提了合成层，父文档的 #viz-hit 收不到双击，
+          // 进出全屏只能从子框架里接回来：不在全屏就进，全屏就退。
+          w.addEventListener('dblclick', function (ev) {
+            if (ev.altKey) return;
+            if (VF.on) { ev.preventDefault(); exitVizFocus(); } else { ev.preventDefault(); enterVizFocus(); }
+          }, true);
+          w.addEventListener('keydown', function (ev) {
+            if (!VF.on) return;
+            if (ev.key === 'Escape' || ev.key === 'Esc' || ev.keyCode === 27) {
+              ev.preventDefault(); ev.stopPropagation();
+              exitVizFocus();
+            }
+          }, true);
+          if (f.dataset) f.dataset.vfEsc = '1';
+        } catch (e) { /* 跨域就跳过，父窗口的 Esc 仍然有效 */ }
+      }
     }
 
     function enterVizFocus() {
@@ -5035,6 +5181,9 @@
         return;
       }
       VF.on = true; VF.cue = null;
+      // 双击那一下就是唯一可靠的手势：全屏请求放最前面，中间一件事都别先干
+      // （18:48 那个「真全屏」版本就是这么发的，后面加的 pushState / 搬家都排在它后面）。
+      vfWantFullscreen();
       document.body.classList.add('viz-focus');
       if (vfLayer()) { vfLayer().hidden = false; vfLayer().style.setProperty('--vf-accent', VF_ACCENT[S.vizColor] || VF_ACCENT.amber); }
       vfRetryStart();
@@ -5047,15 +5196,11 @@
       if (!VF.hist) {
         try { history.pushState({ mpVizFocus: 1 }, ''); VF.hist = true; } catch (e) { /* 忽略 */ }
       }
-      // 顺便吃下浏览器全屏（被拒绝也没关系，CSS 已经铺满了）。
-      // iframe 型插件（solar / 各种 embed）在原生全屏里会被 Chrome 提成独立合成层，
-      // 盖在歌词层上面——画面有、歌词没，正是这个坑。这类插件只走 CSS 铺满，
-      // 原生全屏留给纯 canvas / video 的插件。
-      const st = $('stage');
-      const hasFrame = !!($('viz') && $('viz').querySelector('iframe'));
-      if (st && st.requestFullscreen && !document.fullscreenElement && !hasFrame) {
-        try { const p = st.requestFullscreen({ navigationUI: 'hide' }); if (p && p.catch) p.catch(function () {}); } catch (e) { /* 忽略 */ }
-      }
+      // 真·浏览器全屏：整个 #stage（频谱 + 歌词层都在里面）一起进全屏，
+      // 这样连地址栏 / 标签栏都没有。iframe 插件是同源子框架，不会另起合成层，
+      // 歌词层照样压在画面上面；万一被浏览器拒绝（权限 / 手势失效），CSS 铺满兜底。
+      vfAdoptLayer();
+      vfBindFrames();
     }
 
     function exitVizFocus(evOrFlag) {
@@ -5070,23 +5215,30 @@
       cancelAnimationFrame(VF.raf); VF.raf = 0;
       clearTimeout(VF.hintTimer);
       document.body.classList.remove('viz-focus');
+      vfRestoreLayer();
       if (vfLayer()) vfLayer().hidden = true;
       vfRetryStop();
       VF.cue = null;
       vfResize();
-      if (document.fullscreenElement) {
-        try { const p = document.exitFullscreen(); if (p && p.catch) p.catch(function () {}); } catch (e) { /* 忽略 */ }
+      if (vfFsElement()) {
+        try {
+          const p = document.exitFullscreen ? document.exitFullscreen() : document.webkitExitFullscreen();
+          if (p && p.catch) p.catch(function () {});
+        } catch (e) { /* 忽略 */ }
       }
     }
 
     function toggleVizFocus() { if (VF.on) exitVizFocus(); else enterVizFocus(); }
 
-    document.addEventListener('fullscreenchange', function () {
-      // 用户按浏览器自己的退出全屏（Esc / F11）时，把我们的模式也一起收掉
-      if (VF.on && !document.fullscreenElement) exitVizFocus();
-    });
+    function vfFsElement() { return document.fullscreenElement || document.webkitFullscreenElement || null; }
+    function vfOnFsChange() {
+      // 用户按浏览器自己的退出全屏（Esc / F11）、或从系统层面退出时，把我们的模式一起收掉
+      if (VF.on && !vfFsElement()) exitVizFocus();
+    }
+    document.addEventListener('fullscreenchange', vfOnFsChange);
+    document.addEventListener('webkitfullscreenchange', vfOnFsChange);
     document.addEventListener('keydown', function (ev) {
-      if (ev.key === 'Escape' && VF.on) {
+      if ((ev.key === 'Escape' || ev.key === 'Esc' || ev.keyCode === 27) && VF.on) {
         ev.preventDefault(); ev.stopPropagation();
         exitVizFocus();
       }
@@ -5095,6 +5247,12 @@
     // 冒泡阶段收不到，捕获阶段先拿到就一定生效。
     const stageEl = $('stage');
     if (stageEl) {
+      // 全屏被浏览器拒过一次后，下一次点画面就再补一次（此时一定有用户手势）。
+      // 挂在 document 捕获阶段：iframe 插件里的点击在父文档命中的是 iframe 元素，
+      // 事件照样冒到 document，比盯着 #stage 稳。
+      document.addEventListener('click', function () {
+        if (VF.on && VF.fsAsk) vfWantFullscreen();
+      }, true);
       stageEl.addEventListener('dblclick', function (ev) {
         if (ev.altKey) return; // Alt+双击仍然循环切换样式
         if (VF.touchAt && Date.now() - VF.touchAt < 700) return; // 触摸双击已经处理过，别再来一次
@@ -5112,7 +5270,7 @@
       toggleVizFocus();
     }, true);
     if (vfLayer()) vfLayer().addEventListener('dblclick', function () { exitVizFocus(); });
-    if ($('vf-close')) $('vf-close').addEventListener('click', function (ev) { ev.preventDefault(); ev.stopPropagation(); exitVizFocus(); });
+    if (VF_EL.close) VF_EL.close.addEventListener('click', function (ev) { ev.preventDefault(); ev.stopPropagation(); exitVizFocus(); });
     // 系统返回键：进入全屏时压了一格 history，这里把它接住
     window.addEventListener('popstate', function (ev) { if (VF.on) exitVizFocus(ev); });
     /* ── 手机手势（对齐 QQ 音乐听歌页）────────────────────────────────
@@ -5261,7 +5419,7 @@
     (function watchVizFrames() {
       const viz = $('viz');
       if (!viz || typeof MutationObserver !== 'function') return;
-      new MutationObserver(syncVizHit).observe(viz, { childList: true });
+      new MutationObserver(function () { syncVizHit(); vfBindFrames(); if (VF.on) vfAdoptLayer(); }).observe(viz, { childList: true });
       syncVizHit();
     })();
 
