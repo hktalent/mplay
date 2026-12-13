@@ -5145,6 +5145,8 @@
       // 目标就是 #stage：频谱和歌词层都在里面，进的是真·浏览器全屏（不是铺满窗口）
       const el = $('stage');
       if (!el) return;
+      // iOS 12 这类环境两个 API 都没有：直接走 CSS 铺满兜底，别每次点击都抛一次异常。
+      if (!el.requestFullscreen && !el.webkitRequestFullscreen) { VF.fsAsk = false; return; }
       try {
         const p = el.requestFullscreen
           ? el.requestFullscreen({ navigationUI: 'hide' })

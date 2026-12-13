@@ -1,3 +1,13 @@
+## v3.4.13 · 修老 iPad（iOS 12 / Safari 12）打不开、放不了
+
+- **根因**：打包目标一直是 `es2020`，产物里带着可选链 `?.` 和空值合并 `??`。Safari 12 的 JavaScriptCore 一遇到这两个语法就整体 SyntaxError，`app.bundle.js` 一行都不执行 —— 页面只剩骨架、点什么都放不出声。
+- 打包脚本改为 `--target=es2020` 加 `--supported:optional-chain=false --supported:nullish-coalescing=false --supported:logical-assignment=false`：只把这三样降级成 `== null` / 三元写法，其余语法不动，不为了老机器把整包压到 ES5。产物用 ES2018 解析器复验通过。
+- 内联补丁（bundle 之前跑，纯 ES5）给缺 API 的环境补上 `ResizeObserver`（定时器轮询尺寸）、`requestIdleCallback`、`structuredClone`、`Promise.prototype.finally`，同时给 `html` 打 `mp-legacy` 标记。
+- `mp-legacy` 下补了一批「缺了就塌成一条线」的尺寸：舞台最小高度、音频舞台按视口比例兜高度、封面/缩略图最小高度；毛玻璃没有 `-webkit-` 前缀就失效，直接换实底，避免整块透明。
+- 老环境没有 Fullscreen API：双击频谱走 CSS 铺满（`viz-focus`），返回键 / Esc / 关闭按钮都能退出；并把「两个 API 都不存在」提前短路，不再每次点击都抛一次异常。
+- 实测（模拟 iOS 12：删掉上述 API + iPad UA）：曲库 11 行正常渲染、点击行播放到 5 秒、翻页时钟 `20:06:02` 与农历节假日正常、零 pageerror。真机仍需验证。
+- 版本 3.4.13，前端 `?v=20261213g`，SW `mplay-shell-v68`。
+
 ## v3.4.12 · 新频谱：翻页时钟（农历 / 节假日）
 
 - 新增频谱插件「翻页时钟 · 农历 / 节假日」，频谱下拉框「时钟」分组第一个：24 小时制 `HH:MM:SS`，每个数字位一块翻页卡，秒跳时上下半页翻过去。

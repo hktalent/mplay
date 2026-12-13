@@ -49,14 +49,14 @@ find "$DIST" -type f \( -name '*.js' -o -name '*.css' \) ! -name '*.min.js' -pri
 while IFS= read -r -d '' f; do
   case "$f" in
     *.css)
-      $ESBUILD "$f" --minify --target=es2020 --legal-comments=none --outfile="$f.min" >/dev/null ;;
+      $ESBUILD "$f" --minify --target=es2020 --supported:optional-chain=false --supported:nullish-coalescing=false --supported:logical-assignment=false --legal-comments=none --outfile="$f.min" >/dev/null ;;
     */fountain/src/*.js|*/solar-system/js/app.js)
       # 真正的 ES module：作用域相互隔离，可以安全压缩标识符。
-      $ESBUILD "$f" --minify --format=esm --target=es2020 --legal-comments=none --outfile="$f.min" >/dev/null ;;
+      $ESBUILD "$f" --minify --format=esm --target=es2020 --supported:optional-chain=false --supported:nullish-coalescing=false --supported:logical-assignment=false --legal-comments=none --outfile="$f.min" >/dev/null ;;
     *)
       # 传统 <script> 共享全局作用域：只压语法/空白，不能改顶层变量名，
       # 否则多个文件里的短名会互相覆盖（galaxy 曾因此整页黑屏）。
-      $ESBUILD "$f" --minify-syntax --minify-whitespace --target=es2020 --legal-comments=none --outfile="$f.min" >/dev/null ;;
+      $ESBUILD "$f" --minify-syntax --minify-whitespace --target=es2020 --supported:optional-chain=false --supported:nullish-coalescing=false --supported:logical-assignment=false --legal-comments=none --outfile="$f.min" >/dev/null ;;
   esac
   mv "$f.min" "$f"
 done
@@ -106,7 +106,7 @@ for name in "${CHUNK_NAMES[@]}"; do
   fi
   [ -f "$src" ] || { echo "[web] missing viz plugin source: $name" >&2; exit 1; }
   out="$DIST/plugins/$name.js"
-  $ESBUILD "$src" --minify --target=es2020 --legal-comments=none --outfile="$out" >/dev/null
+  $ESBUILD "$src" --minify --target=es2020 --supported:optional-chain=false --supported:nullish-coalescing=false --supported:logical-assignment=false --legal-comments=none --outfile="$out" >/dev/null
   echo "$name v$(shasum -a 256 "$out" | cut -c1-10)" >> "$TMPDIR/chunks.tsv"
 done
 
@@ -158,9 +158,9 @@ PY
   done
 } > "$TMP"
 
-$ESBUILD "$TMP" --minify --target=es2020 --legal-comments=none \
+$ESBUILD "$TMP" --minify --target=es2020 --supported:optional-chain=false --supported:nullish-coalescing=false --supported:logical-assignment=false --legal-comments=none \
   --outfile="$WEB/app.bundle.js" >/dev/null
-$ESBUILD "$WEB/style.css" --minify --target=es2020 --legal-comments=none \
+$ESBUILD "$WEB/style.css" --minify --target=safari12 --legal-comments=none \
   --outfile="$WEB/style.min.css" >/dev/null
 
 echo "[web] app.bundle.js $(wc -c < "$WEB/app.bundle.js" | tr -d ' ') bytes"

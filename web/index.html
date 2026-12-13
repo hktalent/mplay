@@ -20,7 +20,7 @@
 <title>mplay 随身影音 · 本地曲库与在线搜歌播放器</title>
 <link rel="icon" href="/static/icon.png" type="image/png" sizes="64x64">
 <link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
-<link rel="stylesheet" href="/style.min.css?v=20261213f">
+<link rel="stylesheet" href="/style.min.css?v=20261213h">
 <meta property="og:locale" content="zh_CN">
 <meta property="og:locale:alternate" content="en_US">
 <meta property="og:type" content="website">
@@ -65,8 +65,8 @@
   ]
 }
 </script>
-<link rel="preload" href="/app.bundle.js?v=20261213f" as="script">
-<script defer src="/app.bundle.js?v=20261213f" nonce="__CSP_NONCE__"></script>
+<link rel="preload" href="/app.bundle.js?v=20261213h" as="script">
+<script defer src="/app.bundle.js?v=20261213h" nonce="__CSP_NONCE__"></script>
 <script nonce="__CSP_NONCE__">
 /* 最早执行的错误收集（v3.4.11）。
    故意写成 ES5 且不依赖任何外部文件：bundle 挂了、语法不兼容、加载失败时，
@@ -134,6 +134,50 @@
     send('promise', msg, st, '');
     ui(txt(msg), st);
   });
+  /* v3.4.13 老浏览器补丁（iOS 12 / Safari 12 这类）。
+     必须在 bundle 之前跑：这些环境没有 ResizeObserver，频谱、封面、页脚高度全都拿不到更新，
+     表现出来就是「页面画不出来、点了也不放」。缺什么补什么，都写成 ES5。 */
+  try {
+    if (!window.ResizeObserver) {
+      try { document.documentElement.className += ' mp-legacy'; } catch (e) {}
+      window.ResizeObserver = function (cb) {
+        var els = [], last = [], timer = 0;
+        function tick() {
+          timer = 0;
+          for (var i = 0; i < els.length; i++) {
+            var r = els[i].getBoundingClientRect ? els[i].getBoundingClientRect() : { width: 0, height: 0 };
+            var key = Math.round(r.width) + 'x' + Math.round(r.height);
+            if (key !== last[i]) {
+              last[i] = key;
+              try { cb([{ target: els[i], contentRect: { width: r.width, height: r.height } }]); } catch (e) {}
+            }
+          }
+          if (els.length && !timer) timer = setTimeout(tick, 200);
+        }
+        this.observe = function (el) {
+          if (!el || els.indexOf(el) >= 0) return;
+          els.push(el); last.push('');
+          if (!timer) timer = setTimeout(tick, 0);
+        };
+        this.unobserve = function (el) { var i = els.indexOf(el); if (i >= 0) { els.splice(i, 1); last.splice(i, 1); } };
+        this.disconnect = function () { els = []; last = []; };
+      };
+    }
+    if (!window.requestIdleCallback) {
+      window.requestIdleCallback = function (fn) { return setTimeout(function () { fn({ timeRemaining: function () { return 8; }, didTimeout: false }); }, 24); };
+      window.cancelIdleCallback = function (id) { clearTimeout(id); };
+    }
+    if (!window.structuredClone) {
+      window.structuredClone = function (v) { try { return JSON.parse(JSON.stringify(v)); } catch (e) { return v; } };
+    }
+    if (!window.Promise.prototype['finally']) {
+      window.Promise.prototype['finally'] = function (f) {
+        var P = this.constructor || window.Promise;
+        return this.then(function (v) { return P.resolve(f()).then(function () { return v; }); },
+                         function (e) { return P.resolve(f()).then(function () { throw e; }); });
+      };
+    }
+  } catch (e) {}
   window.__mpMark('html');
 })();
 </script>

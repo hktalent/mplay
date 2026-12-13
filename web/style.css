@@ -3859,3 +3859,34 @@ body.viz-focus .viz-tip { display: none; }
   .rec-acts { width: 100%; }
   .rec-acts .btn { flex: 1 1 auto; }
 }
+
+/* ═══ v3.4.13 老浏览器兜底（iOS 12 / Safari 12）═══
+   html.mp-legacy 由 index.html 的内联补丁在缺少 ResizeObserver 时加上。
+   这里只补「缺了会塌成一条线或整块消失」的关键尺寸，不做像素级还原：
+   flex gap、:is()、color-mix() 在这类浏览器上失效只会让间距和配色变糙，不会让页面不可用。 */
+.mp-legacy .stage { min-height: 240px; }
+.mp-legacy .stage.is-video { height: 56vw; max-height: 62vh; }
+.mp-legacy .stage.is-audio { height: 58vw; max-height: 62vh; }
+.mp-legacy .stage .art,
+.mp-legacy .stage .art-inner { min-height: 180px; }
+.mp-legacy .viz { min-height: 56px; height: auto; padding-bottom: 10px; }
+.mp-legacy .stage.viz-flipclock-on .viz { min-height: 200px; }
+.mp-legacy .art .viz.art-viz { position: absolute; left: 0; right: 0; top: 0; bottom: 0; height: auto; }
+/* 毛玻璃没有 -webkit- 前缀就完全无效，直接给实底，避免整块透明 */
+.mp-legacy #topbar,
+.mp-legacy .topbar { background: #0d1418; }
+.mp-legacy .side-panel,
+.mp-legacy .lyric-side,
+.mp-legacy .mini-player { background: #101a20; }
+/* aspect-ratio 缺失：封面、缩略图按 16:10 给个固定高度兜住 */
+.mp-legacy .thumb,
+.mp-legacy .cover,
+.mp-legacy .disc-card .thumb { min-height: 96px; }
+.mp-legacy .album-art,
+.mp-legacy .now-cover { min-height: 200px; }
+/* 老浏览器没有 color-mix / backdrop-filter，封面层会透上来压住时钟，压得更狠一点 */
+.mp-legacy .stage.viz-flipclock-on .art-inner,
+.mp-legacy .stage.viz-flipclock-on .art-caption,
+.mp-legacy .stage.viz-flipclock-on .art-chips { display: none; }
+/* 封面层的柔光在缺 color-mix 的环境里会变成一块灰，直接关掉 */
+.mp-legacy .stage.viz-flipclock-on .art-glow { display: none; }
