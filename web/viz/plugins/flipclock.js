@@ -261,6 +261,7 @@
     this.fake = false;
     this.color = 'blue';
     this.t = 0;
+    this._lastTickAt = 0;
     this._lastSec = -1;
     this._lastDay = '';
     this.levels = new Array(this.n).fill(0);
@@ -321,6 +322,15 @@
     global.document.addEventListener('pointerdown', this._wake, { once: true, passive: true });
     this._vis = function () { if (!global.document.hidden) me.keepAwake(); };
     global.document.addEventListener('visibilitychange', this._vis);
+    /* 进出全屏会重建合成层、尺寸也变了：重新量一次并强制刷一帧读数 */
+    this._fs = function () {
+      var d = global.document;
+      if (!(d.fullscreenElement || d.webkitFullscreenElement)) return;
+      me.resize();
+      me.tick(true);
+    };
+    global.document.addEventListener('fullscreenchange', this._fs);
+    global.document.addEventListener('webkitfullscreenchange', this._fs);
   }
 
   FlipClock.prototype._colon = function () {
@@ -390,6 +400,7 @@
 
   /* 时间与日期只在变化时更新 DOM */
   FlipClock.prototype.tick = function (force) {
+    this._lastTickAt = Date.now();
     var now = new Date();
     var cw = this.el.clientWidth || 0, ch = this.el.clientHeight || 0;
     if (cw && ch && (cw !== this._w || ch !== this._h)) {
@@ -442,6 +453,10 @@
 
   /* 背景：低频辉光 + 一圈很淡的频谱，节拍时轻轻一亮 */
   FlipClock.prototype.draw = function (levels, timeData, beat, features) {
+    /* Safari 全屏时 setInterval 会被节流甚至停摆（老机器 + 省电更明显），
+       表现就是「进了全屏表盘冻住」。draw 由播放器每帧调用，拿它兜底校时：
+       两个定时源谁活着都能把秒推上去，两个都停才真的不动。 */
+    if (Date.now() - this._lastTickAt > 850) this.tick(false);
     var g = this.g;
     if (!g) return;
     var w = this.w, h = this.h;
@@ -483,6 +498,10 @@
     if (this.ro) { this.ro.disconnect(); this.ro = null; }
     if (this._wake) global.document.removeEventListener('pointerdown', this._wake);
     if (this._vis) global.document.removeEventListener('visibilitychange', this._vis);
+    if (this._fs) {
+      global.document.removeEventListener('fullscreenchange', this._fs);
+      global.document.removeEventListener('webkitfullscreenchange', this._fs);
+    }
     try { if (this._lock && this._lock.release) this._lock.release(); } catch (e) {}
     this._lock = null;
     [this.h1, this.h2, this.m1, this.m2, this.s1, this.s2].forEach(function (u) {

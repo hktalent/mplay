@@ -3890,3 +3890,20 @@ body.viz-focus .viz-tip { display: none; }
 .mp-legacy .stage.viz-flipclock-on .art-chips { display: none; }
 /* 封面层的柔光在缺 color-mix 的环境里会变成一块灰，直接关掉 */
 .mp-legacy .stage.viz-flipclock-on .art-glow { display: none; }
+
+/* ═══ v3.4.14 全屏下的老 Safari 合成层 ═══
+   Safari 16 进全屏会重建合成层：元素带 border-radius + overflow:hidden 时，
+   里层内容更新后偶尔不重绘（表盘冻在进全屏那一刻）。全屏里把这些「容易锁层」的属性拆掉，
+   视觉差别只在屏幕边缘，读数能持续刷新。 */
+#stage:fullscreen,
+#stage:-webkit-full-screen {
+  border-radius: 0;
+  overflow: hidden;
+}
+#stage:fullscreen .mpfc-card,
+#stage:-webkit-full-screen .mpfc-card {
+  -webkit-backface-visibility: visible;
+  backface-visibility: visible;
+}
+#stage:fullscreen .art .viz.art-viz,
+#stage:-webkit-full-screen .art .viz.art-viz { mix-blend-mode: normal; }

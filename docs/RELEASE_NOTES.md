@@ -1,3 +1,11 @@
+## v3.4.14 · 修翻页时钟真全屏后不走秒（Safari 16）
+
+- **现象**：桌面 / Web 版双击进真·全屏（`requestFullscreen`）后，翻页时钟的时分秒冻在进全屏那一刻；退出全屏立刻跳回正确时间。
+- **原因**：全屏后浏览器重建合成层，Safari 会把这个阶段的后台计时器降频甚至停摆；时钟只靠 `setInterval` 一个定时源，一旦被节流就整块停住。
+- **修法一（双定时源）**：`draw()` 由播放器每帧调用，里面检查「距上次校时超过 850ms」就补一次 tick。setInterval 活着走 setInterval，rAF 活着走 rAF，两个都停才真的不动。实测把页面里 10 个 `setInterval` 全部 `clearInterval` 后，全屏表盘照样从 20:24:11 走到 20:24:14。
+- **修法二（合成层）**：进出全屏时监听 `fullscreenchange` / `webkitfullscreenchange`，重新量尺寸并强制刷一帧；全屏下把 `border-radius`、卡片 `backface-visibility`、画布 `mix-blend-mode` 这些「容易锁层」的属性拆掉，视觉只差屏幕边缘。
+- 版本 3.4.14，前端 `?v=20261213i`，SW `mplay-shell-v70`。
+
 ## v3.4.13 · 修老 iPad（iOS 12 / Safari 12）打不开、放不了
 
 - **根因**：打包目标一直是 `es2020`，产物里带着可选链 `?.` 和空值合并 `??`。Safari 12 的 JavaScriptCore 一遇到这两个语法就整体 SyntaxError，`app.bundle.js` 一行都不执行 —— 页面只剩骨架、点什么都放不出声。
