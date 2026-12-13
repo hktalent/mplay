@@ -1,0 +1,507 @@
+/* 翻页时钟 · 频谱
+ *
+ * 平板当钟用的实用型频谱：
+ *   24 小时制 HH:MM:SS，翻页动画；
+ *   公历 2026年12月13日 星期日；
+ *   农历（Intl 中国历，含闰月）+ 今日节日 / 下一个节日倒计时；
+ *   背景是一层很淡的频谱辉光，随音乐律动但不干扰读秒。
+ *
+ * 为什么时钟自己做定时器：频谱插件在暂停时会冻结 rAF，但钟必须一直走。
+ * 所以时间用 setInterval（每 300ms 校一次，只在校时变化时改 DOM），
+ * 背景频谱仍由播放器的 draw() 驱动 —— 暂停时背景静止，钟照走。
+ */
+(function (global) {
+  'use strict';
+  if (!global.MPViz) return;
+
+  var DAY = 86400000;
+  var WEEK = ['星期日', '星期一', '星期二', '星期三', '星期四', '星期五', '星期六'];
+
+  /* ---------- 农历 ---------- */
+  var lunarFmt = null;
+  function lunarFormatter() {
+    if (lunarFmt !== null) return lunarFmt;
+    try {
+      lunarFmt = new Intl.DateTimeFormat('zh-CN-u-ca-chinese', {
+        year: 'numeric', month: 'long', day: 'numeric'
+      });
+    } catch (e) {
+      lunarFmt = false;
+    }
+    return lunarFmt;
+  }
+
+  var CN_MONTH = {
+    '正': 1, '一': 1, '二': 2, '三': 3, '四': 4, '五': 5, '六': 6,
+    '七': 7, '八': 8, '九': 9, '十': 10, '十一': 11, '十二': 12,
+    '冬': 11, '腊': 12, '子': 11, '丑': 12
+  };
+
+  function monthNum(name) {
+    var s = String(name || '').replace(/^闰/, '').replace(/月$/, '');
+    if (CN_MONTH[s]) return CN_MONTH[s];
+    var n = parseInt(s, 10);
+    return isFinite(n) ? n : 0;
+  }
+
+  var CN_D = ['', '一', '二', '三', '四', '五', '六', '七', '八', '九', '十'];
+  function dayCN(d) {
+    d = Number(d) || 0;
+    if (d <= 0) return '';
+    if (d <= 10) return '初' + CN_D[d];
+    if (d < 20) return '十' + CN_D[d - 10];
+    if (d === 20) return '二十';
+    if (d < 30) return '廿' + CN_D[d - 20];
+    return '三十';
+  }
+
+  function prettyMonth(name, num) {
+    var s = String(name || '');
+    if (s.indexOf('闰') === 0) return '闰' + prettyMonth(s.slice(1), num);
+    if (num === 1) return '正月';
+    if (num === 11) return '冬月';
+    if (num === 12) return '腊月';
+    return s || (num + '月');
+  }
+
+  /* 返回 {month, day, name, leap}；不支持 Intl 中国历时返回 null */
+  function lunarOf(date) {
+    var fmt = lunarFormatter();
+    if (!fmt) return null;
+    try {
+      var parts = fmt.formatToParts(date);
+      var monthName = '', day = 0;
+      for (var i = 0; i < parts.length; i++) {
+        if (parts[i].type === 'month') monthName = parts[i].value;
+        else if (parts[i].type === 'day') day = parseInt(parts[i].value, 10) || 0;
+      }
+      var leap = /^闰/.test(monthName);
+      var num = monthNum(monthName);
+      if (!num || !day) return null;
+      return {
+        month: num,
+        day: day,
+        leap: leap,
+        name: (leap ? '闰' : '') + prettyMonth(monthName, num) + dayCN(day)
+      };
+    } catch (e) {
+      return null;
+    }
+  }
+
+  /* ---------- 节日 ---------- */
+  /* 农历节日：key = 月-日 */
+  var LUNAR_FEST = {
+    '1-1': '春节', '1-15': '元宵节', '2-2': '龙抬头',
+    '5-5': '端午节', '7-7': '七夕', '7-15': '中元节',
+    '8-15': '中秋节', '9-9': '重阳节', '10-1': '寒衣节',
+    '10-15': '下元节', '12-8': '腊八节', '12-23': '小年'
+  };
+  /* 公历节日：key = 月-日 */
+  var SOLAR_FEST = {
+    '1-1': '元旦', '2-14': '情人节', '3-8': '妇女节', '3-12': '植树节',
+    '4-1': '愚人节', '5-1': '劳动节', '5-4': '青年节', '6-1': '儿童节',
+    '7-1': '建党节', '8-1': '建军节', '9-10': '教师节', '10-1': '国庆节',
+    '12-24': '平安夜', '12-25': '圣诞节'
+  };
+  /* 法定放假的几个（只在名字后面加个标记，不猜调休安排） */
+  var LEGAL = {
+    '元旦': 1, '春节': 1, '清明节': 1, '劳动节': 1, '端午节': 1, '中秋节': 1, '国庆节': 1
+  };
+
+  /* 清明：21 世纪近似公式，误差最多一天，够日历用 */
+  function qingmingDay(y) {
+    var d = Math.floor((y % 100) * 0.2422 + 4.81) - Math.floor((y % 100) / 4);
+    return d < 4 ? 4 : (d > 6 ? 6 : d);
+  }
+
+  function festOf(date, lunar) {
+    var m = date.getMonth() + 1, d = date.getDate();
+    var key = m + '-' + d;
+    var solar = SOLAR_FEST[key] || '';
+    if (m === 4 && d === qingmingDay(date.getFullYear())) solar = '清明节';
+    var names = [];
+    if (solar) names.push(solar);
+    if (lunar) {
+      var lk = lunar.month + '-' + lunar.day;
+      var lf = LUNAR_FEST[lk];
+      if (lf && !lunar.leap) names.push(lf);
+      /* 除夕：明天是正月初一 */
+      var tom = lunarOf(new Date(date.getTime() + DAY));
+      if (tom && tom.month === 1 && tom.day === 1 && !tom.leap) names.push('除夕');
+    }
+    if (!names.length) return null;
+    var legal = names.some(function (n) { return !!LEGAL[n]; });
+    return { names: names, legal: legal, text: names.join(' · ') };
+  }
+
+  /* 往后找最近的节日（最多 120 天），返回 {name, days, legal} */
+  function nextFest(from) {
+    for (var i = 1; i <= 120; i++) {
+      var d = new Date(from.getTime() + i * DAY);
+      d.setHours(12, 0, 0, 0);
+      var f = festOf(d, lunarOf(d));
+      if (f) return { name: f.names[0], days: i, legal: f.legal };
+    }
+    return null;
+  }
+
+  /* ---------- 翻页数字 ---------- */
+  function Unit(parent) {
+    var el = document.createElement('div');
+    el.className = 'mpfc-unit';
+    el.innerHTML =
+      '<div class="mpfc-card mpfc-upper"><span></span></div>' +
+      '<div class="mpfc-card mpfc-lower"><span></span></div>' +
+      '<div class="mpfc-card mpfc-flip-up"><span></span></div>' +
+      '<div class="mpfc-card mpfc-flip-down"><span></span></div>';
+    parent.appendChild(el);
+    this.el = el;
+    this.upper = el.querySelector('.mpfc-upper span');
+    this.lower = el.querySelector('.mpfc-lower span');
+    this.fu = el.querySelector('.mpfc-flip-up');
+    this.fuS = this.fu.querySelector('span');
+    this.fd = el.querySelector('.mpfc-flip-down');
+    this.fdS = this.fd.querySelector('span');
+    this.value = '';
+    this._timer = 0;
+  }
+
+  Unit.prototype.set = function (v) {
+    if (v === this.value) return;
+    var old = this.value;
+    this.value = v;
+    this.upper.textContent = v;
+    this.fdS.textContent = v;
+    if (!old) {
+      /* 第一次：直接显示，不做翻页 */
+      this.lower.textContent = v;
+      this.fuS.textContent = v;
+      return;
+    }
+    this.fuS.textContent = old;
+    var fu = this.fu, fd = this.fd, self = this;
+    fu.style.animation = 'none';
+    fd.style.animation = 'none';
+    void fu.offsetWidth;
+    fu.style.animation = '';
+    fd.style.animation = '';
+    clearTimeout(this._timer);
+    /* 动画结束后把静态下层对齐到新值，下次翻页的起点才正确 */
+    this._timer = setTimeout(function () { self.lower.textContent = self.value; }, 640);
+  };
+
+  Unit.prototype.destroy = function () {
+    clearTimeout(this._timer);
+    if (this.el && this.el.parentNode) this.el.parentNode.removeChild(this.el);
+  };
+
+  /* ---------- 样式（只注入一次） ---------- */
+  var CSS = [
+    '.mpfc{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;',
+    'gap:calc(var(--u,40px) * .26);color:#fff;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Display","Helvetica Neue","PingFang SC","Microsoft YaHei",sans-serif;',
+    'pointer-events:none;user-select:none;-webkit-user-select:none;overflow:hidden}',
+    '.mpfc-bg{position:absolute;inset:0;width:100%;height:100%;display:block}',
+    '.mpfc-inner{position:relative;display:flex;flex-direction:column;align-items:center;gap:calc(var(--u,40px) * .22);max-width:100%;box-sizing:border-box}',
+    '.mpfc-clock{display:flex;align-items:center;flex-wrap:nowrap;gap:calc(var(--u,40px) * .12)}',
+    '.mpfc-unit{position:relative;width:var(--u,40px);height:calc(var(--u,40px) * 1.58);',
+    'border-radius:calc(var(--u,40px) * .13);background:#0d1117;',
+    'box-shadow:0 calc(var(--u,40px) * .06) calc(var(--u,40px) * .22) rgba(0,0,0,.55),0 0 0 1px rgba(255,255,255,.07),',
+    '0 0 calc(var(--u,40px) * .5) rgba(var(--mpfc-rgb,120,190,255),.10)}',
+    '.mpfc-card{position:absolute;left:0;width:100%;height:50%;overflow:hidden;',
+    'background:linear-gradient(180deg,#1b2230,#141a25);backface-visibility:hidden;-webkit-backface-visibility:hidden}',
+    '.mpfc-card span{position:absolute;left:0;width:100%;height:calc(var(--u,40px) * 1.58);',
+    'line-height:calc(var(--u,40px) * 1.58);text-align:center;',
+    'font-size:calc(var(--u,40px) * 1.06);font-weight:600;letter-spacing:-.02em;',
+    'font-variant-numeric:tabular-nums;font-feature-settings:"tnum";',
+    'color:#f2f6ff;text-shadow:0 0 calc(var(--u,40px) * .3) rgba(var(--mpfc-rgb,120,190,255),.28)}',
+    '.mpfc-upper,.mpfc-flip-up{top:0;border-radius:calc(var(--u,40px) * .13) calc(var(--u,40px) * .13) 0 0}',
+    '.mpfc-lower,.mpfc-flip-down{bottom:0;border-radius:0 0 calc(var(--u,40px) * .13) calc(var(--u,40px) * .13)}',
+    '.mpfc-upper span,.mpfc-flip-up span{top:0}',
+    '.mpfc-lower span,.mpfc-flip-down span{bottom:0}',
+    '.mpfc-upper::after,.mpfc-flip-up::after{content:"";position:absolute;left:0;right:0;bottom:0;height:1px;background:rgba(0,0,0,.55)}',
+    '.mpfc-flip-up{transform-origin:50% 100%;z-index:4;animation:mpfc-up .3s cubic-bezier(.4,0,.9,.45) forwards}',
+    '.mpfc-flip-down{transform-origin:50% 0;z-index:3;transform:rotateX(90deg);animation:mpfc-down .3s .3s cubic-bezier(.1,.6,.6,1) forwards}',
+    '@keyframes mpfc-up{0%{transform:rotateX(0)}100%{transform:rotateX(-90deg)}}',
+    '@keyframes mpfc-down{0%{transform:rotateX(90deg)}100%{transform:rotateX(0)}}',
+    '.mpfc-colon{display:flex;flex-direction:column;justify-content:center;gap:calc(var(--u,40px) * .18);',
+    'width:calc(var(--u,40px) * .3);height:calc(var(--u,40px) * 1.58)}',
+    '.mpfc-colon i{display:block;width:calc(var(--u,40px) * .11);height:calc(var(--u,40px) * .11);',
+    'margin:0 auto;border-radius:50%;background:rgba(var(--mpfc-rgb,120,190,255),.75);',
+    'box-shadow:0 0 calc(var(--u,40px) * .12) rgba(var(--mpfc-rgb,120,190,255),.55)}',
+    '.mpfc-date{font-size:calc(var(--u,40px) * .32);letter-spacing:.04em;color:rgba(255,255,255,.9);text-align:center;white-space:nowrap}',
+    '.mpfc-sub{font-size:calc(var(--u,40px) * .24);letter-spacing:.03em;color:rgba(var(--mpfc-rgb,120,190,255),.92);text-align:center;line-height:1.45;max-width:100%}',
+    '.mpfc-sub b{color:#ffd479;font-weight:600}',
+    '.mpfc-hint{font-size:calc(var(--u,40px) * .18);color:rgba(255,255,255,.34);letter-spacing:.08em}',
+    '.mpfc-today{color:#ffd479}',
+    '@media (max-width:520px){.mpfc-date{font-size:calc(var(--u,40px) * .42)}}'
+  ].join('');
+
+  function injectCSS() {
+    if (global.document.getElementById('mpfc-style')) return;
+    var s = global.document.createElement('style');
+    s.id = 'mpfc-style';
+    s.textContent = CSS;
+    global.document.head.appendChild(s);
+  }
+
+  var RGB = {
+    amber: '255,196,110',
+    green: '110,255,190',
+    blue: '120,190,255',
+    white: '225,238,255'
+  };
+
+  /* ---------- 插件主体 ---------- */
+  function FlipClock(el, n, ctx) {
+    this.el = el;
+    this.n = n || 48;
+    this.ctx = ctx || {};
+    this.playing = false;
+    this.fake = false;
+    this.color = 'blue';
+    this.t = 0;
+    this._lastSec = -1;
+    this._lastDay = '';
+    this.levels = new Array(this.n).fill(0);
+
+    el.hidden = true;
+    el.innerHTML = '';
+    injectCSS();
+
+    var root = document.createElement('div');
+    root.className = 'mpfc';
+    root.setAttribute('style', '--mpfc-rgb:' + (RGB[this.color] || RGB.blue));
+    this.canvas = document.createElement('canvas');
+    this.canvas.className = 'mpfc-bg';
+    root.appendChild(this.canvas);
+
+    var inner = document.createElement('div');
+    inner.className = 'mpfc-inner';
+
+    var clock = document.createElement('div');
+    clock.className = 'mpfc-clock';
+    inner.appendChild(clock);
+
+    this.h1 = new Unit(clock);
+    this.h2 = new Unit(clock);
+    clock.appendChild(this._colon());
+    this.m1 = new Unit(clock);
+    this.m2 = new Unit(clock);
+    clock.appendChild(this._colon());
+    this.s1 = new Unit(clock);
+    this.s2 = new Unit(clock);
+
+    this.dateEl = document.createElement('div');
+    this.dateEl.className = 'mpfc-date';
+    inner.appendChild(this.dateEl);
+
+    this.subEl = document.createElement('div');
+    this.subEl.className = 'mpfc-sub';
+    inner.appendChild(this.subEl);
+
+    root.appendChild(inner);
+    el.appendChild(root);
+    this.root = root;
+    this.g = this.canvas.getContext('2d');
+
+    this.resize();
+    if (global.ResizeObserver) {
+      var self = this;
+      this.ro = new ResizeObserver(function () { self.resize(); });
+      this.ro.observe(el);
+    }
+
+    this.tick(true);
+    var me = this;
+    this.timer = setInterval(function () { me.tick(false); }, 300);
+
+    /* 平板当钟：尽量别让屏幕睡过去。第一次触摸时申请，失败就算了。 */
+    this._wake = function () { me.keepAwake(); };
+    global.document.addEventListener('pointerdown', this._wake, { once: true, passive: true });
+    this._vis = function () { if (!global.document.hidden) me.keepAwake(); };
+    global.document.addEventListener('visibilitychange', this._vis);
+  }
+
+  FlipClock.prototype._colon = function () {
+    var c = document.createElement('div');
+    c.className = 'mpfc-colon';
+    c.innerHTML = '<i></i><i></i>';
+    return c;
+  };
+
+  FlipClock.prototype.keepAwake = function () {
+    var nav = global.navigator;
+    if (!nav || !nav.wakeLock || !nav.wakeLock.request) return;
+    if (this._lock) return;
+    var self = this;
+    try {
+      nav.wakeLock.request('screen').then(function (l) {
+        self._lock = l;
+        l.addEventListener('release', function () { self._lock = null; });
+      }).catch(function () {});
+    } catch (e) { /* 不支持就不强求 */ }
+  };
+
+  FlipClock.prototype.resize = function () {
+    /* 用 clientWidth/Height：创建时元素可能还没进入布局，getBoundingClientRect
+       会拿到未裁剪的父容器尺寸，算出来的字号偏大（直接被裁掉一行）。
+       宽度按「6 个数字卡 + 2 个冒号 + 7 个间隙」≈ 7.7u，高度按整块 ≈ 3.2u 取小值。
+       （时/分/秒各两位，每个位是一个独立的翻页卡，不是一卡两个数字。） */
+    var w = Math.max(140, this.el.clientWidth || 0);
+    var h = Math.max(110, this.el.clientHeight || 0);
+    var u = Math.min((w * 0.88) / 7.7, (h * 0.80) / 3.2);
+    u = Math.max(12, Math.min(u, 190));
+    u = Math.round(u * 10) / 10;
+    this.root.style.setProperty('--u', u + 'px');
+    this.w = w;
+    this.h = h;
+    var dpr = Math.min(2, global.devicePixelRatio || 1);
+    this.canvas.width = Math.round(w * dpr);
+    this.canvas.height = Math.round(h * dpr);
+    this.canvas.style.width = w + 'px';
+    this.canvas.style.height = h + 'px';
+    if (this.g) this.g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  };
+
+  FlipClock.prototype.setColor = function (name) {
+    if (!RGB[name]) return;
+    this.color = name;
+    this.root.setAttribute('style', '--mpfc-rgb:' + RGB[name]);
+  };
+
+  FlipClock.prototype.setVisible = function (v) {
+    this.el.hidden = !v;
+    if (v) { this._w = 0; this._h = 0; this.tick(true); }
+  };
+  FlipClock.prototype.setFake = function (fake) { this.fake = !!fake; };
+  FlipClock.prototype.resetScene = function () { this.t = 0; };
+
+  FlipClock.prototype.setPlaying = function (playing) {
+    this.playing = !!playing;
+    this.el.classList.toggle('is-playing', this.playing);
+    if (this.playing) this.keepAwake();
+  };
+
+  FlipClock.prototype.clear = function () {
+    if (!this.g) return;
+    this.g.clearRect(0, 0, this.w, this.h);
+  };
+
+  /* 时间与日期只在变化时更新 DOM */
+  FlipClock.prototype.tick = function (force) {
+    var now = new Date();
+    var cw = this.el.clientWidth || 0, ch = this.el.clientHeight || 0;
+    if (cw && ch && (cw !== this._w || ch !== this._h)) {
+      this._w = cw; this._h = ch;
+      this.resize();
+    }
+    var hh = now.getHours(), mm = now.getMinutes(), ss = now.getSeconds();
+    var sec = hh * 3600 + mm * 60 + ss;
+    if (!force && sec === this._lastSec) return;
+    this._lastSec = sec;
+
+    var H = (hh < 10 ? '0' : '') + hh;
+    var M = (mm < 10 ? '0' : '') + mm;
+    var S = (ss < 10 ? '0' : '') + ss;
+    this.h1.set(H.charAt(0));
+    this.h2.set(H.charAt(1));
+    this.m1.set(M.charAt(0));
+    this.m2.set(M.charAt(1));
+    this.s1.set(S.charAt(0));
+    this.s2.set(S.charAt(1));
+
+    var dayKey = now.getFullYear() + '-' + (now.getMonth() + 1) + '-' + now.getDate();
+    if (force || dayKey !== this._lastDay) {
+      this._lastDay = dayKey;
+      this.renderDate(now);
+    }
+  };
+
+  FlipClock.prototype.renderDate = function (now) {
+    var y = now.getFullYear(), mo = now.getMonth() + 1, d = now.getDate();
+    var wk = WEEK[now.getDay()];
+    var lunar = lunarOf(now);
+    var fest = festOf(now, lunar);
+
+    this.dateEl.innerHTML =
+      y + '年' + mo + '月' + d + '日 <span class="mpfc-today">' + wk + '</span>';
+
+    var bits = [];
+    bits.push(lunar ? ('农历 ' + lunar.name) : '农历 不可用');
+    if (fest) {
+      bits.push('<b>今日 ' + fest.text + (fest.legal ? '（法定假日）' : '') + '</b>');
+    }
+    var nf = nextFest(now);
+    if (nf) {
+      bits.push('距离 <b>' + nf.name + '</b> 还有 ' + nf.days + ' 天');
+    }
+    if (this.fake) bits.push('未在播放');
+    this.subEl.innerHTML = bits.join(' · ');
+  };
+
+  /* 背景：低频辉光 + 一圈很淡的频谱，节拍时轻轻一亮 */
+  FlipClock.prototype.draw = function (levels, timeData, beat, features) {
+    var g = this.g;
+    if (!g) return;
+    var w = this.w, h = this.h;
+    var punch = (features && features.punch) || 0;
+    var kick = (features && features.kick) || 0;
+    this.t += 0.01;
+    g.clearRect(0, 0, w, h);
+
+    var rgb = RGB[this.color] || RGB.blue;
+
+    /* 中央柔光，随整体响度呼吸 */
+    var r0 = Math.min(w, h) * (0.42 + punch * 0.12);
+    var grd = g.createRadialGradient(w / 2, h / 2, 0, w / 2, h / 2, r0);
+    grd.addColorStop(0, 'rgba(' + rgb + ',' + (0.10 + punch * 0.10).toFixed(3) + ')');
+    grd.addColorStop(0.55, 'rgba(' + rgb + ',0.035)');
+    grd.addColorStop(1, 'rgba(' + rgb + ',0)');
+    g.fillStyle = grd;
+    g.fillRect(0, 0, w, h);
+
+    /* 底部频谱：对称、很矮，只当氛围 */
+    var n = this.n;
+    var bw = w / (n * 2);
+    var baseY = h * 0.94;
+    for (var i = 0; i < n; i++) {
+      var v = Math.max(0, Math.min(1, levels[i] || 0));
+      var vv = Math.pow(v, 1.35);
+      var bh = Math.max(2, vv * h * 0.10 * (1 + kick * 0.6));
+      var a = 0.10 + v * 0.22;
+      g.fillStyle = 'rgba(' + rgb + ',' + a.toFixed(3) + ')';
+      var x1 = (n - 1 - i) * bw;
+      var x2 = (n + i) * bw;
+      g.fillRect(x1, baseY - bh, Math.max(1.5, bw * 0.5), bh);
+      g.fillRect(x2, baseY - bh, Math.max(1.5, bw * 0.5), bh);
+    }
+  };
+
+  FlipClock.prototype.destroy = function () {
+    clearInterval(this.timer);
+    if (this.ro) { this.ro.disconnect(); this.ro = null; }
+    if (this._wake) global.document.removeEventListener('pointerdown', this._wake);
+    if (this._vis) global.document.removeEventListener('visibilitychange', this._vis);
+    try { if (this._lock && this._lock.release) this._lock.release(); } catch (e) {}
+    this._lock = null;
+    [this.h1, this.h2, this.m1, this.m2, this.s1, this.s2].forEach(function (u) {
+      if (u) u.destroy();
+    });
+    this.g = null;
+    if (this.el) this.el.innerHTML = '';
+  };
+
+  global.MPViz.register({
+    id: 'flipclock',
+    label: '翻页时钟 · 农历 / 节假日',
+    labelEn: 'Flip Clock · Lunar & Holidays',
+    group: '时钟',
+    groupEn: 'Clock',
+    groupOrder: 5,
+    order: 10,
+    stageClass: 'viz-flipclock-on',
+    description: '24 小时制翻页时钟：年月日时分秒、星期、农历、今日节日与倒计时，平板当钟用；背景带一层轻微频谱律动',
+    create: function (el, n, ctx) { return new FlipClock(el, n, ctx); }
+  });
+})(window);

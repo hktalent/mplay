@@ -3433,6 +3433,20 @@ body[data-song-view="list"] #search-results .cards-grid .track-row:hover .track-
 }
 .art-inner img { transition: none; }
 
+/* 翻页时钟：占满舞台、正常混合，封面让位，只留时钟与极淡频谱背景 */
+.stage.viz-flipclock-on .art-glow { opacity: .05; }
+.stage.viz-flipclock-on .art .viz.art-viz {
+  opacity: 1; mix-blend-mode: normal; background:
+    radial-gradient(120% 90% at 50% 42%, #0b1220 0%, #06080d 55%, #03050a 100%);
+  z-index: 1;
+}
+.stage.viz-flipclock-on .art::after {
+  pointer-events: none;
+  background: linear-gradient(180deg, rgba(0,0,0,.18), rgba(0,0,0,.34));
+}
+.stage.viz-flipclock-on .art-inner { opacity: .10; }
+.stage.viz-flipclock-on .art-caption { pointer-events: none; opacity: .55; }
+
 /* 太阳系 3D 频谱：iframe 占满舞台，封面仍在上层可点击缩小 */
 .stage.viz-solar-on .art-glow { opacity: .04; }
 .stage.viz-solar-on .art .viz.art-viz {

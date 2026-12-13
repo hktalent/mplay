@@ -1,5 +1,21 @@
 [
   {
+    "id": "flipclock",
+    "label": "翻页时钟 · 农历 / 节假日",
+    "labelEn": "Flip Clock · Lunar & Holidays",
+    "group": "时钟",
+    "groupEn": "Clock",
+    "groupOrder": 5,
+    "order": 10,
+    "stageClass": "viz-flipclock-on",
+    "description": "24 小时制翻页时钟：年月日时分秒、星期、农历、今日节日与倒计时，平板当钟用；背景带一层轻微频谱律动",
+    "author": "",
+    "version": "",
+    "icon": "/viz/icons/flipclock.webp",
+    "source": "plugin",
+    "chunk": "flipclock"
+  },
+  {
     "id": "cosmos",
     "label": "宇宙星海 · 太阳系到拉尼亚凯亚",
     "labelEn": "Cosmic Ocean · Solar System to Laniakea",
