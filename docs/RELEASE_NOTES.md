@@ -1,3 +1,12 @@
+## v3.4.19 · iPad 触摸屏：双击进 / 退时钟全屏
+
+- **为什么 iPad 双击没反应**：手势层全挂在 Pointer Events（`pointerdown/move/up`）上，而 iOS 12 的 Safari 根本没有 Pointer Events（13 才有），所以双击全屏、单击暂停、左右滑动调音量在 iPad 上一个都收不到。现在没有 `window.PointerEvent` 时改挂 `touchstart/touchmove/touchend/touchcancel`，把 `Touch` 包成同样的对象喂给同一套手势逻辑，命中按钮 / 进度条 / 播放条时不拦截默认行为。
+- **全屏铺不满**：`body.viz-focus #stage` 原来用 `inset: 0`（Safari 12 不认）加 `height: 62vh` 的老兜底，改成逐边 `top/left/right/bottom: 0` + `height: 100vh` + `max-height: none`，老机器上也真正铺到四边。
+- **全屏里歌词压表盘**：时钟插件全屏时给 `body` 加 `vf-clock`，把歌词层与底部提示藏掉，表盘独占整屏。
+- **全屏里双击退不出来**：舞台命中区被上层图层吃掉（`elementFromPoint` 落到 `<html>`），舞台 `pointer-events` 变成 `none`。显式给 `body.viz-focus #stage` 和全屏壳层 `pointer-events: auto`，壳层里的文字不接事件。
+- 实测（模拟 iOS 12：删掉 PointerEvent/ResizeObserver/structuredClone + iPad UA 1024×768）：双击进入全屏（`vf-clock viz-focus`、舞台 768px 满屏）、时钟继续走秒、再次双击退出（回到 398px、`body` 只剩 `view-player`），零 pageerror；Chrome 桌面端 `requestFullscreen` 真全屏进出同样正常。
+- 版本 3.4.19，前端 `?v=20261213p`，SW `mplay-shell-v75`。
+
 ## v3.4.14 · 修翻页时钟真全屏后不走秒（Safari 16）
 
 - **现象**：桌面 / Web 版双击进真·全屏（`requestFullscreen`）后，翻页时钟的时分秒冻在进全屏那一刻；退出全屏立刻跳回正确时间。

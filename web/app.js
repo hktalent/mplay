@@ -5211,6 +5211,11 @@
         return;
       }
       VF.on = true; VF.cue = null;
+      // 时钟频谱当钟用：全屏里不叠歌词，只留读数
+      try {
+        const st = $('stage');
+        if (st && st.classList && st.classList.contains('viz-flipclock-on')) document.body.classList.add('vf-clock');
+      } catch (e) { /* 忽略 */ }
       // 双击那一下就是唯一可靠的手势：全屏请求放最前面，中间一件事都别先干
       // （18:48 那个「真全屏」版本就是这么发的，后面加的 pushState / 搬家都排在它后面）。
       vfWantFullscreen();
@@ -5245,6 +5250,7 @@
       cancelAnimationFrame(VF.raf); VF.raf = 0;
       clearTimeout(VF.hintTimer);
       document.body.classList.remove('viz-focus');
+      document.body.classList.remove('vf-clock');
       vfRestoreLayer();
       if (vfLayer()) vfLayer().hidden = true;
       vfRetryStop();
@@ -5300,6 +5306,20 @@
       toggleVizFocus();
     }, true);
     if (vfLayer()) vfLayer().addEventListener('dblclick', function () { exitVizFocus(); });
+    /* 触摸设备（Safari 12 这类没有 Pointer Events 的）：全屏里再双击一次要能出来。
+       在 document 上收 touchend 自己判定，不依赖 #stage 那套手势状态。 */
+    if (!window.PointerEvent) {
+      let lastTap = 0;
+      document.addEventListener('touchend', function (ev) {
+        if (!VF.on) return;
+        const t = Date.now();
+        if (t - lastTap < 380) {
+          lastTap = 0;
+          const el = ev.target;
+          if (el && el.closest && el.closest('#stage, #viz-focus')) exitVizFocus();
+        } else lastTap = t;
+      }, true);
+    }
     if (VF_EL.close) VF_EL.close.addEventListener('click', function (ev) { ev.preventDefault(); ev.stopPropagation(); exitVizFocus(); });
     // 系统返回键：进入全屏时压了一格 history，这里把它接住
     window.addEventListener('popstate', function (ev) { if (VF.on) exitVizFocus(ev); });
@@ -5347,7 +5367,7 @@
         if (stage.releasePointerCapture && g.id != null) { try { stage.releasePointerCapture(g.id); } catch (e) { /* 忽略 */ } }
       }
 
-      stage.addEventListener('pointerdown', function (ev) {
+      function gDown(ev) {
         if (ev.pointerType === 'mouse') return;
         if (g.id !== null) return; // 只认第一根手指
         if (ev.target && ev.target.closest && ev.target.closest('button, a, input, select, label, .seek-row, .player-bar, .stage-badges, .chat-chip')) return;
@@ -5361,9 +5381,9 @@
         g.dur = player.el.duration || 0;
         if (stage.setPointerCapture) { try { stage.setPointerCapture(ev.pointerId); } catch (e) { /* 忽略 */ } }
         clearLP();
-      }, { capture: true, passive: true });
+      }
 
-      stage.addEventListener('pointermove', function (ev) {
+      function gMove(ev) {
         if (g.id !== ev.pointerId) return;
         const dx = ev.clientX - g.x0, dy = ev.clientY - g.y0;
         if (!g.moved) {
@@ -5393,7 +5413,7 @@
           g.tar = cl(g.seek0 + (dx / g.w) * span, 0, g.dur > 0 ? g.dur : g.seek0 + span);
           hud('⏱', fmtTime(g.tar) + ' / ' + fmtTime(g.dur), g.dur > 0 ? g.tar / g.dur : 0, true);
         }
-      }, { capture: true, passive: true });
+      }
 
       function finish(ev, cancelled) {
         if (g.id !== ev.pointerId) return;
@@ -5417,8 +5437,42 @@
         release(ev);
         g.id = null; g.mode = ''; g.moved = false;
       }
+      stage.addEventListener('pointerdown', gDown, { capture: true, passive: true });
+      stage.addEventListener('pointermove', gMove, { capture: true, passive: true });
       stage.addEventListener('pointerup', function (ev) { finish(ev, false); }, { capture: true, passive: true });
       stage.addEventListener('pointercancel', function (ev) { finish(ev, true); }, { capture: true, passive: true });
+
+      /* iOS 12 / Safari 12 根本没有 Pointer Events（iOS 13 才加），
+         上面那三件（双击全屏、单击暂停、左右滑调音量）在它们身上一件都收不到。
+         这里用 touch 事件补一套，逻辑原样复用，不另写一份。 */
+      if (!window.PointerEvent) {
+        const BLOCK = 'button, a, input, select, label, .seek-row, .player-bar, .stage-badges, .chat-chip';
+        const wrap = function (t) {
+          return { pointerId: 'touch', pointerType: 'touch', clientX: t.clientX, clientY: t.clientY, target: t.target };
+        };
+        stage.addEventListener('touchstart', function (ev) {
+          if (ev.touches.length !== 1 || g.id !== null) return;
+          const t = ev.touches[0];
+          // 只有确认要接管手势时才阻止默认：否则按钮点不动，页面也滚不动
+          if (t.target && t.target.closest && t.target.closest(BLOCK)) return;
+          ev.preventDefault();
+          gDown(wrap(t));
+        }, { capture: true, passive: false });
+        stage.addEventListener('touchmove', function (ev) {
+          if (g.id === null || ev.touches.length !== 1) return;
+          ev.preventDefault();
+          gMove(wrap(ev.touches[0]));
+        }, { capture: true, passive: false });
+        stage.addEventListener('touchend', function (ev) {
+          if (g.id === null) return;
+          const t = ev.changedTouches && ev.changedTouches[0];
+          finish(wrap(t || { clientX: g.x0, clientY: g.y0 }), false);
+        }, { capture: true, passive: true });
+        stage.addEventListener('touchcancel', function (ev) {
+          if (g.id === null) return;
+          finish({ pointerId: 'touch' }, true);
+        }, { capture: true, passive: true });
+      }
 
       // 手势说明只给手机看，而且只提醒一次
       try {

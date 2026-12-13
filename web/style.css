@@ -3907,3 +3907,22 @@ body.viz-focus .viz-tip { display: none; }
 }
 #stage:fullscreen .art .viz.art-viz,
 #stage:-webkit-full-screen .art .viz.art-viz { mix-blend-mode: normal; }
+
+/* ═══ 全屏：老引擎（无 inset）也要真的铺满 ═══
+   Safari 12 不认识 inset，只有 position:fixed 而没有四边偏移，舞台会停在原来的位置，
+   屏幕下半截留一块空白。 */
+body.viz-focus #stage {
+  top: 0; left: 0; right: 0; bottom: 0;
+  height: 100vh;
+  /* 老引擎兜底块给过 max-height: 62vh，全屏时会把舞台卡在半屏 */
+  max-height: none;
+}
+/* 时钟频谱当钟看：全屏里别让歌词压在表盘上 */
+body.vf-clock #viz-focus .vf-center,
+body.vf-clock #viz-focus .vf-hint { display: none !important; }
+/* 全屏里舞台必须收得到手指：某些路径下 #stage 的命中区会落到 <html>（双击退不出来）。
+   显式给回 auto，歌词层自己也要能接事件，内部文字不拦。 */
+body.viz-focus #stage { pointer-events: auto !important; }
+body.viz-focus #viz-focus { pointer-events: auto; }
+body.viz-focus #viz-focus .vf-center,
+body.viz-focus #viz-focus .vf-hint { pointer-events: none; }
