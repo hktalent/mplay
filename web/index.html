@@ -20,7 +20,7 @@
 <title>mplay 随身影音 · 本地曲库与在线搜歌播放器</title>
 <link rel="icon" href="/static/icon.png" type="image/png" sizes="64x64">
 <link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
-<link rel="stylesheet" href="/style.min.css?v=20261213a">
+<link rel="stylesheet" href="/style.min.css?v=20261213b">
 <meta property="og:locale" content="zh_CN">
 <meta property="og:locale:alternate" content="en_US">
 <meta property="og:type" content="website">
@@ -65,8 +65,78 @@
   ]
 }
 </script>
-<link rel="preload" href="/app.bundle.js?v=20261213a" as="script">
-<script defer src="/app.bundle.js?v=20261213a" nonce="__CSP_NONCE__"></script>
+<link rel="preload" href="/app.bundle.js?v=20261213b" as="script">
+<script defer src="/app.bundle.js?v=20261213b" nonce="__CSP_NONCE__"></script>
+<script nonce="__CSP_NONCE__">
+/* 最早执行的错误收集（v3.4.11）。
+   故意写成 ES5 且不依赖任何外部文件：bundle 挂了、语法不兼容、加载失败时，
+   这段仍然能把原因报回服务器并显示在页面上，否则只剩一句「点了没反应」。
+   同一个错误只报一次，最多 8 条，避免刷日志。 */
+(function () {
+  var seen = {}, sent = 0, bar = null;
+  function txt(v) { try { return String(v == null ? '' : v); } catch (e) { return ''; } }
+  function ui(msg, stack) {
+    if (!document.body) { setTimeout(function () { ui(msg, stack); }, 300); return; }
+    if (bar) { bar.firstChild.nodeValue = '脚本出错：' + msg; return; }
+    bar = document.createElement('div');
+    bar.setAttribute('style', 'position:fixed;left:0;right:0;top:0;z-index:2147483000;' +
+      'background:#c0392b;color:#fff;font:13px/1.5 -apple-system,Helvetica,Arial,sans-serif;' +
+      'padding:8px 12px;word-break:break-all;box-shadow:0 2px 10px rgba(0,0,0,.4)');
+    bar.appendChild(document.createTextNode('脚本出错：' + msg));
+    var c = document.createElement('button');
+    c.textContent = '×';
+    c.setAttribute('style', 'float:right;background:transparent;border:0;color:#fff;font-size:18px;line-height:1;cursor:pointer');
+    c.onclick = function () { bar.parentNode && bar.parentNode.removeChild(bar); bar = null; };
+    bar.appendChild(c);
+    document.body.appendChild(bar);
+    if (stack) { try { console.error('[mplay] ' + msg + '\n' + stack); } catch (e) {} }
+  }
+  function send(kind, msg, stack, stage) {
+    try { if (kind !== 'stage') window.MP_LAST_ERROR = { kind: kind, msg: txt(msg), stage: txt(stage), at: new Date().getTime() }; } catch (e) {}
+    var key = kind + '|' + msg;
+    if (seen[key] || sent >= 8) return;
+    seen[key] = 1; sent++;
+    var body = JSON.stringify({
+      kind: kind, msg: txt(msg).slice(0, 500), stack: txt(stack).slice(0, 1200),
+      url: txt(location.href).slice(0, 300), stage: txt(stage).slice(0, 200),
+      app: txt(window.MPLAY_BUILD || ''), ua: txt(navigator.userAgent).slice(0, 300)
+    });
+    try {
+      if (navigator.sendBeacon) {
+        navigator.sendBeacon('/api/client-error', new Blob([body], { type: 'application/json' }));
+      } else {
+        var x = new XMLHttpRequest();
+        x.open('POST', '/api/client-error', true);
+        x.setRequestHeader('Content-Type', 'application/json');
+        x.send(body);
+      }
+    } catch (e) { /* 上报失败不能再抛 */ }
+  }
+  // 里程碑：用来判断卡在哪一步（bundle 有没有执行、init 有没有跑完）
+  window.__mpMark = function (stage) { send('stage', stage, '', stage); };
+  window.__mpReport = function (kind, msg, stack) { send(kind || 'error', msg, stack, ''); ui(msg, stack); };
+  window.addEventListener('error', function (ev) {
+    if (ev && ev.target && ev.target !== window && ev.target.tagName) {
+      // 资源加载失败：bundle/css 挂了同样致命，单独记一条
+      if (/^(SCRIPT|LINK)$/.test(ev.target.tagName)) {
+        send('asset', 'failed: ' + txt(ev.target.src || ev.target.href), '', ev.target.tagName);
+      }
+      return;
+    }
+    var st = ev && ev.error && ev.error.stack ? ev.error.stack : '';
+    send('error', ev && ev.message, st, '');
+    ui(txt(ev && ev.message), st);
+  }, true);
+  window.addEventListener('unhandledrejection', function (ev) {
+    var r = ev && ev.reason;
+    var msg = (r && (r.message || r)) || 'unknown';
+    var st = r && r.stack ? r.stack : '';
+    send('promise', msg, st, '');
+    ui(txt(msg), st);
+  });
+  window.__mpMark('html');
+})();
+</script>
 </head>
 <body>
 <header class="topbar">

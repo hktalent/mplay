@@ -297,6 +297,8 @@ func New(o Options) *Server {
 	// 收藏（v2.0.0）
 	s.mux.HandleFunc("GET /api/recommend", s.handleRecommend)
 	s.mux.HandleFunc("POST /api/recommend/download", s.handleRecommendDownload)
+	// 浏览器端错误/里程碑上报（v3.4.11）：匿名、限流，只落本地日志。
+	s.mux.HandleFunc("POST /api/client-error", s.handleClientError)
 	s.mux.HandleFunc("GET /api/favorites", s.handleFavorites)
 	s.mux.HandleFunc("POST /api/favorites", s.handleFavoriteAdd)
 	s.mux.HandleFunc("DELETE /api/favorites/{id}", s.handleFavoriteRemove)

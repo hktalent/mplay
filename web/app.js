@@ -412,42 +412,18 @@
     toastTimer = setTimeout(function () { el.hidden = true; }, isErr ? 5200 : 2400);
   }
 
-  /* 全局兜底（v3.4.10）：
-     Safari 对未处理的 Promise rejection 会直接抛「脚本错误」页内提示，老版本
-     Safari（16.x）尤其严格。以前出了这种错只能开控制台才看得到，用户只感觉
-     「点了没反应」。这里统一留一条 window.MP_LAST_ERROR，并在页面上最多提示
-     一次（同样的消息不重复刷），让问题能自己说出原因。 */
-  (function installErrorTrap() {
-    if (window.__mpErrorTrap) return;
-    window.__mpErrorTrap = true;
-    const seen = {};
-    let shown = 0;
-    function report(kind, msg, where) {
-      const text = String(msg == null ? 'unknown' : msg).slice(0, 300);
-      window.MP_LAST_ERROR = { kind: kind, msg: text, where: where || '', at: Date.now() };
-      try { console.error('[mplay] ' + kind + ': ' + text + (where ? ' @ ' + where : '')); } catch (e) {}
-      const key = kind + '|' + text;
-      if (seen[key] || shown >= 3) return;
-      seen[key] = 1;
-      shown++;
-      // 初始化还没跑完时 #toast 可能还不存在，稍等一会再提示
-      setTimeout(function () {
-        try {
-          if ($('toast')) toast(T('脚本出错：') + text, true);
-        } catch (e) { /* 提示失败不影响主流程 */ }
-      }, 800);
-    }
-    window.addEventListener('unhandledrejection', function (ev) {
-      const r = ev && ev.reason;
-      const where = r && r.stack ? String(r.stack).split('\n')[1].trim() : '';
-      report('promise', (r && (r.message || r)) || 'unknown', where);
-    });
-    window.addEventListener('error', function (ev) {
-      // 资源加载失败（<img>/<script>）走各自逻辑，这里只管脚本异常
-      if (ev && ev.target && ev.target !== window && ev.target.tagName) return;
-      report('error', ev && ev.message, ev && ev.filename ? ev.filename + ':' + ev.lineno : '');
-    }, true);
-  })();
+  /* 全局兜底（v3.4.11）：
+     真正的错误收集器在 index.html 的内联脚本里（bundle 挂了它也能跑），
+     这里只把窗口上的入口接过来，缺了就地补一个最小实现，保证 MP_LAST_ERROR 有值。 */
+  window.MP_LAST_ERROR = window.MP_LAST_ERROR || null;
+  if (!window.__mpReport) {
+    window.__mpReport = function (kind, msg, stack) {
+      window.MP_LAST_ERROR = { kind: kind, msg: String(msg == null ? 'unknown' : msg), at: Date.now() };
+      try { console.error('[mplay] ' + kind + ': ' + msg + (stack ? '\n' + stack : '')); } catch (e) {}
+      try { if ($('toast')) toast(T('脚本出错：') + String(msg), true); } catch (e) {}
+    };
+  }
+  try { window.__mpMark && window.__mpMark('bundle'); } catch (e) { /* 打点失败无所谓 */ }
 
   // 带一个按钮的提示：用于「检测到打不开的歌，要不要现在清掉」这种要当场决定的事。
   function toastAction(msg, actionLabel, onAction, ms) {
@@ -6324,6 +6300,19 @@
         return;
       }
       function showPlayError(text) {
+        // 播放失败是用户最常报的现象，顺手把原因上报一次，服务端能直接看到
+        // 是哪首歌、什么源、元素报的什么错（老 Safari 只能靠这个复盘）。
+        try {
+          if (window.__mpReport) {
+            const el = player.el;
+            window.__mpReport('media',
+              (text || 'play error') + ' | track=' + ((S.current && (S.current.title || S.current.id)) || '') +
+              ' src=' + ((S.current && S.current.source) || '') +
+              ' code=' + ((el && el.error && el.error.code) || 0) +
+              ' net=' + ((el && el.networkState) || 0) + '/' + ((el && el.readyState) || 0),
+              (el && el.error && el.error.message) || '');
+          }
+        } catch (e) { /* 上报不能影响提示 */ }
         const box = $('stage-msg');
         box.innerHTML = '<span>' + esc(text || T('播放失败')) + '</span>';
         const retry = document.createElement('button');
@@ -6352,6 +6341,14 @@
           showPlayError(msg);
         }, 600);
       });
+    });
+    // 老设备上 WebAudio 链起不来时，声音会退回原生直通（没有 EQ / 响度）。
+    // 这属于「能听就别打扰」，只提示一次，别每次都弹。
+    player.on('fxoff', function (state) {
+      if (S.fxOffShown) return;
+      S.fxOffShown = true;
+      toast(T('这台设备的音频效果链起不来（') + String(state || '') + T('），已改用直通播放，音乐照常可听'));
+      try { window.__mpReport && window.__mpReport('fx', 'fx ctx state=' + state, ''); } catch (e) {}
     });
     player.on('blocked', function () {
       if (S.blockedShown) return;
@@ -6667,10 +6664,28 @@
     };
   }
 
+  // init 自己也要兜住：老 Safari 上初始化里任何一处同步抛错，
+  // 以前就是「页面空着、什么都不响」；现在至少留下里程碑和原因。
+  function bootSafe() {
+    try {
+      const r = init();
+      if (r && r.catch) {
+        r.then(function () { try { window.__mpMark && window.__mpMark('ready'); } catch (e) {} })
+          .catch(function (e) {
+            try { window.__mpReport && window.__mpReport('boot', 'init failed: ' + ((e && e.message) || e), (e && e.stack) || ''); } catch (_) {}
+          });
+      } else {
+        try { window.__mpMark && window.__mpMark('ready'); } catch (e) {}
+      }
+    } catch (e) {
+      try { window.__mpReport && window.__mpReport('boot', 'init threw: ' + ((e && e.message) || e), (e && e.stack) || ''); } catch (_) {}
+    }
+  }
+
   if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', init);
+    document.addEventListener('DOMContentLoaded', bootSafe);
   } else {
-    init();
+    bootSafe();
   }
 })();
 

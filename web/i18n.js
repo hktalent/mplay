@@ -39,6 +39,8 @@
     ["正在重新识别歌词", "Re-identifying lyrics"],
     ["加载更多", "Load more"],
     ["脚本出错：", "Script error: "],
+    ["这台设备的音频效果链起不来（", "Audio effect chain unavailable on this device ("],
+    ["），已改用直通播放，音乐照常可听", "); switched to direct playback, music still works"],
     [" 首", " left"],
     ["退出", "Exit"],
     ["退出全屏频谱", "Exit fullscreen visualizer"],

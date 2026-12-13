@@ -1,3 +1,14 @@
+## v3.4.11 · 老 Safari 播放：错误自动上报 + 静音兜底
+
+- 新增浏览器错误上报：`POST /api/client-error`（匿名、单 IP 10 次/分、全局 120 次/分、body 限 16KB），落盘到缓存目录 `client-errors.log`（超 4MB 轮转），同时写一行到 `prod.log`。老设备上再出问题，不用开控制台也能知道原因。
+- 上报脚本写在 `index.html` 的 `<head>` 里、纯 ES5、不依赖 bundle：bundle 语法不兼容或加载失败时它仍然能跑，并把红条显示在页面顶部（带关闭按钮）。
+- 三个里程碑 `html → bundle → ready` 会各报一次，用来判断卡在哪一步：只有 `html` 说明 app.bundle.js 没执行（语法/加载问题），有 `bundle` 没 `ready` 说明初始化中途抛错。
+- 播放失败与音效链失败都会带上下文上报（曲名、音源、`MediaError.code`、`networkState/readyState`），服务端日志能直接复盘。
+- **修老 Safari 静音**：`AudioContext` 在旧系统上常停在 `suspended` / `interrupted`。元素一旦被 `createMediaElementSource` 接管，就会变成「进度条在走、一点声音没有、还不报错」。现在只把元素接进 `running` 的链路；`statechange` 变非 running 立刻摘出直通，恢复后再挂回；另加 1.5s 看门狗兜底。宁可少 EQ，也不能没声音。
+- 直通时 >100% 音量按 100% 处理并给一次提示，不再「设了 150% 却更小声」。
+- `init` 外层补 `try/catch`：初始化同步抛错会留里程碑和堆栈，不再是「页面空着、点了没反应」。
+- 版本 3.4.11，前端 `?v=20261213b`，SW `mplay-shell-v63`。
+
 ## v3.4.10 · 老 Safari（16.x）无法播放 / 脚本错误
 
 - 根因：`syncVizHit()` 定义在 `connectEvents()` 内部，`setVizStyle()` 却在另一个作用域调用它 → 每次切频谱样式都抛 `ReferenceError`。Chromium 只把它记成一条未处理的 Promise rejection，Safari 16.x 会直接当脚本错误报出来，并连带打断这次初始化链（表现为点歌没反应、播放不动）。

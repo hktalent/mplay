@@ -181,7 +181,7 @@
     // 对端直连（可能跨域无 CORS）也不会因为进了 WebAudio 而静音。
     if (this.fx || this.wantFX()) {
       this.fxActive = this.ensureFX(item);
-      if (this.fx && canFX(item)) this.attachFX(el);
+      if (this.fx && canFX(item)) { this.attachFX(el); this.guardFX(); }
     }
     if (this.isVideo) {
       el.style.objectFit = 'contain';
@@ -236,7 +236,8 @@
   Player.prototype.applyVolume = function () {
     const muted = this._muted;
     // >100% 需要 WebAudio 链路；跨域 / 对端曲目建不了链，只能停在原生 100%
-    this.volumeLimited = this._volume > 1 && !this.fx;
+    // fxDead：音效链在这台设备上起不来（老 Safari 常见），>100% 也就别指望了
+    this.volumeLimited = this._volume > 1 && (!this.fx || this.fxDead);
     if (this.fx && this._volume > 1) {
       this.el.volume = muted ? 0 : 1;
       this.setNode(this.fx.boost, muted ? 0 : this._volume);
@@ -2418,11 +2419,31 @@
         echo: null, space: null, lufsMs: 0,
         loopTimer: 0, upsample: up
       };
+      // 老 Safari 会在「来电 / 切换输出设备 / 页面进后台」时把 ctx 打成
+      // suspended / interrupted。此时元素还挂在链上就等于静音，所以状态一变
+      // 非 running 就把元素摘出来直通，恢复了再挂回去。
+      const self = this;
+      try {
+        ctx.onstatechange = function () {
+          if (ctx.state === 'running') {
+            if (self.fxDead) {
+              self.fxDead = false;
+              if (self.item && canFX(self.item)) self.attachFX(self.el);
+            }
+            return;
+          }
+          if (self.el && self.el.__mpSrc) {
+            try { self.el.__mpSrc.disconnect(); } catch (e) {}
+            self.fxDead = true;
+            try { self.emit('fxoff', ctx.state); } catch (e) {}
+          }
+        };
+      } catch (e) { /* 老浏览器不支持 statechange，靠 guardFX 兜底 */ }
       this.applyEQ();
       this.applySpace(this.space);
       this.applyFx(this.fxOpts);
       this.applyVolume();
-      if (this.item && canFX(this.item)) this.attachFX(this.el);
+      if (this.item && canFX(this.item)) { this.attachFX(this.el); this.guardFX(); }
       this.startDynamics();
       return true;
     } catch (e) {
@@ -2433,11 +2454,23 @@
 
   // 把一个 media 元素接进已建好的音效链（无缝播放交接 / 换回 <video> 时用）。
   // 同一个元素只能建一次 MediaElementSource，所以节点缓存在元素上。
+  Player.prototype.fxRunning = function () {
+    const fx = this.fx;
+    return !!(fx && fx.ctx && fx.ctx.state === 'running');
+  };
+
   Player.prototype.attachFX = function (el) {
     const fx = this.fx;
     if (!fx || !fx.ctx || !el) return null;
     // 跨域元素接进 WebAudio = 静音；没设 src 的元素也一样，宁可不接。
     if (!canAnalyze(el.currentSrc || el.src || '')) return null;
+    // v3.4.11：老 Safari（16.x 及以前）里 AudioContext 经常停在 suspended，
+    // 元素一旦被接进 WebAudio 就再也不出声：进度条照走、一点声音没有、还不报错。
+    // 只认 running 的 ctx；没跑起来就先不接元素（原生直通），等 resume 成功再补接。
+    if (fx.ctx.state !== 'running') {
+      this.resumeFX();
+      return null;
+    }
     try {
       let src = el.__mpSrc;
       if (!src) { src = fx.ctx.createMediaElementSource(el); el.__mpSrc = src; }
@@ -2489,10 +2522,34 @@
   };
 
   Player.prototype.resumeFX = function () {
+    const self = this;
     const fx = this.fx;
-    if (fx && fx.ctx && fx.ctx.state === 'suspended' && fx.ctx.resume) {
-      fx.ctx.resume().catch(function () {});
-    }
+    if (!fx || !fx.ctx || !fx.ctx.resume) return;
+    if (fx.ctx.state === 'running') return;
+    try {
+      const p = fx.ctx.resume();
+      if (p && p.then) {
+        p.then(function () {
+          // 起来了才把当前元素接进链；没起来就继续走原生输出。
+          if (self.el && self.item && canFX(self.item)) self.attachFX(self.el);
+        }).catch(function () {});
+      }
+    } catch (e) { /* 起不来就算了，直通照样能响 */ }
+  };
+
+  // 兜底看门狗：元素已经接进 WebAudio、但 ctx 迟迟不 running 时，把元素摘出来，
+  // 让声音回到原生通道。宁可少 EQ，也不能「看着在播、其实没声音」。
+  Player.prototype.guardFX = function () {
+    const self = this;
+    clearTimeout(this._fxGuard);
+    this._fxGuard = setTimeout(function () {
+      const fx = self.fx, el = self.el;
+      if (!fx || !fx.ctx || !el || !el.__mpSrc) return;
+      if (fx.ctx.state === 'running') return;
+      try { el.__mpSrc.disconnect(); } catch (e) {}
+      self.fxDead = true;
+      try { self.emit('fxoff', fx.ctx.state); } catch (e) {}
+    }, 1500);
   };
 
   Player.prototype.applyEQ = function () {
