@@ -6,15 +6,12 @@
 
   const M = (global.MPPlay = global.MPPlay || {});
 
-  // 音质增强默认值（v2.4.2，单一来源）：
-  // - upsample 48kHz + 激励器 4× 过采样，滤波/限幅少混叠
-  // - loudness 目标 -10 LUFS（v2.4.2 响度优先），仍由最后一级限制器兜底
-  // - comp 三段并联压缩，抬高被埋住的人声与高频细节
-  // - exciter 52%、widen 20%：空气感更明显，又不过度拉宽声场
-  // - gate 压编码底噪，安静段不再沙沙响
+  // 默认原声直通：不在后台改变采样率、动态、谐波或声场。
+  // EQ / 响度 / 压缩 / 激励 / 噪声门 / 拓宽都由用户显式开启，
+  // 超过 100% 的音量仍会建立带限制器的 WebAudio 链。
   M.FX_DEFAULTS = {
-    upsample: true, loudness: true, comp: true,
-    exciter: 52, gate: true, widen: 20
+    upsample: false, loudness: false, comp: false,
+    exciter: 0, gate: false, widen: 0
   };
 
   function clamp(v, min, max) { return Math.max(min, Math.min(max, v)); }
@@ -35,15 +32,12 @@
     this.handlers = Object.create(null);
     this.duration = 0;
     this.isVideo = false;
-    this._volume = 0.8; // 0–5：100% 以上走 WebAudio 增益 + 限制器
+    this._volume = 1; // 0–5：默认 unity gain；100% 以上走 WebAudio 增益 + 限制器
     this._rate = 1;
     this._muted = false;
-    // v1.9.0 音效：3 段 EQ + 空间音效（preset 名），只在「本机曲库」这条链上生效
+    // 3 段 EQ + 空间音效只在用户主动开启后接入本机曲库播放链。
     this.eq = { low: 0, mid: 0, high: 0 };
     this.space = 'off';
-    // v2.4.2 音质优先默认值：48k 升采样 + 4× 激励器、-10 LUFS、多段压缩。
-    // 「响度/压缩/激励/噪声门/拓宽」全部默认开，开箱即得到更响亮、清晰的声音；
-    // 用户仍可在音效面板逐项关掉。集中放在 M.FX_DEFAULTS，避免前端三处默认值漂移。
     this.fxOpts = Object.assign({}, M.FX_DEFAULTS);
     this.lufs = 0;
     this.fx = null;
@@ -2281,26 +2275,24 @@
   Player.prototype.wantFX = function () {
     const o = this.fxOpts || {};
     return !!(this.eq.low || this.eq.mid || this.eq.high) || this.space !== 'off' ||
-      this._volume > 1 || o.loudness || o.comp || (o.exciter > 0) || (o.widen > 0);
+      this._volume > 1 || o.loudness || o.comp || o.gate || (o.exciter > 0) || (o.widen > 0);
   };
 
-  // ── 音质增强链（v2.1.0）────────────────────────────
-  //  升采样 → EQ → 多段压缩 → 激励器 → 噪声门 → 立体声拓宽 → 混响 → 响度归一化
+  // ── 按需音效链 ──────────────────────────────────
+  //  EQ → 可旁路多段压缩 → 激励器 → 噪声门 → 立体声拓宽 → 混响 → 响度归一化
   //  → 用户增益(0–500%) → 限制器 → 输出
   //
-  // 「升采样」不是变出信息：把 AudioContext 开到 48kHz（44.1k 的源由浏览器
-  // 用带抗锯齿的重采样转过来），再把激励器波形整形器设为 4x 过采样，后续
-  // EQ / 激励 / 限幅都在更高网格上算，减少混叠——这正是它值得先做的原因。
+  // latencyHint=playback 优先保证连续播放；不指定 sampleRate，跟随输出设备，
+  // 避免 44.1kHz 源被强制转成 48kHz 后又随设备重采样。upsample 只控制激励器
+  // 的 4× 谐波过采样，不再改变整条播放链的采样率。
   Player.prototype.ensureFX = function (item) {
     const AC = window.AudioContext || window.webkitAudioContext;
     item = item || this.item;
     if (!AC || !canFX(item)) return false;
     if (this.fx) return true;
     try {
-      const opts = { latencyHint: 'playback' };
+      const ctx = new AC({ latencyHint: 'playback' });
       const up = !!this.fxOpts.upsample;
-      if (up) opts.sampleRate = 48000; // 不支持时浏览器会忽略，不影响播放
-      const ctx = new AC(opts);
       // v3.4.5：这里只搭链、不碰播放元素。跨域音源一旦被 createMediaElementSource
       // 接管就会被浏览器永久静音——进度条照走、一点声音没有，而且不可撤销。
       // 元素在 attachFX 时才接进来，而且只接同源地址。
@@ -2331,9 +2323,13 @@
         return { c: c, g: g };
       };
       const bus1 = ctx.createGain();
-      band(lp, bus1, 1.2);
-      hp1.connect(lp2); band(lp2, bus1, 1.6);
-      band(hp2, bus1, 1.28); // v2.4.1：高段多给 ~2dB，齿音/泛音更“脆”
+      const compLow = band(lp, bus1, 1.2);
+      hp1.connect(lp2);
+      const compMid = band(lp2, bus1, 1.6);
+      const compHigh = band(hp2, bus1, 1.28);
+      // 关闭压缩时必须走独立干路。仅提高压缩器阈值无法还原分频与补偿增益。
+      const compDry = ctx.createGain(); compDry.gain.value = 1;
+      const compWet = ctx.createGain(); compWet.gain.value = 0;
 
       // 3) 激励器：抬 5kHz 以上，用 tanh 造谐波，再按强度混回
       const hpX = ctx.createBiquadFilter();
@@ -2350,7 +2346,8 @@
       const xg = ctx.createGain(); xg.gain.value = 0; // applyFx 里按强度设
 
       const bus2 = ctx.createGain(); // 激励后的汇总点（频谱也从这里取）
-      bus1.connect(bus2);
+      high.connect(compDry); compDry.connect(bus2);
+      bus1.connect(compWet); compWet.connect(bus2);
       hpX.connect(shaper); shaper.connect(xg); xg.connect(bus2);
 
       // 4) 噪声门：极弱信号时轻微下压（-12dB），安静段不再沙沙响
@@ -2395,7 +2392,7 @@
 
       // 连线
       src.connect(elGain); elGain.connect(low); low.connect(mid); mid.connect(high);
-      high.connect(lp); high.connect(hp1); high.connect(hp2);
+      high.connect(lp); high.connect(hp1); high.connect(hp2); high.connect(hpX);
       bus2.connect(gate); gate.connect(wsplit);
       wmerge.connect(dry); dry.connect(mix);
       wmerge.connect(conv); conv.connect(wet); wet.connect(mix);
@@ -2406,7 +2403,8 @@
 
       this.fx = {
         ctx: ctx, src: src, low: low, mid: mid, high: high,
-        comp: { low: lp, hp1: hp1, lp2: lp2, hp2: hp2 },
+        comp: { low: compLow.c, mid: compMid.c, high: compHigh.c },
+        compDry: compDry, compWet: compWet,
         bus1: bus1, bus2: bus2,
         hpX: hpX, shaper: shaper, xg: xg,
         gate: gate, wsplit: wsplit, wmerge: wmerge,
@@ -2484,31 +2482,36 @@
     } catch (e) { return null; }
   };
 
-  // 响度 / 噪声门每 120ms 算一次：慢速跟随，不做逐帧压缩，避免 Pumping。
+  // 响度 / 噪声门每 120ms 算一次；响度增益使用慢测量与慢增益，避免 Pumping。
   Player.prototype.startDynamics = function () {
     const self = this;
     const fx = this.fx;
     if (!fx) return;
+    const setNorm = function (gain) {
+      try {
+        if (fx.norm.gain.setTargetAtTime) fx.norm.gain.setTargetAtTime(gain, fx.ctx.currentTime, 0.4);
+        else fx.norm.gain.value = gain;
+      } catch (e) {}
+    };
     clearInterval(fx.loopTimer);
     fx.loopTimer = setInterval(function () {
       if (!fx || !fx.ctx || fx.ctx.state === 'closed') return;
       const o = self.fxOpts;
-      // K 加权后的积分响度（近似 BS.1770，按 120ms 块累计）
+      // K 加权近似响度；约 2.3 秒的测量窗口避免跟随每个短促峰值。
       try { fx.kAn.getFloatTimeDomainData(fx.kData); } catch (e) {}
       let sum = 0;
       const d = fx.kData;
       for (let i = 0; i < d.length; i++) sum += d[i] * d[i];
       const ms = sum / (d.length || 1);
-      fx.lufsMs = fx.lufsMs ? fx.lufsMs * 0.82 + ms * 0.18 : ms;
+      fx.lufsMs = fx.lufsMs ? fx.lufsMs * 0.95 + ms * 0.05 : ms;
       const lufs = -0.691 + 10 * Math.log10(Math.max(fx.lufsMs, 1e-10));
       self.lufs = lufs;
       if (o.loudness && isFinite(lufs) && lufs > -60) {
-        // v2.4.2：目标 -10 LUFS（响度优先，接近 B 站/短视频的听感），比 -14 更响；
-        // 最多修 ±12dB，峰值再由链路末端限制器（-2dB / 20:1）兜住。
-        const db = Math.max(-12, Math.min(12, -10 - lufs));
-        self.setNode(fx.norm, Math.pow(10, db / 20));
+        // 手动开启时使用音乐常用的 -14 LUFS；限制提升幅度，保留动态与余量。
+        const db = Math.max(-12, Math.min(6, -14 - lufs));
+        setNorm(Math.pow(10, db / 20));
       } else {
-        self.setNode(fx.norm, 1);
+        setNorm(1);
       }
       // 噪声门：-50dB 以下（多半是编码底噪 / 空白段）拉低 12dB
       if (o.gate) {
@@ -2634,6 +2637,7 @@
       widen: clamp(Number(o.widen === undefined ? def.widen : o.widen) || 0, 0, 100)
     };
     this.fxOpts = n;
+    if (this.wantFX() && !this.fx && this.item) this.fxActive = this.ensureFX(this.item);
     this.applyFx(n);
     this.emit('fx', n);
   };
@@ -2643,18 +2647,13 @@
     if (!fx) return;
     this.fxOpts = o;
     const ctx = fx.ctx;
-    const t = ctx.currentTime;
-    // 多段压缩：关掉时阈值抬到 0（等价直通），并把补偿增益归 1
+    // 多段压缩使用真正的干/湿切换，关闭后不经过分频、压缩和补偿增益。
     const on = !!o.comp;
-    const setC = function (node, v) {
-      try {
-        if (node.threshold.setTargetAtTime) node.threshold.setTargetAtTime(v, t, 0.05);
-        else node.threshold.value = v;
-      } catch (e) {}
-    };
-    setC(fx.comp.low, on ? -30 : 0);
-    setC(fx.comp.lp2, on ? -30 : 0);
-    setC(fx.comp.hp2, on ? -30 : 0);
+    this.setNode(fx.compDry, on ? 0 : 1);
+    this.setNode(fx.compWet, on ? 1 : 0);
+    // 超采样只作用于谐波生成，不修改 AudioContext 的设备采样率。
+    try { fx.shaper.oversample = o.upsample ? '4x' : 'none'; } catch (e) {}
+    fx.upsample = !!o.upsample;
     // 激励器强度：0 → 0；100 → 0.55 的谐波量
     this.setNode(fx.xg, (Number(o.exciter) || 0) / 100 * 0.55);
     // 立体声拓宽：0 → 完全等价原声；100 → 侧信号 0.42

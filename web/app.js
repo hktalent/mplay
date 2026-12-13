@@ -105,20 +105,20 @@
     space: LS.get('space', 'off'),
     vizStyle: (VIZ && VIZ.has(SAVED_VIZ)) ? SAVED_VIZ : (VIZ ? VIZ.defaultId : 'solar'),
     vizColor: LS.get('vizColor', 'amber'),
-    // v2.4.1：音质增强默认值集中由播放引擎提供（见 player.js 的 MPPlay.FX_DEFAULTS）。
+    // 音效默认值集中由播放引擎提供（见 player.js 的 MPPlay.FX_DEFAULTS）。
     fx: LS.get('fx', null)
   };
 
-  // 旧版本写进 localStorage 的「原厂默认」会被升级到 v2.4.1 的新默认；
-  // 用户手动改过的值（任何开关关掉、滑条不是 45/25）原样保留。
+  // 只迁移旧版本写入的整套出厂参数；任何一项被用户改过的配置都保留。
   const FX_DEFAULTS = window.MPPlay.FX_DEFAULTS || {
-    upsample: true, loudness: true, comp: true, exciter: 52, gate: true, widen: 20
+    upsample: false, loudness: false, comp: false, exciter: 0, gate: false, widen: 0
   };
   (function migrateFxDefaults() {
-    let old = S.fx;
-    const looksFactoryV240 = old && old.upsample === true && old.loudness === true &&
-      old.comp === true && old.gate === true && old.exciter === 45 && old.widen === 25;
-    if (!old || looksFactoryV240) {
+    const old = S.fx;
+    const looksFactoryDSP = old && old.upsample === true && old.loudness === true &&
+      old.comp === true && old.gate === true &&
+      ((old.exciter === 45 && old.widen === 25) || (old.exciter === 52 && old.widen === 20));
+    if (!old || looksFactoryDSP) {
       S.fx = Object.assign({}, FX_DEFAULTS);
       return;
     }
@@ -2618,10 +2618,10 @@
   function renderFxSettings() {
     const o = S.fx || {};
     const set = function (id, v) { const el = $(id); if (el) el.checked = !!v; };
-    set('sw-upsample', o.upsample !== false);
-    set('sw-loudness', o.loudness !== false);
-    set('sw-comp', o.comp !== false);
-    set('sw-gate', o.gate !== false);
+    set('sw-upsample', o.upsample === true);
+    set('sw-loudness', o.loudness === true);
+    set('sw-comp', o.comp === true);
+    set('sw-gate', o.gate === true);
     if ($('in-exciter')) $('in-exciter').value = String(o.exciter == null ? FX_DEFAULTS.exciter : o.exciter);
     if ($('in-widen')) $('in-widen').value = String(o.widen == null ? FX_DEFAULTS.widen : o.widen);
   }
@@ -5359,7 +5359,7 @@
       }
 
       const g = { id: null, mode: '', moved: false, x0: 0, y0: 0, left: 0, w: 1, h: 1,
-                  vol0: 0.8, br0: 0.88, seek0: 0, tar: 0, dur: 0, lp: 0 };
+                  vol0: 1, br0: 0.88, seek0: 0, tar: 0, dur: 0, lp: 0 };
       let tapTimer = 0;
 
       function clearLP() { if (g.lp) { clearTimeout(g.lp); g.lp = 0; } }
@@ -5375,7 +5375,7 @@
         g.id = ev.pointerId; g.mode = ''; g.moved = false;
         g.x0 = ev.clientX; g.y0 = ev.clientY;
         g.left = r.left; g.w = Math.max(1, r.width); g.h = Math.max(1, r.height);
-        g.vol0 = player._volume == null ? 0.8 : player._volume;
+        g.vol0 = player._volume == null ? 1 : player._volume;
         g.br0 = bright;
         g.seek0 = player.el.currentTime || 0;
         g.dur = player.el.duration || 0;
@@ -5620,8 +5620,8 @@
         syncVolumeUI();
       });
       miniVol.addEventListener('dblclick', function () {
-        player.setVolume(0.8);
-        LS.set('volume', 0.8);
+        player.setVolume(1);
+        LS.set('volume', 1);
         syncVolumeUI();
       });
     }
@@ -5677,7 +5677,7 @@
       miniSeek.addEventListener('pointercancel', function () { S.miniSeeking = false; });
     }
 
-    const vol = LS.get('volume', 0.8);
+    const vol = LS.get('volume', 1);
     player.setVolume(vol);
     syncVolumeUI();
     // 音量 0–500%：>100% 由 WebAudio 增益 + 限制器完成
@@ -5699,8 +5699,8 @@
       toast(muted ? T('已静音') : T('已取消静音'));
     });
     $('volume').addEventListener('dblclick', function () {
-      player.setVolume(0.8);
-      LS.set('volume', 0.8);
+      player.setVolume(1);
+      LS.set('volume', 1);
       syncVolumeUI();
     });
 

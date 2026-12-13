@@ -20,7 +20,7 @@
   function app() { return A || (A = window.MPApp); }
 
   function fmt() { return localStorage.getItem(K_FORMAT) || 'mp3'; }
-  function br() { return parseInt(localStorage.getItem(K_BR) || '192', 10) || 192; }
+  function br() { return parseInt(localStorage.getItem(K_BR) || '320', 10) || 320; }
 
   function probe() {
     return fetch('/api/transcode/status', { credentials: 'same-origin' })

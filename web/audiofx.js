@@ -72,7 +72,7 @@
       '<div class="fx-panel">' +
       '<div class="fx-meter"><span class="fx-meter-label">' + esc(T('当前响度')) + '</span>' +
       '<b id="fx-lufs">' + (lufs > -60 && lufs !== 0 ? lufs.toFixed(1) : '—') + '</b><span class="tiny">LUFS · ' +
-      esc(T('目标 -10')) + '</span></div>' +
+      esc(T('目标 -14')) + '</span></div>' +
 
       row(T('主音量（100% 以上为增益）'), range('fx-vol', 0, 500, 5, vol, '%')) +
       '<p class="tiny">' + esc(T('超过 100% 会经限制器，不会直接削波；跨域音源只能用原生音量（最高 100%）')) + '</p>' +
@@ -86,11 +86,11 @@
       row(T('高频'), range('fx-eq-high', -12, 12, 0.5, eq.high, ' dB')) + '</div>' +
 
       '<div class="fx-sec"><h3>' + esc(T('音质增强')) + '</h3>' +
-      row(T('超采样 / 升采样（推荐）'), sw('fx-up', fx.upsample !== false)) +
-      '<p class="tiny">' + esc(T('48kHz 上下文 + 4× 过采样激励器：不增加信息，但让后续滤波与限幅少混叠')) + '</p>' +
-      row(T('响度归一化（LUFS）'), sw('fx-loud', fx.loudness !== false)) +
-      row(T('多段压缩（低/中/高）'), sw('fx-comp', fx.comp !== false)) +
-      row(T('噪声门（压制编码底噪）'), sw('fx-gate', fx.gate !== false)) +
+      row(T('激励器 4× 超采样'), sw('fx-up', fx.upsample === true)) +
+      '<p class="tiny">' + esc(T('仅在开启激励器时减少谐波混叠；音频上下文始终跟随输出设备采样率。')) + '</p>' +
+      row(T('响度归一化（LUFS）'), sw('fx-loud', fx.loudness === true)) +
+      row(T('多段压缩（低/中/高）'), sw('fx-comp', fx.comp === true)) +
+      row(T('噪声门（压制编码底噪）'), sw('fx-gate', fx.gate === true)) +
       row(T('高清激励器（空气感）'), range('fx-exciter', 0, 100, 1, fx.exciter || 0, '%')) +
       row(T('立体声拓宽（耳机）'), range('fx-widen', 0, 100, 1, fx.widen || 0, '%')) +
       '</div>' +

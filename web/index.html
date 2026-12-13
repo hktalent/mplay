@@ -20,7 +20,7 @@
 <title>mplay 随身影音 · 本地曲库与在线搜歌播放器</title>
 <link rel="icon" href="/static/icon.png" type="image/png" sizes="64x64">
 <link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
-<link rel="stylesheet" href="/style.min.css?v=20261213p">
+<link rel="stylesheet" href="/style.min.css?v=20261213q">
 <meta property="og:locale" content="zh_CN">
 <meta property="og:locale:alternate" content="en_US">
 <meta property="og:type" content="website">
@@ -65,8 +65,8 @@
   ]
 }
 </script>
-<link rel="preload" href="/app.bundle.js?v=20261213p" as="script">
-<script defer src="/app.bundle.js?v=20261213p" nonce="__CSP_NONCE__"></script>
+<link rel="preload" href="/app.bundle.js?v=20261213q" as="script">
+<script defer src="/app.bundle.js?v=20261213q" nonce="__CSP_NONCE__"></script>
 <script nonce="__CSP_NONCE__">
 /* 最早执行的错误收集（v3.4.11）。
    故意写成 ES5 且不依赖任何外部文件：bundle 挂了、语法不兼容、加载失败时，
@@ -456,8 +456,8 @@
               <button class="vol-mute" id="btn-mute" type="button" aria-label="静音" title="静音 / 取消静音（M）">
                 <svg viewBox="0 0 24 24" id="ico-vol"><path d="M4 9h4l5-4v14l-5-4H4z"/><path d="M17 8a6 6 0 0 1 0 8"/></svg>
               </button>
-              <input type="range" id="volume" min="0" max="500" value="80" aria-label="音量" title="音量">
-              <span class="vol-num" id="vol-num">80%</span>
+              <input type="range" id="volume" min="0" max="500" value="100" aria-label="音量" title="音量">
+              <span class="vol-num" id="vol-num">100%</span>
             </div>
           </div>
           <div class="btns">
@@ -833,15 +833,15 @@
       <section class="card" id="card-fx">
         <header class="card-head">
           <h2>音质增强</h2>
-          <span class="tag">升采样 · -10 LUFS · 多段压缩</span>
+          <span class="tag">原声直通 · 按需音效</span>
         </header>
-        <p class="card-desc">这条链路只作用于本机曲库流：升采样 → EQ → 多段压缩 → 激励器 → 噪声门 → 立体声拓宽 → 响度归一化 → 限制器。改完立即生效。</p>
+        <p class="card-desc">默认不经过音效链，保留原始动态与音色；按需启用 EQ、压缩、激励器、噪声门、声场拓宽或响度归一化时才接入。改完立即生效。</p>
         <div class="switch-row">
-          <div><b>超采样 / 升采样（推荐默认开）</b><p class="tiny">48kHz 音频上下文 + 4× 过采样激励器。不能变出原本没有的信息，但能让后续滤波、限幅少混叠。</p></div>
+          <div><b>激励器 4× 超采样</b><p class="tiny">仅在开启激励器时减少谐波混叠；音频上下文始终跟随输出设备采样率。</p></div>
           <label class="switch"><input type="checkbox" id="sw-upsample"><i></i></label>
         </div>
         <div class="switch-row">
-          <div><b>响度归一化（LUFS）</b><p class="tiny">近似 BS.1770 K 加权测响度，目标 -10 LUFS，最多修 ±12dB；比旧版更响亮，峰值由限制器兜底，切歌不再忽大忽小。</p></div>
+          <div><b>响度归一化（LUFS）</b><p class="tiny">近似 K 加权测响度，目标 -14 LUFS，最多提升 6dB、衰减 12dB；缓慢调整并保留音乐动态。</p></div>
           <label class="switch"><input type="checkbox" id="sw-loudness"><i></i></label>
         </div>
         <div class="switch-row">
@@ -854,11 +854,11 @@
         </div>
         <div class="field-row">
           <label for="in-exciter">高清激励器（空气感）</label>
-          <input id="in-exciter" type="range" min="0" max="100" step="1" value="52">
+          <input id="in-exciter" type="range" min="0" max="100" step="1" value="0">
         </div>
         <div class="field-row">
           <label for="in-widen">立体声拓宽（耳机）</label>
-          <input id="in-widen" type="range" min="0" max="100" step="1" value="20">
+          <input id="in-widen" type="range" min="0" max="100" step="1" value="0">
         </div>
         <div class="row end"><button class="btn ghost" id="btn-open-fx" type="button">打开音效与频谱面板</button></div>
       </section>
@@ -1057,7 +1057,7 @@
   <div class="mini-viz" id="mini-viz" aria-hidden="true"></div>
   <div class="mini-vol">
     <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9h4l5-4v14l-5-4H4z"/><path d="M17 8a6 6 0 0 1 0 8"/></svg>
-    <input type="range" id="mini-volume" min="0" max="500" value="80" aria-label="音量" title="音量">
+    <input type="range" id="mini-volume" min="0" max="500" value="100" aria-label="音量" title="音量">
   </div>
   <button class="ico mini-rp" id="mini-repeat" type="button" aria-label="循环模式" title="循环模式（R）">
     <svg viewBox="0 0 24 24" class="rp-ico"><path d="M17 3l3 3-3 3"/><path d="M20 6H8a4 4 0 0 0-4 4v1"/><path d="M7 21l-3-3 3-3"/><path d="M4 18h12a4 4 0 0 0 4-4v-1"/></svg>

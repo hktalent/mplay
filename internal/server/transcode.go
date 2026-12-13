@@ -11,7 +11,7 @@ package server
 //
 // 参数：
 //   format = mp3 | aac | opus（默认 mp3）
-//   br     = 目标码率 kbps（默认 192，范围 32–320）
+//   br     = 目标码率 kbps（默认 320，范围 32–320）
 //   ss     = 起始秒（客户端拖动进度条时从中间开始转，不必从 0 转起）
 //
 // v3.4.2 加了「落盘缓存」：
@@ -299,7 +299,7 @@ func (s *Server) transcodeCacheStats() (files int, bytes int64) {
 
 // handleTranscode 是本机网页/App 用的入口：
 //
-//	GET /api/transcode/{id}?format=mp3&br=192&ss=0
+//	GET /api/transcode/{id}?format=mp3&br=320&ss=0
 func (s *Server) handleTranscode(w http.ResponseWriter, r *http.Request) {
 	e, ok := s.o.Lib.Get(r.PathValue("id"))
 	if !ok || !s.visibleFor(s.userID(r), e) {
@@ -309,7 +309,7 @@ func (s *Server) handleTranscode(w http.ResponseWriter, r *http.Request) {
 	format := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("format")))
 	br := atoiSafe(r.URL.Query().Get("br"), 0, 1000)
 	if br <= 0 {
-		br = 192
+		br = 320
 	}
 	if format == "" {
 		format = "mp3"

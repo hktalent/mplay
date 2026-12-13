@@ -999,7 +999,7 @@ func (s *Server) subStream(w http.ResponseWriter, r *http.Request, auth subAuthI
 		}
 		br := maxRate
 		if br <= 0 {
-			br = 192
+			br = 320
 		}
 		s.serveTranscode(w, r, e, format, br)
 		return
