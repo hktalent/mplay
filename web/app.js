@@ -412,6 +412,43 @@
     toastTimer = setTimeout(function () { el.hidden = true; }, isErr ? 5200 : 2400);
   }
 
+  /* 全局兜底（v3.4.10）：
+     Safari 对未处理的 Promise rejection 会直接抛「脚本错误」页内提示，老版本
+     Safari（16.x）尤其严格。以前出了这种错只能开控制台才看得到，用户只感觉
+     「点了没反应」。这里统一留一条 window.MP_LAST_ERROR，并在页面上最多提示
+     一次（同样的消息不重复刷），让问题能自己说出原因。 */
+  (function installErrorTrap() {
+    if (window.__mpErrorTrap) return;
+    window.__mpErrorTrap = true;
+    const seen = {};
+    let shown = 0;
+    function report(kind, msg, where) {
+      const text = String(msg == null ? 'unknown' : msg).slice(0, 300);
+      window.MP_LAST_ERROR = { kind: kind, msg: text, where: where || '', at: Date.now() };
+      try { console.error('[mplay] ' + kind + ': ' + text + (where ? ' @ ' + where : '')); } catch (e) {}
+      const key = kind + '|' + text;
+      if (seen[key] || shown >= 3) return;
+      seen[key] = 1;
+      shown++;
+      // 初始化还没跑完时 #toast 可能还不存在，稍等一会再提示
+      setTimeout(function () {
+        try {
+          if ($('toast')) toast(T('脚本出错：') + text, true);
+        } catch (e) { /* 提示失败不影响主流程 */ }
+      }, 800);
+    }
+    window.addEventListener('unhandledrejection', function (ev) {
+      const r = ev && ev.reason;
+      const where = r && r.stack ? String(r.stack).split('\n')[1].trim() : '';
+      report('promise', (r && (r.message || r)) || 'unknown', where);
+    });
+    window.addEventListener('error', function (ev) {
+      // 资源加载失败（<img>/<script>）走各自逻辑，这里只管脚本异常
+      if (ev && ev.target && ev.target !== window && ev.target.tagName) return;
+      report('error', ev && ev.message, ev && ev.filename ? ev.filename + ':' + ev.lineno : '');
+    }, true);
+  })();
+
   // 带一个按钮的提示：用于「检测到打不开的歌，要不要现在清掉」这种要当场决定的事。
   function toastAction(msg, actionLabel, onAction, ms) {
     const el = $('toast');
@@ -2338,6 +2375,17 @@
     player.setSpace(S.space);
     if ($('in-space')) $('in-space').value = S.space;
   }
+  /* iframe 型插件自己吃指针事件，双击到不了父文档；盖一层透明命中区把双击接回来。
+     只在真有 iframe 时出现，canvas / video 插件不受影响。
+     放在顶层：setVizStyle 和 connectEvents 都要用，塞进 connectEvents 会让前面的调用
+     拿到 ReferenceError（Safari 上表现为 Unhandled Promise Rejection，初始化直接断掉）。 */
+  function syncVizHit() {
+    const viz = $('viz'), hit = $('viz-hit');
+    if (!viz || !hit) return;
+    const on = !!viz.querySelector('iframe');
+    hit.hidden = !on;
+  }
+
   function setVizStyle(style) {
     const wanted = (VIZ && VIZ.has(style)) ? style : (VIZ ? VIZ.defaultId : 'neon');
     const seq = ++vizSeq;
@@ -2356,6 +2404,10 @@
       syncVizHit();
       renderVizParams();
       return actual;
+    }).catch(function () {
+      // 界面收尾（命中区/参数面板）出错不能把整条频谱初始化链带崩：
+      // Safari 上未处理的 rejection 会直接冒到控制台，表现为「脚本错误」。
+      return null;
     });
   }
   // 每个频谱插件可以声明自己的参数（MPViz.params），这里按 schema 生成控件。
@@ -5409,13 +5461,7 @@
     };
 
     /* iframe 型插件自己吃指针事件，双击到不了父文档；盖一层透明命中区把双击接回来。
-       只在真有 iframe 时出现，canvas / video 插件不受影响。 */
-    function syncVizHit() {
-      const viz = $('viz'), hit = $('viz-hit');
-      if (!viz || !hit) return;
-      const on = !!viz.querySelector('iframe');
-      hit.hidden = !on;
-    }
+       同步函数 syncVizHit 在顶层（setVizStyle 也要调），这里只负责监视 DOM 变化。 */
     (function watchVizFrames() {
       const viz = $('viz');
       if (!viz || typeof MutationObserver !== 'function') return;

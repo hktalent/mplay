@@ -38,6 +38,7 @@
     ["没找到歌词", "Lyrics not found"],
     ["正在重新识别歌词", "Re-identifying lyrics"],
     ["加载更多", "Load more"],
+    ["脚本出错：", "Script error: "],
     [" 首", " left"],
     ["退出", "Exit"],
     ["退出全屏频谱", "Exit fullscreen visualizer"],

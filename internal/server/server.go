@@ -443,7 +443,9 @@ func (s *Server) securityHeaders(next http.Handler) http.Handler {
 		}
 		h.Set("Content-Security-Policy", strings.Join([]string{
 			"default-src 'self'",
-			"img-src 'self' data: blob: https:",
+			// 封面来自各音源（酷狗/网易云等），有的只给 http 地址；本机 http 访问时
+			// 应当正常显示，而不是一路 CSP 红字。https 页面里浏览器仍会按混合内容拦。
+			"img-src 'self' data: blob: https: http:",
 			"media-src 'self' blob: https:",
 			"connect-src 'self' https:",
 			"style-src 'self' 'unsafe-inline'",

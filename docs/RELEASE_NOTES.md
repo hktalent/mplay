@@ -1,3 +1,11 @@
+## v3.4.10 · 老 Safari（16.x）无法播放 / 脚本错误
+
+- 根因：`syncVizHit()` 定义在 `connectEvents()` 内部，`setVizStyle()` 却在另一个作用域调用它 → 每次切频谱样式都抛 `ReferenceError`。Chromium 只把它记成一条未处理的 Promise rejection，Safari 16.x 会直接当脚本错误报出来，并连带打断这次初始化链（表现为点歌没反应、播放不动）。
+- `syncVizHit()` 提到顶层，`setVizStyle()` 的收尾链补 `catch`，单个界面动作出错不再拖垮整条初始化。
+- 新增全局错误兜底：未处理的 rejection / 脚本异常会记到 `window.MP_LAST_ERROR`，并在页面上最多提示一次「脚本出错：…」，不用再开控制台才知道原因。
+- CSP `img-src` 放行 `http:`：酷狗等音源只给 http 封面，本机 http 访问时不再一路 CSP 红字（https 页面仍按混合内容规则拦）。
+- 版本 3.4.10，前端 `?v=20261213a`，SW `mplay-shell-v62`；用 WebKit 16.4（≈Safari 16.6）实测：库/列表/收藏/搜索/发现/设置、切 6 种频谱、播放与切歌，零 pageerror。
+
 ## v3.4.9 · 收藏里的在线歌刷新/换设备后照样能播
 
 - 以前只有曲库歌和酷我歌在收藏响应里带播放地址，网易云 / 酷狗 / 歌曲宝 / 自定义音源的收藏只回 id，刷新一次或换台机器登录就变成「有歌、没地址」，点了没声音
