@@ -3938,3 +3938,17 @@ body.viz-focus #viz-focus .vf-hint { pointer-events: none; }
   box-shadow: 0 6px 20px rgba(0, 0, 0, .45);
 }
 #vf-vol-hud.is-on { opacity: 1; transform: none; }
+/* 照片幻灯：舞台整块交给插件画布，封面缩略图让位 */
+.stage.viz-photos-on .art-glow { display: none; }
+.stage.viz-photos-on .art .viz.art-viz {
+  opacity: 1; mix-blend-mode: normal; background: #05070c; z-index: 1;
+}
+.stage.viz-photos-on .art::after { pointer-events: none; background: none; }
+.stage.viz-photos-on .art-inner { opacity: 0; }
+.stage.viz-photos-on .art-caption { opacity: 0; pointer-events: none; }
+.stage.viz-photos-on .stage-badges { opacity: .35; transition: opacity .2s ease; }
+.stage.viz-photos-on:hover .stage-badges { opacity: 1; }
+.stage.viz-photos-on .art-caption button,
+.stage.viz-photos-on .art-caption a { pointer-events: auto; }
+/* 照片幻灯全屏：只留画面和底部频谱，歌词/提示让位（提示仍保留退出与音量说明） */
+body.vf-photos #viz-focus .vf-center { display: none !important; }

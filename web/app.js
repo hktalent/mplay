@@ -5211,10 +5211,12 @@
         return;
       }
       VF.on = true; VF.cue = null;
-      // 时钟频谱当钟用：全屏里不叠歌词，只留读数
+      // 时钟/照片这类自己占满整屏的插件：全屏里不叠歌词，留给画面
       try {
         const st = $('stage');
-        if (st && st.classList && st.classList.contains('viz-flipclock-on')) document.body.classList.add('vf-clock');
+        const cls = (st && st.classList) || null;
+        if (cls && cls.contains('viz-flipclock-on')) document.body.classList.add('vf-clock');
+        if (cls && cls.contains('viz-photos-on')) document.body.classList.add('vf-photos');
       } catch (e) { /* 忽略 */ }
       // 双击那一下就是唯一可靠的手势：全屏请求放最前面，中间一件事都别先干
       // （18:48 那个「真全屏」版本就是这么发的，后面加的 pushState / 搬家都排在它后面）。
@@ -5251,6 +5253,7 @@
       clearTimeout(VF.hintTimer);
       document.body.classList.remove('viz-focus');
       document.body.classList.remove('vf-clock');
+      document.body.classList.remove('vf-photos');
       vfRestoreLayer();
       if (vfLayer()) vfLayer().hidden = true;
       vfRetryStop();

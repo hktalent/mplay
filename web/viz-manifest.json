@@ -16,6 +16,22 @@
     "chunk": "flipclock"
   },
   {
+    "id": "photos",
+    "label": "照片幻灯 · 本地相册",
+    "labelEn": "Photo Slideshow · Local Album",
+    "group": "相册",
+    "groupEn": "Album",
+    "groupOrder": 6,
+    "order": 10,
+    "stageClass": "viz-photos-on",
+    "description": "读取本机照片目录，全屏幻灯片：Ken Burns 慢推 + 六种随机转场，底部频谱随歌律动",
+    "author": "",
+    "version": "",
+    "icon": "/viz/icons/photos.webp",
+    "source": "plugin",
+    "chunk": "photos"
+  },
+  {
     "id": "cosmos",
     "label": "宇宙星海 · 太阳系到拉尼亚凯亚",
     "labelEn": "Cosmic Ocean · Solar System to Laniakea",

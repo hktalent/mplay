@@ -308,6 +308,11 @@ func New(o Options) *Server {
 	s.mux.HandleFunc("GET /api/viz/video", s.handleVizVideo)
 	s.mux.HandleFunc("POST /api/viz/preview", s.handleVizPreviewSave)
 	s.mux.HandleFunc("POST /api/pick/folder", s.handlePickFolder)
+	// 照片幻灯片频谱（v3.4.21）：本机目录配置 + 图片列表 + 图片回读
+	s.mux.HandleFunc("GET /api/photos/config", s.handlePhotosConfig)
+	s.mux.HandleFunc("POST /api/photos/config", s.handlePhotosConfig)
+	s.mux.HandleFunc("GET /api/photos/list", s.handlePhotosList)
+	s.mux.HandleFunc("GET /api/photos/file", s.handlePhotosFile)
 	s.mux.HandleFunc("POST /api/open", s.handleOpen)
 	s.mux.HandleFunc("GET /api/peer/snapshot", s.handlePeerSnapshot)
 	s.mux.HandleFunc("POST /api/peer/chat", s.handlePeerChat)

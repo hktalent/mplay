@@ -1,3 +1,16 @@
+## v3.4.21 · 新频谱：照片幻灯（本地相册）
+
+- 频谱下拉框新增「相册」分组：**照片幻灯 · 本地相册**。读取本机照片目录，全屏播放相册，当数码相框用。
+- 服务端新增四个接口（`internal/server/photos.go`）：`GET/POST /api/photos/config` 读写目录（存缓存目录 `photos.json`）、`GET /api/photos/list` 列图（递归 3 层、最多 1500 张、按修改时间倒序）、`GET /api/photos/file?p=` 回读图片。白名单 jpg/jpeg/png/webp/gif/bmp/avif，单张 ≤64MB；回读时 `filepath.Rel` 校验，`../` 穿越与符号链接一律 404（实测 `p=../../etc/passwd` → 404）。
+- 选目录：桌面版点「选择文件夹」直接调系统对话框（复用 `/api/pick/folder`）；没有图形界面或远程访问时，粘贴绝对路径保存即可。
+- 画法：单 canvas 2D，照片按 cover 布局铺满，逐张 Ken Burns 慢推（4%–9% 缩放 + 轻微平移，方向随机），每张停 8 秒。
+- 六种转场随机轮换：淡入、横推、缩放推进、14 条百叶窗、圆形遮罩扩散、故障切片位移（含色彩分离残影）。
+- 叠加层：中央径向暗角 + 底部渐变保证读字，底部 48 段频谱随音乐律动（取不到真实频谱时换成缓慢装饰波），底鼓时顶部一道冷光呼吸；右下角淡显示文件名。
+- 暂停时停 rAF，改 180ms 定时器继续翻片——当相框挂着不会卡住，也不至于持续满帧耗电。
+- 全屏：沿用双击进全屏；照片模式全屏时加 `vf-photos`，歌词层让位，只留画面与退出/音量提示。
+- 实测：Chrome 1600×1000 与 WebKit 1280×800 正常翻片（8 秒后文件名变化）、真全屏 `fullscreenElement=stage`；模拟 iOS 12（删 PointerEvent/ResizeObserver/structuredClone + iPad UA 1024×768）触摸双击进全屏、768px 铺满，均零 pageerror。
+- 版本 3.4.21，前端 `?v=20261214b`，SW `mplay-shell-v77`。
+
 ## v3.4.20 · 全屏频谱：上下键 / 滚轮调音量
 
 - 频谱全屏（真全屏或 CSS 兜底全屏）时，`↑ / ↓` 与滚轮、触控板上下滑动都能调音量，步进 10%（触控板小 delta 走 5%）。监听挂在 `document` 捕获阶段，插件自己 `stopPropagation` 也拦不住；只有全屏态才 `preventDefault`，非全屏滚轮照常滚页面。
