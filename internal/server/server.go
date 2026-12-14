@@ -530,6 +530,12 @@ func (s *Server) auth(next http.Handler) http.Handler {
 				next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), ctxKeyLocal, local)))
 				return
 			}
+			// 本地私人数据（照片目录 / 本地视频）的写操作：本机或同一局域网直连即可，
+			// 不必再要访问令牌——但必须没有代理头，公网反代过来的依旧被 handler 挡死。
+			if lanPrivatePath(p) && netguard.IsLANRequest(r) {
+				next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), ctxKeyLocal, local)))
+				return
+			}
 			// 已登录的账号可以写自己的数据（v3.4.0）：收藏、列表、标签、目录。
 			// 但配置、扫描、更新、用户管理等运维接口只有管理员能碰。
 			if me := s.userFrom(r); me != nil {
@@ -566,6 +572,19 @@ func (s *Server) auth(next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), ctxKeyLocal, local)))
 	})
+}
+
+// lanPrivatePath 是「本机 / 局域网私有数据」接口：照片相册、本地视频目录。
+// 这类接口的读写都只认局域网直连，绝不能经公网反代暴露（见 requireLAN）。
+func lanPrivatePath(p string) bool {
+	if strings.HasPrefix(p, "/api/photos/") {
+		return true
+	}
+	switch p {
+	case "/api/viz/videos", "/api/viz/video":
+		return true
+	}
+	return false
 }
 
 // adminOnlyPath 是登录用户也必须再验管理员身份的运维/破坏性接口。

@@ -114,6 +114,31 @@ func IsLocalRequest(r *http.Request) bool {
 	return true
 }
 
+// IsLANRequest 判断请求是否来自「本机或同一局域网」的直连，且没有经过反向代理。
+//
+// 它比 IsLocalRequest 宽松一档：允许 192.168.x / 10.x / 172.16.x / Tailscale 100.64.x
+// 这类私网来源（平板、电视、另一台电脑），但仍然要求：
+//   - 没有任何代理头：m.51pwn.com 这类公网反代一定会带 CF-Connecting-IP / X-Forwarded-For，
+//     一旦出现就说明请求是从外面转进来的，不是局域网直连；
+//   - 对端 IP 是回环或私网。
+//
+// 用来守「本地照片 / 本地视频」这类私人文件：局域网里怎么看都行，公网一律不可见。
+func IsLANRequest(r *http.Request) bool {
+	if r == nil {
+		return false
+	}
+	for _, h := range proxyHeaders {
+		if strings.TrimSpace(r.Header.Get(h)) != "" {
+			return false
+		}
+	}
+	ip := requestIP(r)
+	if ip == nil {
+		return false
+	}
+	return ip.IsLoopback() || IsPrivateIP(ip)
+}
+
 // SameOrigin 判断「带 Origin/Referer 的写请求」是否来自本站。
 // 没有 Origin 的请求（curl / 桌面外壳 / 同源表单）放行；
 // 有 Origin 但不是本 Host 的，一律拒绝——防第三方网页借浏览器打本机接口。

@@ -130,6 +130,10 @@ var (
 )
 
 func (s *Server) handleVizVideos(w http.ResponseWriter, r *http.Request) {
+	// 视频目录是本机私人内容：只给本机/局域网直连，公网反代（m.51pwn.com）一律拒绝。
+	if !s.requireLAN(w, r, "本地视频") {
+		return
+	}
 	dir := s.vizVideoDir()
 	list, loading, err := vizListSnapshot(dir)
 	resp := map[string]any{
@@ -210,6 +214,9 @@ const vizScanStuck = 25 * time.Second
 
 // handleVizVideo 按 ?n=<相对路径> 流出一个视频，支持 Range（拖动进度条）。
 func (s *Server) handleVizVideo(w http.ResponseWriter, r *http.Request) {
+	if !s.requireLAN(w, r, "本地视频") {
+		return
+	}
 	dir := s.vizVideoDir()
 	if dir == "" {
 		http.NotFound(w, r)

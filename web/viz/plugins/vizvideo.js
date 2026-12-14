@@ -137,7 +137,14 @@
     if (this.dead) return;
     const n = retry || 0;
     fetch('/api/viz/videos', { cache: 'no-store' })
-      .then((r) => r.json())
+      .then((r) => {
+        if (r.status === 403) {
+          const e = new Error('lan-only');
+          e.lanOnly = true;
+          throw e;
+        }
+        return r.json();
+      })
       .then((d) => {
         if (this.dead) return;
         const list = (d && d.videos) || [];
@@ -154,7 +161,9 @@
         this.hintText('');
         this.playFrom(true);
       })
-      .catch(() => this.hintText('读取视频清单失败：检查服务是否在运行；也可以直接选本地文件夹', true));
+      .catch((e) => this.hintText(e && e.lanOnly
+        ? '本地视频只在本机或同一局域网里可见（公网域名访问时不提供）'
+        : '读取视频清单失败：检查服务是否在运行；也可以直接选本地文件夹', true));
   };
 
   // 浏览器里直接选文件夹：blob 播放，完全不依赖服务端配置。

@@ -10,7 +10,10 @@
 //   - 目录只有一个，由用户显式设置并存到缓存目录 photos.json；
 //   - 回读时把相对路径 Clean 后拼到根目录，再用 filepath.Rel 校验没有 .. 逃逸；
 //   - 只回读白名单扩展名、且必须是普通文件，单文件超 64MB 拒绝；
-//   - 不跟随目录里的符号链接（避免被链到 /etc 之类）。
+//   - 不跟随目录里的符号链接（避免被链到 /etc 之类）；
+//   - 四个接口一律只认「本机 / 同一局域网直连」：经 m.51pwn.com 这类公网反代
+//     （带 CF-Connecting-IP / X-Forwarded-For 等代理头）过来的请求直接 403，
+//     公网访客既看不到目录名，也拿不到任何一张图。
 package server
 
 import (
@@ -22,6 +25,7 @@ import (
 	"strings"
 
 	"github.com/hktalent/mplay/internal/config"
+	"github.com/hktalent/mplay/internal/netguard"
 )
 
 var photoExts = map[string]bool{
@@ -70,6 +74,9 @@ func savePhotoConfig(c photoConfig) error {
 
 // handlePhotosConfig：GET 读、POST 设。
 func (s *Server) handlePhotosConfig(w http.ResponseWriter, r *http.Request) {
+	if !s.requireLAN(w, r, "照片目录") {
+		return
+	}
 	if r.Method == http.MethodPost {
 		var body struct {
 			Dir string `json:"dir"`
@@ -158,6 +165,9 @@ func walkPhotos(root string, fn func(string) bool) error {
 
 // handlePhotosList 列出图片，按修改时间倒序（新照片优先）。
 func (s *Server) handlePhotosList(w http.ResponseWriter, r *http.Request) {
+	if !s.requireLAN(w, r, "照片目录") {
+		return
+	}
 	c := loadPhotoConfig()
 	if c.Dir == "" {
 		writeJSON(w, http.StatusOK, map[string]any{"dir": "", "items": []any{}, "count": 0, "configured": false})
@@ -203,6 +213,9 @@ func (s *Server) handlePhotosList(w http.ResponseWriter, r *http.Request) {
 
 // handlePhotosFile 回读一张图片。
 func (s *Server) handlePhotosFile(w http.ResponseWriter, r *http.Request) {
+	if !s.requireLAN(w, r, "照片") {
+		return
+	}
 	c := loadPhotoConfig()
 	if c.Dir == "" {
 		http.NotFound(w, r)
@@ -257,4 +270,20 @@ func escapeQuery(s string) string {
 		}
 	}
 	return b.String()
+}
+
+// requireLAN 是本地私人文件的统一门禁：只放行本机或同一局域网的直连，
+// 任何经过反向代理的请求（公网 m.51pwn.com、Cloudflare 隧道、nginx 转发）一律 403。
+//
+// 判据用 netguard.IsLANRequest：代理头 + 对端 IP 双重确认，
+// 单看 RemoteAddr 在反代后面永远是 127.0.0.1，等于没判。
+func (s *Server) requireLAN(w http.ResponseWriter, r *http.Request, what string) bool {
+	if netguard.IsLANRequest(r) {
+		return true
+	}
+	writeJSON(w, http.StatusForbidden, map[string]any{
+		"error":            what + "只在本机或同一局域网内可见",
+		"localNetworkOnly": true,
+	})
+	return false
 }

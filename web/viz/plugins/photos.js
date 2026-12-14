@@ -133,9 +133,21 @@
       /* ── 数据 ───────────────────────────────────────────── */
       function fetchJSON(url, opt) {
         return fetch(url, opt).then(function (r) {
-          if (!r.ok) throw new Error('HTTP ' + r.status);
+          if (!r.ok) {
+            var e = new Error('HTTP ' + r.status);
+            e.status = r.status;
+            throw e;
+          }
           return r.json();
         });
+      }
+
+      // 公网域名（m.51pwn.com 这类反代）访问时，服务端会拒绝本地相册；
+      // 这里给一句人话，而不是 "HTTP 403"。
+      var MSG_LAN = '本地相册只在本机或同一局域网里可见。通过公网域名（如 m.51pwn.com）打开时，照片不会显示，也不会外发。';
+      function errText(e) {
+        if (e && e.status === 403) return MSG_LAN;
+        return (e && e.message) || '读取失败';
       }
 
       function showUI(html, bind) {
@@ -168,7 +180,7 @@
                 msg.textContent = (r && r.error) || '这台机器打不开选择框，请粘贴路径';
               }).catch(function (e) {
                 msg.className = 'pv-msg err';
-                msg.textContent = '打不开选择框：' + e.message;
+                msg.textContent = '打不开选择框：' + errText(e);
               });
             });
             root.querySelector('[data-act="save"]').addEventListener('click', function () {
@@ -191,7 +203,7 @@
           throw new Error((r && r.error) || '设置失败');
         }).catch(function (e) {
           var msg = ui.querySelector('[data-act="msg"]');
-          if (msg) { msg.className = 'pv-msg err'; msg.textContent = e.message; }
+          if (msg) { msg.className = 'pv-msg err'; msg.textContent = errText(e); }
         });
       }
 
@@ -204,7 +216,7 @@
           reload();
         }).catch(function (e) {
           if (token !== loadToken) return;
-          uiNoDir('读取配置失败：' + e.message);
+          uiNoDir('读取配置失败：' + errText(e));
         });
       }
 
@@ -226,7 +238,7 @@
           loadCurrent(true);
         }).catch(function (e) {
           if (token !== loadToken) return;
-          uiNoDir('列目录失败：' + e.message);
+          uiNoDir('列目录失败：' + errText(e));
         });
       }
 
