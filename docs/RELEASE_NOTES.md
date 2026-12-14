@@ -1,3 +1,11 @@
+## v3.4.22 · 修「照片幻灯」选目录卡片点不动
+
+- 病因：通用舞台样式 `.art .viz.art-viz` 是 `pointer-events:none`（频谱只是画布，不需要点），照片插件没把它恢复，卡片上的按钮/输入框全部落在透明层里，看着有、点不到；同时舞台双击监听在捕获阶段，连点两下按钮会直接跳全屏。
+- 修法三条：`.stage.viz-photos-on .art .viz.art-viz` 补 `pointer-events:auto`；`#photos-ui` 容器保持 `pointer-events:none`、只让 `.pv-card` 收事件（空画面双击仍能进全屏）；舞台双击处理遇到 `[data-vf-ui]` 直接放行，插件内的按钮不再触发全屏手势。
+- 顺带把 `#photos-ui` 与 canvas 的 `inset:0` 拆成 `top/left/right/bottom`，老 Safari（iOS 12）不认识 `inset`。
+- 验证：桌面 Chrome 1600×1000 点「选择文件夹…」（接口走 mock）→ 保存目录、卡片消失、照片开始播放；双击卡片不进全屏。模拟 iOS 12 触屏同样点得动、零 pageerror。
+- 版本 3.4.22，前端 `?v=20261214c`，SW `mplay-shell-v78`。
+
 ## v3.4.21 · 新频谱：照片幻灯（本地相册）
 
 - 频谱下拉框新增「相册」分组：**照片幻灯 · 本地相册**。读取本机照片目录，全屏播放相册，当数码相框用。

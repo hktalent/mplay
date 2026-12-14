@@ -3942,6 +3942,8 @@ body.viz-focus #viz-focus .vf-hint { pointer-events: none; }
 .stage.viz-photos-on .art-glow { display: none; }
 .stage.viz-photos-on .art .viz.art-viz {
   opacity: 1; mix-blend-mode: normal; background: #05070c; z-index: 1;
+  /* 插件自带「选目录」卡片，必须能收到指针事件（通用 .art-viz 是 pointer-events:none） */
+  pointer-events: auto;
 }
 .stage.viz-photos-on .art::after { pointer-events: none; background: none; }
 .stage.viz-photos-on .art-inner { opacity: 0; }

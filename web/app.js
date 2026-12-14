@@ -5339,6 +5339,8 @@
       stageEl.addEventListener('dblclick', function (ev) {
         if (ev.altKey) return; // Alt+双击仍然循环切换样式
         if (VF.touchAt && Date.now() - VF.touchAt < 700) return; // 触摸双击已经处理过，别再来一次
+        // 插件自己的按钮/输入框（如「选目录」卡片）不参与全屏手势，否则连点两下按钮就跳进全屏
+        if (ev.target && ev.target.closest && ev.target.closest('[data-vf-ui]')) return;
         const inViz = ev.target && ev.target.closest && ev.target.closest('#viz, .art, #viz-focus');
         if (!inViz && !VF.on) return;
         ev.preventDefault();

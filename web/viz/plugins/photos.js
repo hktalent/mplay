@@ -17,9 +17,9 @@
 
   var CSS_ID = 'mpviz-photos-css';
   var CSS_TEXT = [
-    '.viz-photos-on #photos-ui{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;z-index:5;}',
+    '.viz-photos-on #photos-ui{position:absolute;top:0;left:0;right:0;bottom:0;display:flex;align-items:center;justify-content:center;z-index:5;pointer-events:none;}',
     '.viz-photos-on #photos-ui[hidden]{display:none;}',
-    '.pv-card{width:min(560px,86%);padding:22px 24px;border-radius:16px;background:rgba(8,12,20,.74);border:1px solid rgba(255,255,255,.12);box-shadow:0 18px 48px rgba(0,0,0,.5);color:#e9eefc;font:15px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC",sans-serif;backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);text-align:left;}',
+    '.pv-card{pointer-events:auto;width:min(560px,86%);padding:22px 24px;border-radius:16px;background:rgba(8,12,20,.74);border:1px solid rgba(255,255,255,.12);box-shadow:0 18px 48px rgba(0,0,0,.5);color:#e9eefc;font:15px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC",sans-serif;backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);text-align:left;}',
     '.pv-card h3{margin:0 0 10px;font-size:18px;font-weight:600;letter-spacing:.02em;}',
     '.pv-card p{margin:0 0 14px;color:#a9b4cc;font-size:13.5px;}',
     '.pv-path{display:flex;gap:8px;margin:0 0 12px;}',
@@ -69,7 +69,7 @@
 
       var self = this;
       var cvs = document.createElement('canvas');
-      cvs.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;display:block;';
+      cvs.style.cssText = 'position:absolute;top:0;left:0;width:100%;height:100%;display:block;';
       el.appendChild(cvs);
       var g = cvs.getContext('2d');
 
@@ -148,7 +148,7 @@
 
       function uiNoDir(reason) {
         showUI(
-          '<div class="pv-card">' +
+          '<div class="pv-card" data-vf-ui="1">' +
           '<h3>照片幻灯：先选一个照片目录</h3>' +
           '<p>' + (reason || '服务端会读取这个目录里的 jpg / png / webp / gif / heic（最多 3 层，1500 张），只在本机回读，不上传。') + '</p>' +
           '<div class="pv-row"><button class="pv-btn primary" data-act="pick">选择文件夹…</button></div>' +
