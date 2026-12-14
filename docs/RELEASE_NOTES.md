@@ -1,3 +1,14 @@
+## v3.4.26 · 修老 Safari 全屏时钟「跑一会就消失」
+
+- 现象：Safari 16.6.1 上翻页时钟进真全屏后正常，**放一段时间**（几十秒到几分钟）秒位、年月日、星期、农历等图层一起没了。
+- 病因判断：v3.4.24 把这几层文字改成画在 canvas 上（因为 top layer 里 DOM 文字不重绘）。但 Safari 16 的 top layer 里，**canvas 的合成层跑久了会被系统回收或停止更新**；同时 `.mpfc` 里的数字卡也是 DOM，同样会被冻住。所以不是布局问题，是这一整层不再被系统合成。
+- 修法一：加 8 秒一次的「重画布心跳」`hardRefresh()`——重新分配 canvas 尺寸、重设 transform，并给 `.mpfc` 容器也交替换一次 `translateZ(0)` / `translateZ(0) scale(1.0001)`，强制 Safari 重建合成层，然后立刻 `tick(true)` + 重画文字。
+- 修法二：加 1 秒看门狗——若「上一次绘制超过 1.6 秒」（rAF 被全屏节流或停掉），自己 `tick(true) + redraw()`，时钟不会因为动画帧停摆而冻在某一秒。
+- 修法三：全屏时隐藏 DOM 文字的写法从 `visibility:hidden` 换成 `color:transparent !important`（含子元素）。老 Safari 对隐藏层偶尔给出 0 高的 `getBoundingClientRect`，那样 `paintText` 会直接 return，canvas 文字就永远不画了。
+- 修法四：`paintText` 加备用布局——量不到 DOM 高度时按 `--u` 估算字号与纵向位置照样画；`paintBg` 不再复用缓存过的 gradient（canvas 尺寸重置后老 Safari 会画不出），并 try/catch 兜住；`setVisible(true)` 时补一次 `hardRefresh()`。
+- 实测（WebKit 1280×800 真全屏，45 秒、跨 5 次心跳）：秒位持续翻页，`2026年12月14日 星期一` 与 `农历 冬月初六 · 距离 平安夜 还有 10 天` 全程可见，`pageerror` 0；非全屏形态不变。
+- 版本 3.4.26，前端 `?v=20261214g`，SW `mplay-shell-v82`。
+
 ## v3.4.25 · 修全屏频谱：自动切歌后画面停住 / 变黑
 
 - 病因（确定的那一条）：频谱的绘制循环 `step()` 开头是 `if (!playing || mode !== 'real') return;`。一旦走「装饰模式」——跨域音源、`AudioContext` 建不起来、或者隐藏音轨连续 5 秒取不到数据被 `toFake()`——rAF 链就断在那里，之后再没有任何人调用插件的 `draw()`；而 `start()` 的装饰分支**自己也不启动 loop**。自动切歌正好会走这条路径：`ended → next → load → reset`（取消 rAF）→ 新歌 `playstate(true) → start()`，一旦新歌进装饰分支，画面就冻在 `reset` 清空后的那一帧，看起来就是「频谱坏了 / 没显示」。

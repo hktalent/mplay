@@ -206,9 +206,13 @@
     /* 真全屏（top layer）里老 Safari 对 inset 解析不稳，四边显式给一遍，避免容器只剩 0 高把日期/农历挤没 */
     '#stage:fullscreen .mpfc,#stage:-webkit-full-screen .mpfc{top:0;left:0;right:0;bottom:0;width:100%;height:100%}',
     /* 全屏里日期/农历改由 canvas 直接绘制：Safari 进全屏(top layer)后这些静态文字层经常
-       不重绘（换一层、加动画都救不回来），画进每帧重绘的 canvas 才稳定可见 */
+       不重绘（换一层、加动画都救不回来），画进每帧重绘的 canvas 才稳定可见。
+       用 color:transparent 而不是 visibility:hidden —— 前者保持正常布局，
+       老 Safari 对隐藏层的 getBoundingClientRect 有时会给 0，canvas 就再也算不出位置。 */
     '#stage:fullscreen .mpfc-date,#stage:-webkit-full-screen .mpfc-date,' +
-      '#stage:fullscreen .mpfc-sub,#stage:-webkit-full-screen .mpfc-sub{visibility:hidden}',
+      '#stage:fullscreen .mpfc-sub,#stage:-webkit-full-screen .mpfc-sub{color:transparent!important}',
+    '#stage:fullscreen .mpfc-date *, #stage:-webkit-full-screen .mpfc-date *,' +
+      '#stage:fullscreen .mpfc-sub *, #stage:-webkit-full-screen .mpfc-sub *{color:transparent!important}',
     '#stage:fullscreen .mpfc-inner,#stage:-webkit-full-screen .mpfc-inner{max-width:100%;max-height:100%}',
     '.mpfc-clock{display:flex;align-items:center;flex-wrap:nowrap;gap:calc(var(--u,40px) * .12)}',
     '.mpfc-unit{position:relative;width:var(--u,40px);height:calc(var(--u,40px) * 1.58);',
@@ -282,6 +286,8 @@
     root.setAttribute('style', '--mpfc-rgb:' + (RGB[this.color] || RGB.blue));
     this.canvas = document.createElement('canvas');
     this.canvas.className = 'mpfc-bg';
+    this.canvas.style.transform = 'translateZ(0)';
+    this.canvas.style.willChange = 'transform';
     root.appendChild(this.canvas);
 
     var inner = document.createElement('div');
@@ -323,6 +329,17 @@
     this.tick(true);
     var me = this;
     this.timer = setInterval(function () { me.tick(false); }, 300);
+    /* 8 秒一次「重画布心跳」：Safari 全屏 top layer 里的 canvas 合成层会被回收，
+       表现为跑一会之后秒、年月日、星期、农历一起消失。这里定期重建这一层。 */
+    this.heart = setInterval(function () { me.hardRefresh(); }, 8000);
+    /* 看门狗：全屏里 rAF 被停掉时，draw 不再跑，时钟就冻住。
+       每秒查一次「上一次绘制超过 1.6 秒」，超了就自己 tick + 重画。 */
+    this.watch = setInterval(function () {
+      if (me.el.hidden || !me.g) return;
+      if (Date.now() - (me._lastDrawAt || 0) < 1600) return;
+      me.tick(true);
+      me.redraw();
+    }, 1000);
 
     /* 平板当钟：尽量别让屏幕睡过去。第一次触摸时申请，失败就算了。 */
     this._wake = function () { me.keepAwake(); };
@@ -397,6 +414,7 @@
     this.w = w;
     this.h = h;
     var dpr = Math.min(2, global.devicePixelRatio || 1);
+    this.dpr = dpr;
     this.canvas.width = Math.round(w * dpr);
     this.canvas.height = Math.round(h * dpr);
     this.canvas.style.width = w + 'px';
@@ -423,36 +441,84 @@
     if (!g) return;
     var w = this.w, h = this.h;
     if (!w || !h) return;
-    if (!this._bgGrad || this._bgW !== w || this._bgH !== h) {
+    g.fillStyle = '#03050a';
+    g.fillRect(0, 0, w, h);
+    /* 每次现建渐变：canvas 尺寸被重置后，老 Safari 复用旧的 gradient 对象会画不出东西 */
+    try {
       var grd = g.createRadialGradient(w / 2, h * 0.42, 0, w / 2, h * 0.42, Math.max(w, h) * 0.78);
       grd.addColorStop(0, '#0d1526');
       grd.addColorStop(0.55, '#070b14');
       grd.addColorStop(1, '#03050a');
-      this._bgGrad = grd;
-      this._bgW = w; this._bgH = h;
+      g.fillStyle = grd;
+      g.fillRect(0, 0, w, h);
+    } catch (e) { /* 渐变失败就留纯色底，别把后面的绘制一起带走 */ }
+  };
+
+  /* 全屏「跑一会之后秒 / 年月日 / 星期 / 农历消失」的兜底：
+     Safari 16 的 top layer 里，canvas 的合成层跑久了会被系统回收或停止更新，
+     画布内容看着“静止并逐渐变黑”。周期性重新分配画布 + 换一次 transform，
+     强制 Safari 建一个新的合成层，同时把时间与文字重画一遍。 */
+  FlipClock.prototype.hardRefresh = function () {
+    if (!this.g || this.el.hidden) return;
+    var w = this.w, h = this.h;
+    if (!w || !h) { this.resize(); return; }
+    var dpr = this.dpr || 1;
+    try {
+      this.canvas.width = Math.round(w * dpr);
+      this.canvas.height = Math.round(h * dpr);
+      this.g.setTransform(dpr, 0, 0, dpr, 0, 0);
+      var alt = this._alt = !this._alt;
+      this.canvas.style.transform = alt ? 'translateZ(0) scale(1.0002)' : 'translateZ(0)';
+      /* 数字卡是普通 DOM，同样会被 top layer 冻住：整块容器也换一次合成层 */
+      if (this.root) this.root.style.transform = alt ? 'translateZ(0)' : 'translateZ(0) scale(1.0001)';
+    } catch (e) {
+      try { window.__mpMark && window.__mpMark('flipclock:hard-refresh-failed'); } catch (e2) {}
     }
-    g.fillStyle = '#03050a';
-    g.fillRect(0, 0, w, h);
-    g.fillStyle = this._bgGrad;
-    g.fillRect(0, 0, w, h);
+    this.tick(true);
+    if (this._isFull()) {
+      this.paintFull();
+    } else {
+      this.redraw();
+    }
+  };
+
+  /* 用最近一帧的数据重画一次（心跳与全屏切回都用它，不需要等下一帧动画） */
+  FlipClock.prototype.redraw = function () {
+    if (!this.g) return;
+    if (this._isFull()) { this.paintFull(); return; }
+    this.draw(this.levels || [], null, 0, null);
   };
 
   FlipClock.prototype.paintText = function () {
     var g = this.g, d = this.dateEl, sb = this.subEl;
     if (!g || !d || !sb || !this.canvas) return;
     var cv = this.canvas.getBoundingClientRect();
+    if (!cv.width || !cv.height) return;
     var dr = d.getBoundingClientRect(), sr = sb.getBoundingClientRect();
-    if (!cv.width || !cv.height || !dr.height || !sr.height) return;
     var maxW = this.w * 0.94;
-    var fs1 = dr.height * 0.80, fs2 = sr.height * 0.80;
+    var fs1, fs2, y1, y2;
+    if (dr.height > 4 && sr.height > 4) {
+      fs1 = dr.height * 0.80;
+      fs2 = sr.height * 0.80;
+      y1 = dr.top - cv.top + dr.height / 2;
+      y2 = sr.top - cv.top + sr.height / 2;
+    } else {
+      /* 布局读不出来（老 Safari 全屏偶发给 0 高）：按字号估算位置照样画，
+         宁可位置差一点，也不要整层文字直接消失 */
+      var u = this.u || 40;
+      fs1 = u * 0.46;
+      fs2 = u * 0.34;
+      y1 = this.h / 2 + u * 0.62;
+      y2 = this.h / 2 + u * 1.24;
+    }
     g.textAlign = 'center';
     g.textBaseline = 'middle';
     g.font = '600 ' + fs1.toFixed(1) + 'px -apple-system,"PingFang SC","Microsoft YaHei",sans-serif';
     g.fillStyle = 'rgba(255,255,255,.92)';
-    g.fillText(d.textContent || '', dr.left - cv.left + dr.width / 2, dr.top - cv.top + dr.height / 2, maxW);
+    g.fillText(d.textContent || '', cv.width / 2, y1, maxW);
     g.font = '500 ' + fs2.toFixed(1) + 'px -apple-system,"PingFang SC","Microsoft YaHei",sans-serif';
     g.fillStyle = 'rgba(255,196,110,.92)';
-    g.fillText(sb.textContent || '', sr.left - cv.left + sr.width / 2, sr.top - cv.top + sr.height / 2, maxW);
+    g.fillText(sb.textContent || '', cv.width / 2, y2, maxW);
   };
 
   FlipClock.prototype.setColor = function (name) {
@@ -463,7 +529,12 @@
 
   FlipClock.prototype.setVisible = function (v) {
     this.el.hidden = !v;
-    if (v) { this._w = 0; this._h = 0; this.tick(true); }
+    if (v) {
+      this._w = 0; this._h = 0; this.tick(true);
+      /* 从别的插件切回来 / 退出再进入全屏时，canvas 合成层是旧的，补一次重建 */
+      var self = this;
+      setTimeout(function () { self.hardRefresh(); }, 60);
+    }
   };
   FlipClock.prototype.setFake = function (fake) { this.fake = !!fake; };
   FlipClock.prototype.resetScene = function () { this.t = 0; };
@@ -541,6 +612,8 @@
     var g = this.g;
     if (!g) return;
     var w = this.w, h = this.h;
+    this._lastDrawAt = Date.now();
+    if (levels && levels.length) this.levels = levels;
     var punch = (features && features.punch) || 0;
     var kick = (features && features.kick) || 0;
     this.t += 0.01;
@@ -579,6 +652,8 @@
 
   FlipClock.prototype.destroy = function () {
     clearInterval(this.timer);
+    clearInterval(this.heart);
+    clearInterval(this.watch);
     if (this.ro) { this.ro.disconnect(); this.ro = null; }
     if (this._wake) global.document.removeEventListener('pointerdown', this._wake);
     if (this._vis) global.document.removeEventListener('visibilitychange', this._vis);
