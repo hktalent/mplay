@@ -3907,6 +3907,15 @@ body.viz-focus .viz-tip { display: none; }
 }
 #stage:fullscreen .art .viz.art-viz,
 #stage:-webkit-full-screen .art .viz.art-viz { mix-blend-mode: normal; }
+/* 翻页时钟全屏时整块时钟是画在 canvas 上的：画布若还带着 .66 的透明度，
+   黑底上白字会变成灰字，整块表盘发闷。时钟态单独提成不透明。 */
+#stage:fullscreen.viz-flipclock-on .art .viz.art-viz,
+#stage:-webkit-full-screen.viz-flipclock-on .art .viz.art-viz { opacity: 1; }
+/* .art::after 那层暗渐变和画布同为 z-index:1，且排在后面，会把 canvas 上的白字压成灰字
+   （DOM 时钟在 .art-inner z-index:2 之上所以以前不觉得）。时钟态直接撤掉这层遮罩。 */
+#stage:fullscreen.viz-flipclock-on .art::after,
+#stage:-webkit-full-screen.viz-flipclock-on .art::after,
+body.viz-focus #stage.viz-flipclock-on .art::after { background: none; }
 
 /* ═══ 全屏：老引擎（无 inset）也要真的铺满 ═══
    Safari 12 不认识 inset，只有 position:fixed 而没有四边偏移，舞台会停在原来的位置，

@@ -203,6 +203,10 @@
     'pointer-events:none;user-select:none;-webkit-user-select:none;overflow:hidden}',
     '.mpfc-bg{position:absolute;inset:0;width:100%;height:100%;display:block;z-index:0}',
     '.mpfc-inner{position:relative;z-index:2;display:flex;flex-direction:column;align-items:center;gap:calc(var(--u,40px) * .22);max-width:100%;max-height:100%;box-sizing:border-box}',
+    /* 全屏改由 canvas 画整块时钟（连数字卡一起）：Safari 16 的 top layer 里，
+       DOM 只要有翻页这类重排，整层就停止合成 —— 表现成「秒一跳就没了」。
+       全屏时 DOM 层彻底不动（也不隐藏成 0 尺寸，只是不显示），画面全靠 canvas 每帧重画。 */
+    '.mpfc.is-canvas .mpfc-inner{opacity:0}',
     /* 真全屏（top layer）里老 Safari 对 inset 解析不稳，四边显式给一遍，避免容器只剩 0 高把日期/农历挤没 */
     '#stage:fullscreen .mpfc,#stage:-webkit-full-screen .mpfc{top:0;left:0;right:0;bottom:0;width:100%;height:100%}',
     /* 全屏里日期/农历改由 canvas 直接绘制：Safari 进全屏(top layer)后这些静态文字层经常
@@ -276,6 +280,11 @@
     this._lastSec = -1;
     this._lastDay = '';
     this.levels = new Array(this.n).fill(0);
+    /* 全屏纯 canvas 时钟的状态：每格保存当前值、上一个值与翻页开始时间 */
+    this.cells = [];
+    for (var ci = 0; ci < 6; ci++) this.cells.push({ cur: '', prev: '', t0: 0 });
+    this._dateTxt = '';
+    this._subTxt = '';
 
     el.hidden = true;
     el.innerHTML = '';
@@ -349,7 +358,14 @@
     /* 进出全屏会重建合成层、尺寸也变了：重新量一次并强制刷一帧读数 */
     this._fs = function () {
       var d = global.document;
-      if (!(d.fullscreenElement || d.webkitFullscreenElement)) return;
+      if (!(d.fullscreenElement || d.webkitFullscreenElement)) {
+        /* 退出全屏：DOM 冻结了一整段时间，必须整块刷新一次再显示 */
+        if (me.root) me.root.classList.remove('is-canvas');
+        me._lastDay = '';
+        me.tick(true);
+        me.redraw();
+        return;
+      }
       /* 全屏过渡有动画，第一次量到的常是中间态：0ms / 60 / 140 / 320 / 700ms 各补一次，
          尺寸一旦稳定就以最后一次为准。 */
       var n = 0;
@@ -421,6 +437,8 @@
     this.canvas.style.height = h + 'px';
     if (this.g) this.g.setTransform(dpr, 0, 0, dpr, 0, 0);
     this.paintFull();
+    /* 全屏下 DOM 是冻住的，尺寸变了必须让 canvas 立刻按新尺寸重画 */
+    if (this._isFull()) this.redraw();
   };
 
   FlipClock.prototype._isFull = function () {
@@ -432,8 +450,9 @@
      这几层在 Safari 全屏里 DOM 文字经常不重绘，改画在每帧刷新的 canvas 上就稳了。 */
   FlipClock.prototype.paintFull = function () {
     if (!this._isFull()) return;
+    if (!this._dateTxt) this._setDateText(new Date());
     this.paintBg();
-    this.paintText();
+    this.paintClock();
   };
 
   FlipClock.prototype.paintBg = function () {
@@ -462,6 +481,15 @@
     if (!this.g || this.el.hidden) return;
     var w = this.w, h = this.h;
     if (!w || !h) { this.resize(); return; }
+    /* 全屏时绝不能动 DOM（也不重建画布后备存储）：
+       Safari 16 的 top layer 里，任何一次样式/布局变更都会让整层停止合成，
+       而这里改 canvas.width 与 root.style.transform 正是最典型的两种。
+       全屏只做“重画一帧”，其余靠每帧 draw 续命。 */
+    if (this._isFull()) {
+      this.tick(true);
+      this.paintFull();
+      return;
+    }
     var dpr = this.dpr || 1;
     try {
       this.canvas.width = Math.round(w * dpr);
@@ -475,11 +503,7 @@
       try { window.__mpMark && window.__mpMark('flipclock:hard-refresh-failed'); } catch (e2) {}
     }
     this.tick(true);
-    if (this._isFull()) {
-      this.paintFull();
-    } else {
-      this.redraw();
-    }
+    this.redraw();
   };
 
   /* 用最近一帧的数据重画一次（心跳与全屏切回都用它，不需要等下一帧动画） */
@@ -489,36 +513,160 @@
     this.draw(this.levels || [], null, 0, null);
   };
 
-  FlipClock.prototype.paintText = function () {
-    var g = this.g, d = this.dateEl, sb = this.subEl;
-    if (!g || !d || !sb || !this.canvas) return;
-    var cv = this.canvas.getBoundingClientRect();
-    if (!cv.width || !cv.height) return;
-    var dr = d.getBoundingClientRect(), sr = sb.getBoundingClientRect();
-    var maxW = this.w * 0.94;
-    var fs1, fs2, y1, y2;
-    if (dr.height > 4 && sr.height > 4) {
-      fs1 = dr.height * 0.80;
-      fs2 = sr.height * 0.80;
-      y1 = dr.top - cv.top + dr.height / 2;
-      y2 = sr.top - cv.top + sr.height / 2;
-    } else {
-      /* 布局读不出来（老 Safari 全屏偶发给 0 高）：按字号估算位置照样画，
-         宁可位置差一点，也不要整层文字直接消失 */
-      var u = this.u || 40;
-      fs1 = u * 0.46;
-      fs2 = u * 0.34;
-      y1 = this.h / 2 + u * 0.62;
-      y2 = this.h / 2 + u * 1.24;
+  /* ── 全屏纯 canvas 时钟 ──────────────────────────────
+     Safari 16 的 top layer 里，DOM 一旦发生翻页这类重排，整层就停止合成：
+     「秒一跳就没了、分一跳又没了」就是这么来的。所以全屏时 DOM 完全冻住，
+     连数字卡一起画进 canvas —— canvas 每帧重画，不受重排影响。 */
+  function roundPath(g, x, y, w, h, r) {
+    r = Math.min(r, w / 2, h / 2);
+    g.beginPath();
+    g.moveTo(x + r, y);
+    g.lineTo(x + w - r, y);
+    g.arcTo(x + w, y, x + w, y + r, r);
+    g.lineTo(x + w, y + h - r);
+    g.arcTo(x + w, y + h, x + w - r, y + h, r);
+    g.lineTo(x + r, y + h);
+    g.arcTo(x, y + h, x, y + h - r, r);
+    g.lineTo(x, y + r);
+    g.arcTo(x, y, x + r, y, r);
+    g.closePath();
+  }
+
+  FlipClock.prototype.paintClock = function () {
+    var g = this.g, w = this.w, h = this.h;
+    if (!g || !w || !h) return;
+    var u = this.u || Math.min(w / 7.7, h / 3.2);
+    var cw = u, chh = u * 1.58, gap = u * 0.12, colW = u * 0.3, rad = u * 0.13;
+    var totalW = 6 * cw + 2 * colW + 7 * gap;
+    var dateFs = u * 0.46, subFs = u * 0.34;
+    var gapDate = u * 0.34, gapSub = u * 0.3;
+    var blockH = chh + gapDate + dateFs + gapSub + subFs;
+    var top = Math.max(8, (h - blockH) / 2);
+    var x0 = (w - totalW) / 2;
+    var half = chh / 2;
+    var now = Date.now();
+    var self = this;
+
+    var xs = [];
+    var x = x0;
+    for (var i = 0; i < 6; i++) {
+      xs.push(x);
+      x += cw + gap;
+      if (i === 1 || i === 3) x += colW + gap;
     }
+
+    var paintDigit = function (px, py, text, clipY, clipH) {
+      if (!text) return;
+      g.save();
+      if (clipH != null) {
+        g.beginPath();
+        g.rect(px, clipY, cw, clipH);
+        g.clip();
+      }
+      g.fillStyle = '#f2f6ff';
+      g.textAlign = 'center';
+      g.textBaseline = 'middle';
+      g.font = '600 ' + (u * 1.06).toFixed(1) + 'px -apple-system,"PingFang SC","Helvetica Neue",sans-serif';
+      g.fillText(text, px + cw / 2, py + chh / 2 + chh * 0.012);
+      g.restore();
+    };
+
+    for (var k = 0; k < 6; k++) {
+      var cell = this.cells[k];
+      var px = xs[k];
+      var prog = cell.t0 ? (now - cell.t0) / 600 : 1;
+      if (prog > 1) prog = 1;
+
+      /* 卡片底 */
+      roundPath(g, px, top, cw, chh, rad);
+      g.fillStyle = '#151b26';
+      g.fill();
+      g.save();
+      roundPath(g, px, top, cw, chh, rad);
+      g.clip();
+      g.fillStyle = 'rgba(255,255,255,.05)';
+      g.fillRect(px, top, cw, half);
+      g.restore();
+
+      /* 当前值：整卡先画好，翻页时再局部覆盖 */
+      paintDigit(px, top, cell.cur, null, null);
+
+      if (prog < 1 && cell.prev && cell.prev !== cell.cur) {
+        if (prog < 0.5) {
+          /* 上半：旧数字的上半从下往上被折走，露出新数字的上半 */
+          var hh = half * (1 - prog * 2);
+          if (hh > 0.5) {
+            g.save();
+            g.beginPath();
+            g.rect(px, top, cw, hh);
+            g.clip();
+            g.fillStyle = '#151b26';
+            g.fillRect(px, top, cw, half);
+            g.restore();
+            paintDigit(px, top, cell.prev, top, half);
+          }
+        } else {
+          /* 下半：旧数字的下半先留着，新数字的下半从上方展开 */
+          var t2 = prog * 2 - 1;
+          g.save();
+          g.beginPath();
+          g.rect(px, top + half, cw, half);
+          g.clip();
+          g.fillStyle = '#151b26';
+          g.fillRect(px, top + half, cw, half);
+          g.restore();
+          paintDigit(px, top, cell.prev, top + half, half);
+
+          g.save();
+          g.beginPath();
+          g.rect(px, top + half, cw, half * t2);
+          g.clip();
+          g.fillStyle = '#151b26';
+          g.fillRect(px, top + half, cw, half);
+          g.restore();
+          paintDigit(px, top, cell.cur, top + half, half * t2);
+        }
+      }
+
+      /* 中缝 */
+      g.fillStyle = 'rgba(0,0,0,.55)';
+      g.fillRect(px, top + half - 0.5, cw, 1);
+
+      /* 卡片描边 */
+      roundPath(g, px + 0.5, top + 0.5, cw - 1, chh - 1, rad);
+      g.strokeStyle = 'rgba(255,255,255,.07)';
+      g.lineWidth = 1;
+      g.stroke();
+    }
+
+    /* 两个冒号 */
+    var dotR = u * 0.055;
+    var colonX = [xs[2] - gap - colW / 2, xs[4] - gap - colW / 2];
+    for (var ci = 0; ci < 2; ci++) {
+      var cx = colonX[ci];
+      var cyMid = top + chh / 2;
+      g.fillStyle = 'rgba(240,200,140,.9)';
+      for (var dj = 0; dj < 2; dj++) {
+        var cy = cyMid + (dj ? 1 : -1) * u * 0.26;
+        g.beginPath();
+        g.arc(cx, cy, dotR, 0, Math.PI * 2);
+        g.fill();
+      }
+    }
+
+    /* 年月日 / 星期 */
+    var yDate = top + chh + gapDate + dateFs / 2;
     g.textAlign = 'center';
     g.textBaseline = 'middle';
-    g.font = '600 ' + fs1.toFixed(1) + 'px -apple-system,"PingFang SC","Microsoft YaHei",sans-serif';
+    g.font = '600 ' + dateFs.toFixed(1) + 'px -apple-system,"PingFang SC","Microsoft YaHei",sans-serif';
     g.fillStyle = 'rgba(255,255,255,.92)';
-    g.fillText(d.textContent || '', cv.width / 2, y1, maxW);
-    g.font = '500 ' + fs2.toFixed(1) + 'px -apple-system,"PingFang SC","Microsoft YaHei",sans-serif';
+    g.fillText(this._dateTxt || '', w / 2, yDate, w * 0.94);
+
+    /* 农历 / 节假日 */
+    var ySub = yDate + dateFs / 2 + gapSub + subFs / 2;
+    g.font = '500 ' + subFs.toFixed(1) + 'px -apple-system,"PingFang SC","Microsoft YaHei",sans-serif';
     g.fillStyle = 'rgba(255,196,110,.92)';
-    g.fillText(sb.textContent || '', cv.width / 2, y2, maxW);
+    g.fillText(this._subTxt || '', w / 2, ySub, w * 0.94);
   };
 
   FlipClock.prototype.setColor = function (name) {
@@ -567,6 +715,29 @@
     var H = (hh < 10 ? '0' : '') + hh;
     var M = (mm < 10 ? '0' : '') + mm;
     var S = (ss < 10 ? '0' : '') + ss;
+
+    var dayKey0 = now.getFullYear() + '-' + (now.getMonth() + 1) + '-' + now.getDate();
+    var dateDirty = force || dayKey0 !== this._lastDay;
+    this._lastDay = dayKey0;
+
+    /* 全屏：DOM 一点都不动（连文本都不改），只把数字喂给 canvas。
+       这是 Safari 16 top layer 的关键——DOM 一旦重排，整层就停止合成。 */
+    if (this._isFull() && this.root) {
+      /* 进场第一帧做一次收尾（之后再也不碰 DOM）：把上一次 hardRefresh 留在
+         canvas / 容器上的 transform 清掉，让整块舞台进入完全静止状态。 */
+      if (!this._fsClean) {
+        this._fsClean = true;
+        this.root.classList.add('is-canvas');
+        this.root.style.transform = '';
+        if (this.canvas) this.canvas.style.transform = '';
+      }
+      this._feedCells(H + M + S);
+      if (dateDirty) this._setDateText(now);
+      return;
+    }
+    this._fsClean = false;
+    if (this.root && this.root.classList.contains('is-canvas')) this.root.classList.remove('is-canvas');
+
     this.h1.set(H.charAt(0));
     this.h2.set(H.charAt(1));
     this.m1.set(M.charAt(0));
@@ -574,11 +745,36 @@
     this.s1.set(S.charAt(0));
     this.s2.set(S.charAt(1));
 
-    var dayKey = now.getFullYear() + '-' + (now.getMonth() + 1) + '-' + now.getDate();
-    if (force || dayKey !== this._lastDay) {
-      this._lastDay = dayKey;
-      this.renderDate(now);
+    if (dateDirty) this.renderDate(now);
+  };
+
+  /* 把 "HHMMSS" 喂进 6 个格子：值变化的那一格记下上一个值与翻页时刻 */
+  FlipClock.prototype._feedCells = function (digits) {
+    var now = Date.now();
+    for (var i = 0; i < 6; i++) {
+      var c = this.cells[i];
+      var v = digits.charAt(i);
+      if (c.cur === v) continue;
+      c.prev = c.cur || v;
+      c.cur = v;
+      c.t0 = now;
     }
+  };
+
+  /* 纯文本版的日期/农历，供 canvas 绘制 */
+  FlipClock.prototype._setDateText = function (now) {
+    var y = now.getFullYear(), mo = now.getMonth() + 1, d = now.getDate();
+    var wk = WEEK[now.getDay()];
+    var lunar = lunarOf(now);
+    var fest = festOf(now, lunar);
+    this._dateTxt = y + '年' + mo + '月' + d + '日 ' + wk;
+    var bits = [];
+    bits.push(lunar ? ('农历 ' + lunar.name) : '农历 不可用');
+    if (fest) bits.push('今日 ' + fest.text + (fest.legal ? '（法定假日）' : ''));
+    var nf = nextFest(now);
+    if (nf) bits.push('距离 ' + nf.name + ' 还有 ' + nf.days + ' 天');
+    if (this.fake) bits.push('未在播放');
+    this._subTxt = bits.join(' · ');
   };
 
   FlipClock.prototype.renderDate = function (now) {
@@ -647,7 +843,10 @@
       g.fillRect(x1, baseY - bh, Math.max(1.5, bw * 0.5), bh);
       g.fillRect(x2, baseY - bh, Math.max(1.5, bw * 0.5), bh);
     }
-    if (fsNow) this.paintText();
+    if (fsNow) {
+      if (!this._dateTxt) this._setDateText(new Date());
+      this.paintClock();
+    }
   };
 
   FlipClock.prototype.destroy = function () {
