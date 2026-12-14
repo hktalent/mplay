@@ -1,3 +1,14 @@
+## v3.4.24 · 老 Safari 全屏时钟：年月日 / 星期 / 农历不再消失
+
+- 病因：Safari 16.x 进入真全屏（top layer）后，`.mpfc` 里这几层**静态 DOM 文字经常不再重绘**——位置、字号、颜色、可见性全对，`getBoundingClientRect` 也在屏内，就是不画出来；只剩间隔一秒更新一次的翻页数字卡还在动。于是全屏看着就是「只剩时分秒，年月日 / 星期 / 农历 / 节假日全没了」。
+- 试过但无效的：换父层、给文字单独合成层（`translateZ(0)` / `will-change`）、一次性 CSS 动画抖动、原地重写 innerHTML——都能让内容闪现一帧，随后又变回空白。
+- 最终修法：全屏时这几层的文字改由**每帧重绘的 canvas** 直接绘制（`paintText`），DOM 层 `visibility:hidden` 让位。文字内容仍取自 DOM 的 `textContent`，位置按 DOM 的实际布局算（`getBoundingClientRect` 差值），所以纵向排布、字号和原来一致；超宽时用 `fillText` 的 `maxWidth` 自动压缩，不会顶出屏幕。
+- 同时加固尺寸计算：`resize()` 先取 `innerWidth/innerHeight` 作为上限，`clientWidth/Height` 缺失或大于视口（全屏过渡期会读到中间值甚至比视口还大）就按视口算，算出的字号再按视口封一次顶；`fullscreenchange` 后 0 / 60 / 140 / 320 / 700ms 各重测一次，等过渡结束再定稿。
+- 全屏容器兜底：`#stage:fullscreen .mpfc` 四边显式 `top/left/right/bottom:0` + `width/height:100%`（老引擎对 top layer 里的 `inset` 解析不稳），`.mpfc-inner` 补 `max-height:100%`，`justify-content` 追加 `safe center`（内容超高时靠上，不裁顶）。
+- 深色底改由 `.mpfc` 的 CSS 渐变承担，避免全屏后出现「背景丢失、白字压在浅灰上」的观感问题。
+- 实测（Playwright WebKit，真全屏 `fullscreenElement=stage`）：1440×900、1366×768、1280×800、1024×768 四档全屏下，6 位数字、年月日 + 星期、农历 + 节假日倒计时全部落在视口内且可见，`pageerror` 为 0；退出全屏后 DOM 文字恢复显示、无残留状态。
+- 版本 3.4.24，前端 `?v=20261214e`，SW `mplay-shell-v80`。
+
 ## v3.4.23 · 本地照片 / 本地视频只给局域网
 
 - 新增网络边界：照片相册（`/api/photos/config|list|file`）与本地视频（`/api/viz/videos|video`）只接受「本机或同一局域网直连」，其余一律 403 并返回 `localNetworkOnly: true`。

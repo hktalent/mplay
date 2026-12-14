@@ -198,11 +198,18 @@
 
   /* ---------- 样式（只注入一次） ---------- */
   var CSS = [
-    '.mpfc{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;',
+    '.mpfc{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;/* 内容比容器高时靠上对齐，别把上面裁掉 */justify-content:safe center;background:radial-gradient(120% 90% at 50% 42%,#0d1526 0%,#070b14 55%,#03050a 100%);',
     'gap:calc(var(--u,40px) * .26);color:#fff;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Display","Helvetica Neue","PingFang SC","Microsoft YaHei",sans-serif;',
     'pointer-events:none;user-select:none;-webkit-user-select:none;overflow:hidden}',
-    '.mpfc-bg{position:absolute;inset:0;width:100%;height:100%;display:block}',
-    '.mpfc-inner{position:relative;display:flex;flex-direction:column;align-items:center;gap:calc(var(--u,40px) * .22);max-width:100%;box-sizing:border-box}',
+    '.mpfc-bg{position:absolute;inset:0;width:100%;height:100%;display:block;z-index:0}',
+    '.mpfc-inner{position:relative;z-index:2;display:flex;flex-direction:column;align-items:center;gap:calc(var(--u,40px) * .22);max-width:100%;max-height:100%;box-sizing:border-box}',
+    /* 真全屏（top layer）里老 Safari 对 inset 解析不稳，四边显式给一遍，避免容器只剩 0 高把日期/农历挤没 */
+    '#stage:fullscreen .mpfc,#stage:-webkit-full-screen .mpfc{top:0;left:0;right:0;bottom:0;width:100%;height:100%}',
+    /* 全屏里日期/农历改由 canvas 直接绘制：Safari 进全屏(top layer)后这些静态文字层经常
+       不重绘（换一层、加动画都救不回来），画进每帧重绘的 canvas 才稳定可见 */
+    '#stage:fullscreen .mpfc-date,#stage:-webkit-full-screen .mpfc-date,' +
+      '#stage:fullscreen .mpfc-sub,#stage:-webkit-full-screen .mpfc-sub{visibility:hidden}',
+    '#stage:fullscreen .mpfc-inner,#stage:-webkit-full-screen .mpfc-inner{max-width:100%;max-height:100%}',
     '.mpfc-clock{display:flex;align-items:center;flex-wrap:nowrap;gap:calc(var(--u,40px) * .12)}',
     '.mpfc-unit{position:relative;width:var(--u,40px);height:calc(var(--u,40px) * 1.58);',
     'border-radius:calc(var(--u,40px) * .13);background:#0d1117;',
@@ -326,8 +333,19 @@
     this._fs = function () {
       var d = global.document;
       if (!(d.fullscreenElement || d.webkitFullscreenElement)) return;
-      me.resize();
-      me.tick(true);
+      /* 全屏过渡有动画，第一次量到的常是中间态：0ms / 60 / 140 / 320 / 700ms 各补一次，
+         尺寸一旦稳定就以最后一次为准。 */
+      var n = 0;
+      var again = function () {
+        me.resize();
+        me.tick(true);
+        n++;
+        if (n === 1) setTimeout(again, 60);
+        else if (n === 2) setTimeout(again, 140);
+        else if (n === 3) setTimeout(again, 320);
+        else if (n === 4) setTimeout(again, 700);
+      };
+      again();
     };
     global.document.addEventListener('fullscreenchange', this._fs);
     global.document.addEventListener('webkitfullscreenchange', this._fs);
@@ -358,12 +376,24 @@
        会拿到未裁剪的父容器尺寸，算出来的字号偏大（直接被裁掉一行）。
        宽度按「6 个数字卡 + 2 个冒号 + 7 个间隙」≈ 7.7u，高度按整块 ≈ 3.2u 取小值。
        （时/分/秒各两位，每个位是一个独立的翻页卡，不是一卡两个数字。） */
-    var w = Math.max(140, this.el.clientWidth || 0);
-    var h = Math.max(110, this.el.clientHeight || 0);
+    var vw = global.innerWidth || 0, vh = global.innerHeight || 0;
+    var w = this.el.clientWidth || 0;
+    var h = this.el.clientHeight || 0;
+    /* Safari 进/出全屏时 clientWidth/Height 有几帧是过渡值，甚至会给到比视口还大的数。
+       一旦读大会把整块时钟撑出容器：两侧裁掉秒位、下边裁掉年月日/农历/星期，
+       表现就是「全屏后这些图层消失」。所以只要读数比视口大就按视口算。 */
+    if (!w || (vw && w > vw + 2)) w = vw || 640;
+    if (!h || (vh && h > vh + 2)) h = vh || 360;
+    w = Math.max(140, w);
+    h = Math.max(110, h);
     var u = Math.min((w * 0.88) / 7.7, (h * 0.80) / 3.2);
+    // 再按视口封一次顶：不管容器怎么算，字号都不该超出一屏
+    if (vw) u = Math.min(u, (vw * 0.88) / 7.7);
+    if (vh) u = Math.min(u, (vh * 0.80) / 3.2);
     u = Math.max(12, Math.min(u, 190));
     u = Math.round(u * 10) / 10;
     this.root.style.setProperty('--u', u + 'px');
+    this.u = u;
     this.w = w;
     this.h = h;
     var dpr = Math.min(2, global.devicePixelRatio || 1);
@@ -372,6 +402,57 @@
     this.canvas.style.width = w + 'px';
     this.canvas.style.height = h + 'px';
     if (this.g) this.g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    this.paintFull();
+  };
+
+  FlipClock.prototype._isFull = function () {
+    var d = global.document;
+    return !!(d.fullscreenElement || d.webkitFullscreenElement);
+  };
+
+  /* 全屏专用的绘制：深色底 + 年月日/星期 + 农历/节日。
+     这几层在 Safari 全屏里 DOM 文字经常不重绘，改画在每帧刷新的 canvas 上就稳了。 */
+  FlipClock.prototype.paintFull = function () {
+    if (!this._isFull()) return;
+    this.paintBg();
+    this.paintText();
+  };
+
+  FlipClock.prototype.paintBg = function () {
+    var g = this.g;
+    if (!g) return;
+    var w = this.w, h = this.h;
+    if (!w || !h) return;
+    if (!this._bgGrad || this._bgW !== w || this._bgH !== h) {
+      var grd = g.createRadialGradient(w / 2, h * 0.42, 0, w / 2, h * 0.42, Math.max(w, h) * 0.78);
+      grd.addColorStop(0, '#0d1526');
+      grd.addColorStop(0.55, '#070b14');
+      grd.addColorStop(1, '#03050a');
+      this._bgGrad = grd;
+      this._bgW = w; this._bgH = h;
+    }
+    g.fillStyle = '#03050a';
+    g.fillRect(0, 0, w, h);
+    g.fillStyle = this._bgGrad;
+    g.fillRect(0, 0, w, h);
+  };
+
+  FlipClock.prototype.paintText = function () {
+    var g = this.g, d = this.dateEl, sb = this.subEl;
+    if (!g || !d || !sb || !this.canvas) return;
+    var cv = this.canvas.getBoundingClientRect();
+    var dr = d.getBoundingClientRect(), sr = sb.getBoundingClientRect();
+    if (!cv.width || !cv.height || !dr.height || !sr.height) return;
+    var maxW = this.w * 0.94;
+    var fs1 = dr.height * 0.80, fs2 = sr.height * 0.80;
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.font = '600 ' + fs1.toFixed(1) + 'px -apple-system,"PingFang SC","Microsoft YaHei",sans-serif';
+    g.fillStyle = 'rgba(255,255,255,.92)';
+    g.fillText(d.textContent || '', dr.left - cv.left + dr.width / 2, dr.top - cv.top + dr.height / 2, maxW);
+    g.font = '500 ' + fs2.toFixed(1) + 'px -apple-system,"PingFang SC","Microsoft YaHei",sans-serif';
+    g.fillStyle = 'rgba(255,196,110,.92)';
+    g.fillText(sb.textContent || '', sr.left - cv.left + sr.width / 2, sr.top - cv.top + sr.height / 2, maxW);
   };
 
   FlipClock.prototype.setColor = function (name) {
@@ -464,6 +545,8 @@
     var kick = (features && features.kick) || 0;
     this.t += 0.01;
     g.clearRect(0, 0, w, h);
+    var fsNow = this._isFull();
+    if (fsNow) this.paintBg();
 
     var rgb = RGB[this.color] || RGB.blue;
 
@@ -491,6 +574,7 @@
       g.fillRect(x1, baseY - bh, Math.max(1.5, bw * 0.5), bh);
       g.fillRect(x2, baseY - bh, Math.max(1.5, bw * 0.5), bh);
     }
+    if (fsNow) this.paintText();
   };
 
   FlipClock.prototype.destroy = function () {
