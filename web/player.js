@@ -1955,12 +1955,105 @@
     this.stop();
     this.levelClear();
     this.anElStop();
+    // 上一首留下的静默计数/重试状态必须清干净：否则新歌一开播就被判定“没信号”
+    this.silent = 0;
+    this._anTries = 0;
+    if (this._anTimer) { clearTimeout(this._anTimer); this._anTimer = 0; }
     const isAudio = !!(item && item.kind !== 'video');
     this.bars.forEach(function (r) {
-      r.setVisible(isAudio); r.clear();
+      r.setVisible(isAudio);
+      r.clear();
       if (r.resetScene) r.resetScene();
-      r.setFake(false);
+      if (r.setFake) r.setFake(false);
     });
+  };
+
+  /* 尺寸兜底：全屏里切歌时 #viz 可能刚重排完，canvas 还留着上一首的尺寸，
+     画出来是空白或错位。挑几个时间点补 resize，插件不在就跳过。 */
+  Spectrum.prototype.kickResize = function () {
+    const self = this;
+    const once = function () {
+      self.bars.forEach(function (r) {
+        try { if (r.resize) r.resize(); } catch (e) {}
+      });
+    };
+    if (this._rsTos) this._rsTos.forEach(function (t) { clearTimeout(t); });
+    once();
+    this._rsTos = [setTimeout(once, 60), setTimeout(once, 260), setTimeout(once, 700)];
+  };
+
+  /* 音频上下文唤醒：自动切歌没有用户手势，Safari 会把 resume() 拒掉，
+     分析器一直吐 0。绑一次全局手势，用户一碰屏幕就把上下文和频谱拉回来。 */
+  Spectrum.prototype.wakeCtx = function () {
+    const self = this;
+    if (!this._wakeBound) {
+      this._wakeBound = true;
+      const wake = function () {
+        if (!self.ctx) return;
+        if (self.ctx.state !== 'running') {
+          try { self.ctx.resume(); } catch (e) {}
+          return;
+        }
+        if (!self.playing || !self.player.item) return;
+        if (self.mode !== 'real') {
+          // 手势回来时重启一次，避免每次点击都重建整条链
+          if (now - (self._lastWake || 0) < 800) return;
+          self._lastWake = now;
+          self.start();
+          return;
+        }
+        if (self.anEl && self.anEl.paused) self.feedAnEl(self.player.item);
+      };
+      ['pointerdown', 'touchstart', 'keydown'].forEach(function (t) {
+        window.addEventListener(t, wake, true);
+      });
+    }
+    if (!this.ctx || this.ctx.state === 'running') return;
+    try {
+      const p = this.ctx.resume();
+      if (p && p.catch) p.catch(function () {});
+    } catch (e) {}
+  };
+
+  /* 隐藏 audio 取频谱：Safari 16 换源后立刻 play() 常被打断，
+     失败就退避重试；重试到底还不行就转装饰动画，绝不留下静止画面。 */
+  Spectrum.prototype.feedAnEl = function (item) {
+    const self = this;
+    const el = this.anEl;
+    if (!el || !item || !item.url) return;
+    if (this._anTimer) { clearTimeout(this._anTimer); this._anTimer = 0; }
+    const target = item.url;
+    const seek = Math.max(0, (this.player.el && this.player.el.currentTime) || 0);
+    try {
+      if (el.getAttribute('src') !== target) {
+        el.setAttribute('src', target);
+        try { el.load(); } catch (e) {}
+      }
+      if (seek > 0.5) { try { el.currentTime = seek; } catch (e) {} }
+      else { try { el.currentTime = 0; } catch (e) {} }
+    } catch (e) {}
+    this._anTries = 0;
+    const attempt = function () {
+      if (!self.playing || self.mode !== 'real') return;
+      const onFail = function () {
+        self._anTries = (self._anTries || 0) + 1;
+        if (self._anTries <= 3 && self.playing) {
+          self.wakeCtx();
+          self._anTimer = setTimeout(attempt, 350 * self._anTries);
+        } else if (self.playing) {
+          self.toFake(); // 装饰动画接管，画面继续动
+          try { window.__mpMark && window.__mpMark('viz-fallback:analyser-blocked'); } catch (e) {}
+        }
+      };
+      let p;
+      try { p = el.play(); } catch (e) { p = null; }
+      if (p && p.catch) {
+        p.catch(onFail);
+      } else {
+        setTimeout(function () { if (el.paused) onFail(); }, 450);
+      }
+    };
+    attempt();
   };
 
   Spectrum.prototype.levelClear = function () {
@@ -1979,6 +2072,7 @@
     this._lastKick = 0;
     this._beatTimes = [];
     this.lastFrame = 0;
+    this._anChk = 0;
     this.features = { beat: 0, kick: 0, snare: 0, hat: 0, punch: 0, flux: 0, bpm: 0 };
     this.bars.forEach(function (r) { r.clear(); });
   };
@@ -2005,17 +2099,30 @@
     this.mode = 'fake';
     this.anElStop();
     this.levelClear();
-    const playing = this.playing;
     this.bars.forEach(function (r) {
-      r.setFake(true);
-      r.setPlaying(playing);
+      if (r.setFake) r.setFake(true);
+      r.setPlaying(true);
     });
+    // 装饰模式同样要有帧驱动，否则插件停在最后一帧，看起来就是“频谱坏了”
+    if (this.playing && !this.raf) this.loop();
   };
 
   Spectrum.prototype.start = function () {
     const item = this.player.item;
-    if (!item || item.kind === 'video') return;
+    if (this.raf) { cancelAnimationFrame(this.raf); this.raf = 0; }
+    if (!item) {
+      // 自动切歌时 item 还没挂上：短延时补一次，别让整条动画链断掉
+      this.playing = true;
+      const self = this;
+      this._lateTries = (this._lateTries || 0) + 1;
+      if (this._lateTries <= 3) {
+        setTimeout(function () { if (self.playing) self.start(); }, 200);
+      }
+      return;
+    }
+    if (item.kind === 'video') { this.playing = false; return; }
     this.playing = true;
+    this._lateTries = 0;
 
     // 走了音效链就有现成的分析器：同一份声音，不再另开一路隐藏播放
     if (this.player.fxActive && this.player.fx) {
@@ -2026,41 +2133,39 @@
       this.data = this.player.fx.data;
       this.oAn = this.player.fx.oAn;
       this.oData = this.player.fx.oData;
-      this.bars.forEach(function (r) { r.setFake(false); r.setPlaying(true); r.setVisible(true); });
+      this.bars.forEach(function (r) { if (r.setFake) r.setFake(false); r.setPlaying(true); r.setVisible(true); });
       this.silent = 0;
+      this.kickResize();
       this.loop();
       return;
     }
 
     if (canAnalyze(item.url) && this.ensureGraph()) {
-      if (this.ctx.state === 'suspended' && this.ctx.resume) {
-        this.ctx.resume().catch(function () {});
-      }
-      try {
-        this.anEl.src = item.url;
-        this.anEl.currentTime = this.player.el.currentTime || 0;
-        const p = this.anEl.play();
-        if (p && p.catch) p.catch(function () {});
-      } catch (e) {}
       this.mode = 'real';
       this.oAn = this.ownOAn;
       this.oData = this.ownOData;
       this.bars.forEach(function (r) {
-        r.setFake(false);
+        if (r.setFake) r.setFake(false);
         r.setPlaying(true);
         r.setVisible(true);
       });
       this.silent = 0;
+      this.kickResize();
+      this.wakeCtx();
+      this.feedAnEl(item);
       this.loop();
       return;
     }
     // 跨域 / 无 WebAudio：装饰动画，节奏仍跟播放状态走
     this.mode = 'fake';
+    try { window.__mpMark && window.__mpMark('viz-fallback:no-analyser'); } catch (e) {}
     this.bars.forEach(function (r) {
-      r.setFake(true);
+      if (r.setFake) r.setFake(true);
       r.setPlaying(true);
       r.setVisible(true);
     });
+    this.kickResize();
+    this.loop();
   };
 
   /* 多频段 onset：用未平滑的 FFT 算谱通量，分别盯底鼓 / 军鼓 / 踩镲。
@@ -2157,13 +2262,38 @@
   Spectrum.prototype.loop = function () {
     const self = this;
     const step = function () {
-      if (!self.playing || self.mode !== 'real') return;
+      if (!self.playing) { self.raf = 0; return; }
       self.raf = requestAnimationFrame(step);
-      const an = self.analyser;
-      if (!an || !self.data) return;
       const now = performance.now();
       const dt = self.lastFrame ? Math.min(0.10, (now - self.lastFrame) / 1000) : 0.016;
       self.lastFrame = now;
+      /* 装饰模式（跨域音源 / 分析器起不来 / 一直拿不到数据）也每帧驱动插件。
+         以前这里直接 return，rAF 链一断画面就凝固——切歌后“频谱坏了”就是这么来的。 */
+      if (self.mode !== 'real') {
+        if (!self.levels || self.levels.length !== VIZ_N) self.levels = new Array(VIZ_N).fill(0);
+        if (!self.timeData || self.timeData.length !== 1024) self.timeData = new Uint8Array(1024);
+        const t0 = now / 1000;
+        for (let i = 0; i < VIZ_N; i++) {
+          const ph = t0 * 1.15 + i * 0.42;
+          self.levels[i] = 0.10 + 0.085 * Math.abs(Math.sin(ph)) + 0.045 * Math.abs(Math.sin(ph * 2.3 + i * 0.7));
+        }
+        for (let i = 0; i < 1024; i++) {
+          self.timeData[i] = 128 + Math.round(26 * Math.sin(t0 * 2 + i * 0.05));
+        }
+        self.bars.forEach(function (r) {
+          r.draw(self.levels, self.timeData, 0.12, self.features);
+        });
+        return;
+      }
+      const an = self.analyser;
+      if (!an || !self.data) return;
+      // 隐藏音轨被系统悄悄暂停（Safari 常见）时，定期把它拉回来
+      if (++self._anChk > 90) {
+        self._anChk = 0;
+        if (self.anEl && self.anEl.paused && self.player.el && !self.player.el.paused) {
+          self.feedAnEl(self.player.item);
+        }
+      }
       an.getByteFrequencyData(self.data);
       if (!self.timeData || self.timeData.length !== an.fftSize) self.timeData = new Uint8Array(an.fftSize);
       an.getByteTimeDomainData(self.timeData);
