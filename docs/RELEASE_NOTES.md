@@ -1,3 +1,11 @@
+## v3.4.20 · 全屏频谱：上下键 / 滚轮调音量
+
+- 频谱全屏（真全屏或 CSS 兜底全屏）时，`↑ / ↓` 与滚轮、触控板上下滑动都能调音量，步进 10%（触控板小 delta 走 5%）。监听挂在 `document` 捕获阶段，插件自己 `stopPropagation` 也拦不住；只有全屏态才 `preventDefault`，非全屏滚轮照常滚页面。
+- 真全屏下页面上的 toast 不可见，音量读数改成挂在舞台内的轻量 HUD（右下角「音量 120%」，0.9 秒淡出）。
+- 全屏底部提示补上「上下键 / 滚轮调音量」。
+- 实测：Chrome 1440×900 真全屏（`fullscreenElement=stage`）滚轮 6 格 100%→160%，回落 10 格到 60%，`↑↑`→120%、`↓↓`→100%；WebKit 1280×800 真全屏滚轮 4 格 140%、`↓` 130%，Esc 正常退出；零 pageerror。
+- 版本 3.4.20，前端 `?v=20261214a`，SW `mplay-shell-v76`。
+
 ## v3.4.19 · iPad 触摸屏：双击进 / 退时钟全屏
 
 - **为什么 iPad 双击没反应**：手势层全挂在 Pointer Events（`pointerdown/move/up`）上，而 iOS 12 的 Safari 根本没有 Pointer Events（13 才有），所以双击全屏、单击暂停、左右滑动调音量在 iPad 上一个都收不到。现在没有 `window.PointerEvent` 时改挂 `touchstart/touchmove/touchend/touchcancel`，把 `Touch` 包成同样的对象喂给同一套手势逻辑，命中按钮 / 进度条 / 播放条时不拦截默认行为。

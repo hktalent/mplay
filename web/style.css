@@ -3926,3 +3926,15 @@ body.viz-focus #stage { pointer-events: auto !important; }
 body.viz-focus #viz-focus { pointer-events: auto; }
 body.viz-focus #viz-focus .vf-center,
 body.viz-focus #viz-focus .vf-hint { pointer-events: none; }
+/* 全屏调音量的读数（真全屏下只有全屏元素可见，页面 toast 看不到，所以挂在舞台里） */
+#vf-vol-hud {
+  position: fixed; right: 22px; bottom: 22px; z-index: 12000;
+  padding: 8px 14px; border-radius: 10px;
+  background: rgba(6, 10, 18, .68); color: #eef3ff;
+  font: 600 15px/1 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif;
+  letter-spacing: .02em; pointer-events: none;
+  opacity: 0; transform: translateY(4px);
+  transition: opacity .18s ease, transform .18s ease;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, .45);
+}
+#vf-vol-hud.is-on { opacity: 1; transform: none; }

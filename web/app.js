@@ -5279,6 +5279,50 @@
         exitVizFocus();
       }
     }, true);
+    /* 全屏时：上下方向键 / 滚轮 / 触控板上下滑 = 音量（桌面与 Web）。
+       走捕获阶段，插件的 stopPropagation 拦不住；顺带在舞台里闪一个音量读数，
+       因为真全屏下页面上的 toast 不可见。 */
+    let vfVolHud = null, vfVolTimer = 0;
+    function vfVolumeHud(v) {
+      if (!vfVolHud) {
+        vfVolHud = document.createElement('div');
+        vfVolHud.id = 'vf-vol-hud';
+        (VF_EL.layer || stageEl || document.body).appendChild(vfVolHud);
+      }
+      vfVolHud.textContent = '音量 ' + Math.round(v * 100) + '%';
+      vfVolHud.className = 'is-on';
+      clearTimeout(vfVolTimer);
+      vfVolTimer = setTimeout(function () { vfVolHud.className = ''; }, 900);
+    }
+    function vfNudgeVolume(delta) {
+      if (!S.current || !delta) return;
+      const v = Math.max(0, Math.min(5, Math.round((player._volume + delta) * 100) / 100));
+      if (Math.abs(v - player._volume) < 0.005) { vfVolumeHud(v); return; }
+      player.setVolume(v);
+      LS.set('volume', v);
+      syncVolumeUI();
+      vfVolumeHud(v);
+    }
+    document.addEventListener('keydown', function (ev) {
+      if (!VF.on) return;
+      if (ev.altKey || ev.ctrlKey || ev.metaKey) return;
+      const tag = (ev.target && ev.target.tagName) || '';
+      if (/INPUT|TEXTAREA|SELECT/.test(tag)) return;
+      if (ev.key === 'ArrowUp') { ev.preventDefault(); ev.stopPropagation(); vfNudgeVolume(0.1); }
+      else if (ev.key === 'ArrowDown') { ev.preventDefault(); ev.stopPropagation(); vfNudgeVolume(-0.1); }
+    }, true);
+    document.addEventListener('wheel', function (ev) {
+      if (!VF.on || !S.current) return;
+      ev.preventDefault();
+      const now = Date.now();
+      if (now - (VF.wheelAt || 0) < 55) return;
+      const d = ev.deltaY || 0;
+      if (!d) return;
+      VF.wheelAt = now;
+      // 触控板一次滑动会连发很多小 delta；行模式（鼠标滚轮）一格 ≈ 30，统一压成一次一小步
+      const step = ev.deltaMode === 1 ? 0.1 : (Math.abs(d) > 60 ? 0.1 : 0.05);
+      vfNudgeVolume(d > 0 ? -step : step);
+    }, { passive: false });
     // 双击频谱区域：绑在 #stage 的捕获阶段——有的插件会吃掉 pointer 事件（iframe / video / canvas 自带监听），
     // 冒泡阶段收不到，捕获阶段先拿到就一定生效。
     const stageEl = $('stage');
