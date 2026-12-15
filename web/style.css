@@ -3447,6 +3447,27 @@ body[data-song-view="list"] #search-results .cards-grid .track-row:hover .track-
 .stage.viz-flipclock-on .art-inner { opacity: .10; }
 .stage.viz-flipclock-on .art-caption { pointer-events: none; opacity: .55; }
 
+/* 万年历：同样占满舞台、正常混合，封面与柔光让位（整块是画布画的，和 DOM 无关） */
+.stage.viz-nianli-on .art-glow { opacity: .04; }
+.stage.viz-nianli-on .art .viz.art-viz {
+  opacity: 1; mix-blend-mode: normal; background:
+    radial-gradient(120% 90% at 34% 42%, #101a2c 0%, #070b14 55%, #03050a 100%);
+  z-index: 1;
+}
+.stage.viz-nianli-on .art::after {
+  pointer-events: none;
+  background: linear-gradient(180deg, rgba(0,0,0,.14), rgba(0,0,0,.30));
+}
+.stage.viz-nianli-on .art-inner { opacity: .08; }
+/* 万年历信息密度高，舞台里的歌名/在听徽标会叠在日历上，整层让位 */
+.stage.viz-nianli-on .art-caption { pointer-events: none; opacity: 0; }
+.stage.viz-nianli-on .art-chips { opacity: 0; }
+#stage:fullscreen.viz-nianli-on .art .viz.art-viz,
+#stage:-webkit-full-screen.viz-nianli-on .art .viz.art-viz { opacity: 1; }
+#stage:fullscreen.viz-nianli-on .art::after,
+#stage:-webkit-full-screen.viz-nianli-on .art::after,
+body.viz-focus #stage.viz-nianli-on .art::after { background: none; }
+
 /* 太阳系 3D 频谱：iframe 占满舞台，封面仍在上层可点击缩小 */
 .stage.viz-solar-on .art-glow { opacity: .04; }
 .stage.viz-solar-on .art .viz.art-viz {
@@ -3890,6 +3911,10 @@ body.viz-focus .viz-tip { display: none; }
 .mp-legacy .stage.viz-flipclock-on .art-chips { display: none; }
 /* 封面层的柔光在缺 color-mix 的环境里会变成一块灰，直接关掉 */
 .mp-legacy .stage.viz-flipclock-on .art-glow { display: none; }
+.mp-legacy .stage.viz-nianli-on .art-inner,
+.mp-legacy .stage.viz-nianli-on .art-caption,
+.mp-legacy .stage.viz-nianli-on .art-chips { display: none; }
+.mp-legacy .stage.viz-nianli-on .art-glow { display: none; }
 
 /* ═══ v3.4.14 全屏下的老 Safari 合成层 ═══
    Safari 16 进全屏会重建合成层：元素带 border-radius + overflow:hidden 时，

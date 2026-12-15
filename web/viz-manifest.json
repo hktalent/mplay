@@ -16,6 +16,22 @@
     "chunk": "flipclock"
   },
   {
+    "id": "nianli",
+    "label": "万年历 · 农历 / 宜忌 / 月历",
+    "labelEn": "Perpetual Calendar · Lunar & Almanac",
+    "group": "时钟",
+    "groupEn": "Clock",
+    "groupOrder": 5,
+    "order": 20,
+    "stageClass": "viz-nianli-on",
+    "description": "频谱区显示万年历：公历星期、大字农历、干支生肖、节气与节日、今日宜忌、当月日历网格，底部一层随歌律动的频谱",
+    "author": "",
+    "version": "",
+    "icon": "/viz/icons/nianli.webp",
+    "source": "plugin",
+    "chunk": "nianli"
+  },
+  {
     "id": "photos",
     "label": "照片幻灯 · 本地相册",
     "labelEn": "Photo Slideshow · Local Album",

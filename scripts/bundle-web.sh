@@ -95,7 +95,7 @@ CHUNK_NAMES=(
   wspark wwater worb wfog wbloomsel wbloom wlinks
   neon sand cosmos solar
   fountain galaxy fluid water ocean aquarium
-  vizvideo flipclock photos
+  vizvideo flipclock photos nianli
 )
 : > "$TMPDIR/chunks.tsv"
 for name in "${CHUNK_NAMES[@]}"; do
@@ -105,6 +105,25 @@ for name in "${CHUNK_NAMES[@]}"; do
     src="$WEB/viz/plugins/$name.js"
   fi
   [ -f "$src" ] || { echo "[web] missing viz plugin source: $name" >&2; exit 1; }
+  # 需要跟插件同块下发的第三方库（例如万年历用的农历库）：在 web/viz/plugins/<id>.vendor
+  # 里一行写一个 web/viz/vendor/ 下的文件名。打包时把这些库包一层局部 module/define，
+  # 让 UMD 走「挂到 window」的浏览器分支，再拼在插件代码前面。
+  if [ -f "$WEB/viz/plugins/$name.vendor" ]; then
+    deps="$TMPDIR/dep-$name.js"
+    : > "$deps"
+    while IFS= read -r lib; do
+      [ -z "$lib" ] && continue
+      [ -f "$WEB/viz/vendor/$lib" ] || { echo "[web] missing vendor lib: $lib" >&2; exit 1; }
+      {
+        echo ';(function(){var module,define,exports;'
+        cat "$WEB/viz/vendor/$lib"
+        echo ''
+        echo '})();'
+      } >> "$deps"
+    done < "$WEB/viz/plugins/$name.vendor"
+    cat "$src" >> "$deps"
+    src="$deps"
+  fi
   out="$DIST/plugins/$name.js"
   $ESBUILD "$src" --minify --target=es2020 --supported:optional-chain=false --supported:nullish-coalescing=false --supported:logical-assignment=false --legal-comments=none --outfile="$out" >/dev/null
   echo "$name v$(shasum -a 256 "$out" | cut -c1-10)" >> "$TMPDIR/chunks.tsv"
