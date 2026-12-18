@@ -607,6 +607,21 @@ h1 { margin: 0; font-size: clamp(24px, 2.4vw, 30px); letter-spacing: -0.02em; fo
   background: var(--accent); border-color: var(--accent);
   box-shadow: 0 0 0 2px rgba(var(--accent-rgb, 120,120,255), 0.25);
 }
+/* 鼠标端：勾选框默认不显示，避免压在封面上；悬停/聚焦/已勾选/批量模式才出现。
+   触摸端（无 hover）保持常显，否则没法点选。 */
+@media (hover: hover) and (pointer: fine) {
+  .track-row .pick {
+    opacity: 0; transform: scale(0.82); pointer-events: none;
+    transition: opacity 0.14s ease, transform 0.14s ease;
+  }
+  .track-row:hover .pick,
+  .track-row:focus-within .pick,
+  .track-row.is-picked .pick,
+  body.pick-on .track-row .pick {
+    opacity: 1; transform: none; pointer-events: auto;
+  }
+}
+.track-row .pick:active { transform: scale(0.94); }
 .track-row .pick input:checked + span::after {
   content: ''; display: block; width: 4px; height: 8px;
   margin: 1px auto 0; border-right: 2px solid var(--on-accent); border-bottom: 2px solid var(--on-accent);
