@@ -20,7 +20,8 @@
 <title>mplay 随身影音 · 本地曲库与在线搜歌播放器</title>
 <link rel="icon" href="/static/icon.png" type="image/png" sizes="64x64">
 <link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
-<link rel="stylesheet" href="/style.min.css?v=20261218e">
+<meta name="mplay-shell" content="20261218f">
+<link rel="stylesheet" href="/style.min.css?v=20261218f">
 <meta property="og:locale" content="zh_CN">
 <meta property="og:locale:alternate" content="en_US">
 <meta property="og:type" content="website">
@@ -67,6 +68,32 @@
 </script>
 <link rel="preload" href="/app.bundle.js?v=20261218e" as="script">
 <script defer src="/app.bundle.js?v=20261218e" nonce="__CSP_NONCE__"></script>
+<script nonce="__CSP_NONCE__">
+/* 壳版本自检（v3.4.33）。
+   离线壳（sw.js）为了断网可用，首页是从缓存里先给的；发版后第一次打开很可能
+   拿到上一版 HTML，于是加载的还是上一版 app.bundle.js，表现为「频谱插件列表没更新」。
+   这里用 no-store 探一次真正的首页，版本串不一致就自动重载一次（每个版本只重载一次，
+   不会循环）。探不到（断网/隧道挂了）就安静放弃，照常使用缓存里的页面。 */
+(function () {
+  try {
+    var meta = document.querySelector('meta[name="mplay-shell"]');
+    if (!meta) return;
+    var mine = meta.getAttribute('content');
+    if (!mine) return;
+    fetch('/?probe=shell', { cache: 'no-store', credentials: 'same-origin' })
+      .then(function (r) { return r.ok ? r.text() : ''; })
+      .then(function (html) {
+        var m = /name="mplay-shell" content="([^"]+)"/.exec(html || '');
+        if (!m || !m[1] || m[1] === mine) return;
+        var key = 'mplay.shell.' + m[1];
+        if (sessionStorage.getItem(key)) return;
+        sessionStorage.setItem(key, '1');
+        location.reload();
+      })
+      .catch(function () {});
+  } catch (e) {}
+})();
+</script>
 <script nonce="__CSP_NONCE__">
 /* 最早执行的错误收集（v3.4.11）。
    故意写成 ES5 且不依赖任何外部文件：bundle 挂了、语法不兼容、加载失败时，

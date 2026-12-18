@@ -2,7 +2,7 @@
    - 只缓存应用壳（/、带版本号的 JS/CSS、图标），不缓存 API 和音频流。
    - 每次发版同步更新 CACHE 名；activate 会删掉旧缓存。
 */
-const CACHE = 'mplay-shell-v89';
+const CACHE = 'mplay-shell-v90';
 // 频谱引擎单独一个缓存：应用壳升级不会清掉它；插件版本号变化时 URL 变化，
 // 新版本重新下载，旧版本留在缓存里也不会被用到。
 const VIZ_CACHE = 'mplay-viz-v1';
@@ -105,25 +105,34 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // 应用首页导航：先给缓存里的应用壳，后台再拉新版本覆盖。
+  /* 应用首页导航：网络优先。
+     以前是「缓存优先 + 后台刷新」，发版后第一次打开必然拿到上一版 HTML，
+     于是跑的还是上一版 app.bundle.js，看起来像「刚编译的版本没生效」（频谱插件
+     列表不更新就是这个原因）。服务就在本机/局域网，网络优先最省事；
+     真的断网（隧道挂了、服务没起）再回退到缓存里的壳。 */
   if (req.mode === 'navigate') {
     // 先启动刷新，再同步注册 waitUntil：否则页面拿到缓存后事件结束，
     // SW 可能被回收，新版本只缓存了一半。
-    const refresh = (async () => {
-      const res = await fetch(req);
-      if (res.ok) {
-        const cache = await caches.open(CACHE);
-        const html = await res.clone().text();
-        await cache.put('/', res.clone()).catch(() => {});
-        await Promise.all(assetUrls(html).map((u) => cache.add(u).catch(() => {})));
-      }
-      return res;
-    })().catch(() => null);
-    event.waitUntil(refresh.then(() => {}).catch(() => {}));
     event.respondWith((async () => {
-      const cache = await caches.open(CACHE);
-      const hit = await cache.match('/');
-      return hit || (await refresh) || fetch(req);
+      try {
+        const res = await fetch(req, { cache: 'no-store' });
+        // 拿到最新壳之后顺手更新缓存，断网时才有东西可用。
+        // 这里必须 await（不能用 event.waitUntil）：等 fetch 回来时事件已经
+        // 分发结束，迟到的 waitUntil 会被忽略，缓存就永远停在旧壳。
+        if (res && res.ok) {
+          try {
+            const cache = await caches.open(CACHE);
+            const html = await res.clone().text();
+            await cache.put('/', res.clone());
+            await Promise.all(assetUrls(html).map((u) => cache.add(u).catch(() => {})));
+          } catch (e) {}
+        }
+        return res;
+      } catch (e) {
+        const hit = await caches.match('/');
+        if (hit) return hit;
+        throw e;
+      }
     })());
     return;
   }
