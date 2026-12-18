@@ -5842,7 +5842,7 @@
       if (!ev.altKey) return; // 双击现在归全屏频谱，Alt+双击才切下一个
       ev.preventDefault();
       const list = VIZ ? VIZ.list().map(function (p) { return p.id; }) :
-        ['cosmos', 'neon', 'bars', 'mirror', 'dots', 'bands3'];
+        ['cosmos', 'neon', 'bars', 'mirror'];
       if (!list.length) return;
       const i = list.indexOf(S.vizStyle);
       const next = list[(i + 1) % list.length];

@@ -90,10 +90,9 @@ for pid, item in spec.items():
         f.write(js)
 PYGEN
 CHUNK_NAMES=(
-  bars mirror dots bands3
-  scope led waterfall radar vu lissajous ripples speaker
-  wspark wwater worb wfog wbloomsel wbloom wlinks
-  neon sand cosmos solar
+  bars mirror radar
+  wspark wwater worb wbloomsel wbloom
+  neon cosmos solar
   fountain galaxy fluid water ocean aquarium
   vizvideo flipclock photos nianli xmas
 )
