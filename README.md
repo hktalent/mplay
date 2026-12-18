@@ -32,7 +32,7 @@ Demo/info: [m.51pwn.com](https://m.51pwn.com/) · Packages: [Releases](https://g
 
 ## Spectrum plugins
 
-Every visual is an independent plugin, 33 in total. Every plugin has its own minified file and content-hash URL (33 separate files in total); only the selected plugin is downloaded, and each file is cached by version. The five heavy engines (5D fountain, solar system, fluid, water, ocean) additionally run inside versioned iframes. The settings page shows each plugin's icon, generated from its own stage screenshot.
+Every visual is an independent plugin, 34 in total. Every plugin has its own minified file and content-hash URL (34 separate files in total); only the selected plugin is downloaded, and each file is cached by version. The five heavy engines (5D fountain, solar system, fluid, water, ocean) additionally run inside versioned iframes. The settings page shows each plugin's icon, generated from its own stage screenshot.
 
 Five integrated engines:
 
@@ -44,9 +44,9 @@ Five integrated engines:
 | Water | Audio-triggered random ripples |
 | Ocean | Spectrum-driven waves and crest foam on a Three.js ocean |
 
-<a href="docs/images/viz-wall.webp"><img src="docs/images/viz-wall.webp" width="760" alt="All 33 spectrum plugins, one real frame each"></a>
+<a href="docs/images/viz-wall.webp"><img src="docs/images/viz-wall.webp" width="760" alt="All 34 spectrum plugins, one real frame each"></a>
 
-<sub>All 33 visuals, one real frame each — grabbed from a running stage while a track was playing. A plugin's thumbnail refreshes itself the first time you use it, so this wall is never hand-maintained.</sub>
+<sub>All 34 visuals, one real frame each — grabbed from a running stage while a track was playing. A plugin's thumbnail refreshes itself the first time you use it, so this wall is never hand-maintained.</sub>
 
 ## Quick start
 
