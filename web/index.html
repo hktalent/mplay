@@ -20,7 +20,7 @@
 <title>mplay 随身影音 · 本地曲库与在线搜歌播放器</title>
 <link rel="icon" href="/static/icon.png" type="image/png" sizes="64x64">
 <link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
-<link rel="stylesheet" href="/style.min.css?v=20261218c">
+<link rel="stylesheet" href="/style.min.css?v=20261218e">
 <meta property="og:locale" content="zh_CN">
 <meta property="og:locale:alternate" content="en_US">
 <meta property="og:type" content="website">
@@ -65,8 +65,8 @@
   ]
 }
 </script>
-<link rel="preload" href="/app.bundle.js?v=20261218c" as="script">
-<script defer src="/app.bundle.js?v=20261218c" nonce="__CSP_NONCE__"></script>
+<link rel="preload" href="/app.bundle.js?v=20261218e" as="script">
+<script defer src="/app.bundle.js?v=20261218e" nonce="__CSP_NONCE__"></script>
 <script nonce="__CSP_NONCE__">
 /* 最早执行的错误收集（v3.4.11）。
    故意写成 ES5 且不依赖任何外部文件：bundle 挂了、语法不兼容、加载失败时，
@@ -1059,10 +1059,16 @@
     <div class="mini-title" id="mini-title"></div>
     <div class="mini-artist" id="mini-artist"></div>
   </div>
-  <div class="mini-progress" id="mini-progress">
-    <i id="mini-bar"></i>
-    <input type="range" class="mini-seek" id="mini-seek" min="0" max="1000" value="0" step="1"
-           aria-label="播放进度（迷你条）" title="点一下或拖动定位">
+  <div class="mini-mid">
+    <div class="mini-lyric" id="mini-lyric" hidden>
+      <span class="mini-lyric-t" id="mini-lyric-text"></span>
+      <span class="mini-lyric-x" id="mini-lyric-trans" hidden></span>
+    </div>
+    <div class="mini-progress" id="mini-progress">
+      <i id="mini-bar"></i>
+      <input type="range" class="mini-seek" id="mini-seek" min="0" max="1000" value="0" step="1"
+             aria-label="播放进度（迷你条）" title="点一下或拖动定位">
+    </div>
   </div>
   <div class="mini-time" id="mini-time">0:00</div>
   <div class="mini-viz" id="mini-viz" aria-hidden="true"></div>

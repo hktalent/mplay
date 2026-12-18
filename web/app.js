@@ -2395,6 +2395,7 @@
     renderBadges(item, doc, src);
     const t = player.el.currentTime || 0;
     LV.tick(t, true);
+    paintMiniLyric();
 
     if (item.kind === 'video') {
       const hasTime = doc.cues.some(function (c) { return isFinite(c.s) && c.s > 0; });
@@ -2757,6 +2758,48 @@
     setNowLyric(S.lyricMsg || T('没有歌词'), '', 'is-tip');
   }
 
+  /* 迷你条进度条上方的动态歌词：跟着当前播放位置取 LV.activeCue()。
+     没有同步歌词（纯文本 / 没歌词 / 视频）时整行不显示，不留一条空白顶着。
+     换行统一 220ms 淡出淡入，快歌也不会闪得眼花。 */
+  let miniLyricText = '';
+
+  function paintMiniLyric() {
+    const box = $('mini-lyric');
+    if (!box) return;
+    const tx = $('mini-lyric-text');
+    const tr = $('mini-lyric-trans');
+    const item = S.current;
+    let text = '';
+    let trans = '';
+    if (item && item.kind !== 'video' && S.doc && S.doc.synced) {
+      const cue = LV.activeCue();
+      if (cue && cue.t) {
+        text = cue.t;
+        trans = cue.tr || '';
+      } else {
+        text = '♪';
+      }
+    }
+    if (!text) {
+      box.hidden = true;
+      miniLyricText = '';
+      if (tr) { tr.hidden = true; tr.textContent = ''; }
+      return;
+    }
+    box.hidden = false;
+    if (tx && text !== miniLyricText) {
+      miniLyricText = text;
+      tx.textContent = text;
+      box.classList.add('is-swap');
+      requestAnimationFrame(function () { box.classList.remove('is-swap'); });
+    }
+    if (tr) {
+      const hasX = !!trans;
+      if (hasX) tr.textContent = trans;
+      tr.hidden = !hasX;
+    }
+  }
+
   function updatePlayhead(t) {
     saveSession(false);
     const d = player.duration || (player.el && player.el.duration) || 0;
@@ -2795,6 +2838,7 @@
     if (miniSeek && !S.miniSeeking) miniSeek.value = String(Math.round(pct * 10));
     // 迷你条显示「当前 / 总时长」，缩小时也能看到整首有多长
     $('mini-time').textContent = fmtTime(t) + ' / ' + (isFinite(d) && d > 0 ? fmtTime(d) : '--:--');
+    paintMiniLyric();
   }
 
   function setPlayIcon(playing) {
@@ -2813,9 +2857,13 @@
     const item = S.current;
     const visible = !!(item && S.view !== 'player');
     mini.hidden = !visible;
-    // 小屏迷你条改成两行（进度条独占一行），高度要跟着放大，避免被列表压住。
-    const miniH = window.matchMedia('(max-width: 520px)').matches ? '74px' : '58px';
-    document.documentElement.style.setProperty('--mini-h', visible ? miniH : '0px');
+    // 高度按迷你条实际高度预留（多了一行歌词会长高），否则列表底部会被压住。
+    const reserveMini = function () {
+      const h = visible ? Math.round(mini.getBoundingClientRect().height + 16) : 0;
+      document.documentElement.style.setProperty('--mini-h', h + 'px');
+    };
+    reserveMini();
+    requestAnimationFrame(reserveMini);
     if (!item) return;
     $('mini-title').textContent = item.title || '';
     $('mini-artist').textContent = item.artist || (item.kind === 'video' ? T('视频') : '');
