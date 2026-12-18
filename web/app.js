@@ -5668,12 +5668,40 @@
       syncVizHit();
     })();
 
-    /* 频谱缩略图：出厂只有一部分插件带图，新插件（vizvideo 等）在设置里就是灰框。
-       这里在插件真的画起来的时候截一帧回传，服务端落到缓存目录并优先于出厂图。
-       判定「缺图」两条路：HEAD 探测 404、或者 <img> 加载失败。 */
-    const VIZ_SHOT = { miss: {}, tries: {}, timer: 0 };
+    /* 频谱缩略图：**所有**插件都靠这一步自更新，不靠人工出图。
+       插件真的画起来的时候截一帧回传，服务端落到缓存目录，静态路由优先读它，
+       所以「用过一次 = 缩略图变成自己那台机器上的真实画面」。
+
+       规则（都是为了别把好图换成烂图）：
+       - 同一插件 6 小时内最多截一次，切来切去不会反复写盘；
+       - 正在播时截出来的最生动，优先截；暂停时只在「本来就没图」的情况下补一张；
+       - 帧要够内容：纯黑/纯色（没画起来）直接丢弃；
+       - iframe 型插件（solar / fountain / fluid / water / ocean）同源，直接读内层 canvas。 */
+    const VIZ_SHOT = { miss: {}, tries: {}, timer: 0, last: {}, force: '' };
+    const VIZ_SHOT_TTL = 6 * 3600 * 1000;
+    const VIZ_SHOT_MAX_TRY = 8;
     function vizShotUrl(id) { return '/viz/previews/' + encodeURIComponent(id) + '.jpg'; }
-    function vizShotNeed(id) { return !!id && !!VIZ_SHOT.miss[id] && (VIZ_SHOT.tries[id] || 0) < 12; }
+    function vizShotStamp(id) {
+      if (VIZ_SHOT.last[id]) return VIZ_SHOT.last[id];
+      try {
+        const v = Number(LS.get ? LS.get('vizShot:' + id, 0) : 0) || 0;
+        VIZ_SHOT.last[id] = v;
+        return v;
+      } catch (e) { return 0; }
+    }
+    function vizShotMark(id) {
+      VIZ_SHOT.last[id] = Date.now();
+      try { if (LS.set) LS.set('vizShot:' + id, VIZ_SHOT.last[id]); } catch (e) { /* 隐私模式写不进去就算了 */ }
+    }
+    // force=true：用户点了「更新缩略图」，或者这个插件根本没图，不等节流。
+    function vizShotNeed(id, force) {
+      if (!id || (VIZ_SHOT.tries[id] || 0) >= VIZ_SHOT_MAX_TRY) return false;
+      if (force) return true;
+      if (VIZ_SHOT.force === id) return true;
+      const stamp = vizShotStamp(id);
+      if (!stamp) return true;                       // 从没截过
+      return (Date.now() - stamp) > VIZ_SHOT_TTL;    // 过期了，遇到了就顺手换新
+    }
 
     document.addEventListener('error', function (ev) {
       const el = ev.target;
@@ -5690,23 +5718,62 @@
         .catch(function () { /* 离线时别乱标记 */ });
     }
 
-    // 从正在跑的插件里取一帧：canvas 直接读，video 画到临时画布上。
-    function vizShotGrab() {
+    // 找出这个插件真正在画的那块画布：先看父文档，再进同源 iframe 里找最大的那层。
+    function vizShotSource() {
       const viz = $('viz');
       if (!viz || viz.hidden) return null;
-      const cv = viz.querySelector('canvas');
+      const roots = [viz];
+      const frames = viz.querySelectorAll('iframe');
+      for (let i = 0; i < frames.length; i++) {
+        try { if (frames[i].contentDocument) roots.push(frames[i].contentDocument); } catch (e) { /* 跨域就别碰 */ }
+      }
+      let best = null;
+      roots.forEach(function (root) {
+        const cvs = root.querySelectorAll ? root.querySelectorAll('canvas') : [];
+        for (let i = 0; i < cvs.length; i++) {
+          const cv = cvs[i];
+          if (!cv || cv.width < 64 || cv.height < 36) continue;
+          let r = null;
+          try { r = cv.getBoundingClientRect(); } catch (e) { r = null; }
+          if (r && (r.width < 32 || r.height < 18)) continue;     // 藏着的小画布不算
+          if (!best || cv.width * cv.height > best.width * best.height) best = cv;
+        }
+      });
+      if (best) return { src: best, w: best.width, h: best.height };
       const vd = viz.querySelector('video');
-      let src = null, w = 0, h = 0;
-      if (cv && cv.width > 32 && cv.height > 18) { src = cv; w = cv.width; h = cv.height; }
-      else if (vd && vd.videoWidth > 32 && vd.currentTime > 0.05) { src = vd; w = vd.videoWidth; h = vd.videoHeight; }
-      if (!src) return null;                      // iframe 型插件（solar）截不了，直接放弃
-      const W = 480, H = Math.max(120, Math.round(W * h / w));
+      if (vd && vd.videoWidth > 64 && vd.readyState >= 2) return { src: vd, w: vd.videoWidth, h: vd.videoHeight };
+      return null;
+    }
+
+    // 又黑又平 = 还没画起来（比如刚切过来、上下文丢了），这种帧不要。
+    function vizShotBoring(g, w, h) {
+      let img;
+      try { img = g.getImageData(0, 0, w, h).data; } catch (e) { return false; }
+      const step = Math.max(1, Math.round(Math.sqrt(w * h / 2000)));
+      let n = 0, sum = 0, sum2 = 0;
+      for (let y = 0; y < h; y += step) {
+        for (let x = 0; x < w; x += step) {
+          const o = (y * w + x) * 4;
+          const v = img[o] * 0.299 + img[o + 1] * 0.587 + img[o + 2] * 0.114;
+          sum += v; sum2 += v * v; n++;
+        }
+      }
+      if (!n) return true;
+      const mean = sum / n, varr = sum2 / n - mean * mean;
+      return varr < 9 && mean < 40;
+    }
+
+    function vizShotGrab() {
+      const hit = vizShotSource();
+      if (!hit) return null;
+      const W = 480, H = Math.max(120, Math.round(W * hit.h / hit.w));
       const c = document.createElement('canvas');
       c.width = W; c.height = H;
       const g = c.getContext('2d');
       if (!g) return null;
       g.fillStyle = '#05070a'; g.fillRect(0, 0, W, H);
-      try { g.drawImage(src, 0, 0, W, H); } catch (e) { return null; }
+      try { g.drawImage(hit.src, 0, 0, W, H); } catch (e) { return null; }
+      if (vizShotBoring(g, W, H)) return null;
       try { return c.toDataURL('image/jpeg', 0.82); } catch (e) { return null; }
     }
 
@@ -5722,8 +5789,12 @@
 
     function vizShotCapture(id, manual) {
       const data = vizShotGrab();
-      if (!data) return false;
+      if (!data) {
+        if (manual) toast(T('这一帧还没画出来，等画面动起来再试'));
+        return false;
+      }
       VIZ_SHOT.tries[id] = (VIZ_SHOT.tries[id] || 0) + 1;
+      if (VIZ_SHOT.force === id) VIZ_SHOT.force = '';
       fetch('/api/viz/preview?id=' + encodeURIComponent(id), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -5731,6 +5802,7 @@
       }).then(function (r) { return r.ok ? r.json() : null; }).then(function (res) {
         if (!res || !res.ok) return;
         delete VIZ_SHOT.miss[id];
+        vizShotMark(id);
         vizShotRefresh(id);
         if (manual) toast(T('缩略图已更新'));
       }).catch(function () { /* 下次再试 */ });
@@ -5742,16 +5814,25 @@
       const p = VIZ && VIZ.resolve ? VIZ.resolve(S.vizStyle) : null;
       if (!p || !p.id) return;
       vizShotProbe(p.id);
-      if (!vizShotNeed(p.id)) return;
+      const force = VIZ_SHOT.force === p.id;
+      if (!vizShotNeed(p.id, force)) return;
       const audio = document.querySelector('audio');
-      if (audio && audio.paused) return;          // 没在放就先别截，避免截到黑帧
-      vizShotCapture(p.id);
+      const playing = audio && !audio.paused;
+      // 暂停时只有在「本来就没图 / 用户手点」时才补，免得把播放中的漂亮画面换成静止帧。
+      if (!playing && !force && !VIZ_SHOT.miss[p.id]) return;
+      vizShotCapture(p.id, false);
     }
     window.MPVS = {
+      // 用户点「更新缩略图」：下一拍强制截，不受 6 小时节流限制。
       capture: function (manual) {
         const p = VIZ && VIZ.resolve ? VIZ.resolve(S.vizStyle) : null;
-        return p && p.id ? vizShotCapture(p.id, manual !== false) : false;
-      }
+        if (!p || !p.id) return false;
+        if (manual === false) return vizShotCapture(p.id, false);
+        VIZ_SHOT.force = p.id;
+        VIZ_SHOT.tries[p.id] = 0;
+        return vizShotCapture(p.id, true);
+      },
+      need: function (id) { return vizShotNeed(id, false); }
     };
     VIZ_SHOT.timer = setInterval(vizShotTick, 4000);
     window.addEventListener('pagehide', function () { clearInterval(VIZ_SHOT.timer); });

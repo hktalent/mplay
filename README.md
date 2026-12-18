@@ -28,11 +28,11 @@ Demo/info: [m.51pwn.com](https://m.51pwn.com/) · Packages: [Releases](https://g
 9. **TVs, speakers, car head units** — DLNA/UPnP with SSDP discovery and NOTIFY, `ContentDirectory` browsing (all / favorites / playlists), `AVTransport` control, `<res>` pointing at `/media/{id}` — BubbleUPnP and VLC work without an app. It deliberately stays silent on loopback so nothing is "discoverable but unplayable".
 10. **Works with third-party clients** — OpenSubsonic read and write: `getArtists/getAlbum/getAlbumList2/search3/stream/getCoverArt/scrobble` plus `star/setRating/playlists/play queue`, all scoped to the calling account; `t`+`s` token auth via a per-account Subsonic password stored AES-256-GCM encrypted.
 11. **Discover without knowing what to search** — one panel with three tabs (hot / most-downloaded / most-played), 20 songs per page with first/prev/numbered/next/last pager. The tab bar and pager stay pinned while only the song list scrolls; "what people are searching" sits in one compact row above. The hot chart merges NetEase, Kugou and Kuwo and deduplicates by song + lead artist. Source names never appear in the UI. Every search also pre-caches its first 16 results in the background — across all four sources — so an expiring signed URL never leaves you with a dead row. Kuwo's client-only "trial" tracks are re-sourced from Gequbao automatically.
-12. **Looks and sounds right** — fixed header/footer, three skins (Amber Night / Deep Sea / Morning Mist), sticky table head, breadcrumbs, a 390 px mobile layout with an independently scrolling library list; WebAudio DSP chain (3-band EQ, oversampled exciter, multiband compression, noise gate, stereo widening, reverb, LUFS normalisation, limiter) and 28 spectrum plugins (heavy engines lazy-loaded and version-cached), including a mini one in the mini player.
+12. **Looks and sounds right** — fixed header/footer, three skins (Amber Night / Deep Sea / Morning Mist), sticky table head, breadcrumbs, a 390 px mobile layout with an independently scrolling library list; WebAudio DSP chain (3-band EQ, oversampled exciter, multiband compression, noise gate, stereo widening, reverb, LUFS normalisation, limiter) and 33 spectrum plugins (heavy engines lazy-loaded and version-cached), including a mini one in the mini player.
 
 ## Spectrum plugins
 
-Every visual is an independent plugin, 28 in total. Every plugin has its own minified file and content-hash URL (28 separate files in total); only the selected plugin is downloaded, and each file is cached by version. The five heavy engines (5D fountain, solar system, fluid, water, ocean) additionally run inside versioned iframes. The settings page shows each plugin's icon, generated from its own stage screenshot.
+Every visual is an independent plugin, 33 in total. Every plugin has its own minified file and content-hash URL (33 separate files in total); only the selected plugin is downloaded, and each file is cached by version. The five heavy engines (5D fountain, solar system, fluid, water, ocean) additionally run inside versioned iframes. The settings page shows each plugin's icon, generated from its own stage screenshot.
 
 Five integrated engines:
 
@@ -44,39 +44,9 @@ Five integrated engines:
 | Water | Audio-triggered random ripples |
 | Ocean | Spectrum-driven waves and crest foam on a Three.js ocean |
 
-<details>
-<summary>All 28 plugin icons</summary>
+<a href="docs/images/viz-wall.webp"><img src="docs/images/viz-wall.webp" width="760" alt="All 33 spectrum plugins, one real frame each"></a>
 
-<img src="web/viz/icons/cosmos.webp" width="96" height="96" alt="cosmos">
-<img src="web/viz/icons/solar.webp" width="96" height="96" alt="solar">
-<img src="web/viz/icons/fountain.webp" width="96" height="96" alt="fountain">
-<img src="web/viz/icons/galaxy.webp" width="96" height="96" alt="galaxy">
-<img src="web/viz/icons/fluid.webp" width="96" height="96" alt="fluid">
-<img src="web/viz/icons/water.webp" width="96" height="96" alt="water">
-<img src="web/viz/icons/ocean.webp" width="96" height="96" alt="ocean">
-<img src="web/viz/icons/wspark.webp" width="96" height="96" alt="wspark">
-<img src="web/viz/icons/wwater.webp" width="96" height="96" alt="wwater">
-<img src="web/viz/icons/worb.webp" width="96" height="96" alt="worb">
-<img src="web/viz/icons/wfog.webp" width="96" height="96" alt="wfog">
-<img src="web/viz/icons/wbloomsel.webp" width="96" height="96" alt="wbloomsel">
-<img src="web/viz/icons/wbloom.webp" width="96" height="96" alt="wbloom">
-<img src="web/viz/icons/wlinks.webp" width="96" height="96" alt="wlinks">
-<img src="web/viz/icons/neon.webp" width="96" height="96" alt="neon">
-<img src="web/viz/icons/scope.webp" width="96" height="96" alt="scope">
-<img src="web/viz/icons/led.webp" width="96" height="96" alt="led">
-<img src="web/viz/icons/waterfall.webp" width="96" height="96" alt="waterfall">
-<img src="web/viz/icons/radar.webp" width="96" height="96" alt="radar">
-<img src="web/viz/icons/vu.webp" width="96" height="96" alt="vu">
-<img src="web/viz/icons/lissajous.webp" width="96" height="96" alt="lissajous">
-<img src="web/viz/icons/ripples.webp" width="96" height="96" alt="ripples">
-<img src="web/viz/icons/speaker.webp" width="96" height="96" alt="speaker">
-<img src="web/viz/icons/sand.webp" width="96" height="96" alt="sand">
-<img src="web/viz/icons/bars.webp" width="96" height="96" alt="bars">
-<img src="web/viz/icons/mirror.webp" width="96" height="96" alt="mirror">
-<img src="web/viz/icons/dots.webp" width="96" height="96" alt="dots">
-<img src="web/viz/icons/bands3.webp" width="96" height="96" alt="bands3">
-
-</details>
+<sub>All 33 visuals, one real frame each — grabbed from a running stage while a track was playing. A plugin's thumbnail refreshes itself the first time you use it, so this wall is never hand-maintained.</sub>
 
 ## Quick start
 
