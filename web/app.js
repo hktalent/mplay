@@ -1895,6 +1895,76 @@
     S.chat.on = false;
   }
 
+  /* ── 输出设备（v3.4.29）────────────────────────────
+     只有 Chromium 桌面版实现了 setSinkId，其他环境这段整块不出现。
+     选择结果存在本机 localStorage（键 mplay.sinkId），下次打开自动套用。 */
+  function sinkFill() {
+    const sel = $('in-sink');
+    const M = window.MPSink;
+    if (!sel || !M || !M.ok()) return;
+    const cur = M.current();
+    M.list().then(function (devs) {
+      const opts = ['<option value="">' + esc(T('跟随系统默认')) + '</option>'];
+      devs.forEach(function (d) {
+        opts.push('<option value="' + esc(d.id) + '">' + esc(d.label) + '</option>');
+      });
+      // 记住的设备当下没枚举到（耳机拔了）也要留一行，否则界面会假装回到了默认
+      if (cur && !devs.some(function (d) { return d.id === cur; })) {
+        opts.push('<option value="' + esc(cur) + '">' +
+          esc(M.currentLabel() || T('已选设备（当前未连接）')) + '</option>');
+      }
+      sel.innerHTML = opts.join('');
+      sel.value = cur;
+      const hint = $('sink-hint');
+      if (hint) {
+        // Chromium 在没有 speaker-selection 权限时只会给出「默认设备」这一项，
+        // 所以拿不到设备时要把「先点系统选择器授权」说清楚，别让用户对着空列表发呆。
+        hint.textContent = (devs.anonymous || !devs.length)
+          ? T('还没有设备权限：点下面「列出全部设备…」选一次，之后这里就会列出所有输出设备')
+          : T('只影响本机播放；Safari / Firefox / 移动端没有这个 API，只能跟随系统默认。');
+      }
+    });
+  }
+
+  function bindSink() {
+    const row = $('row-sink');
+    const M = window.MPSink;
+    if (!row || !M || !M.ok()) return;
+    row.hidden = false;
+    sinkFill();
+    const sel = $('in-sink');
+    if (sel) sel.addEventListener('change', function () {
+      const v = this.value;
+      const label = v && this.selectedOptions[0] ? this.selectedOptions[0].textContent : '';
+      M.set(v, label).then(function () {
+        toast(v ? T('输出设备：') + label : T('已切回系统默认输出'));
+      }).catch(function (err) {
+        if (err && err.name === 'NotAllowedError') {
+          toastErr(new Error(T('缺少音频输出权限，请先点「系统选择器…」授权')));
+        } else {
+          toastErr(err);
+        }
+        sinkFill();
+      });
+    });
+    const pick = $('btn-sink-pick');
+    if (pick) pick.addEventListener('click', function () {
+      M.pick().then(function (r) {
+        if (Array.isArray(r)) { toastErr(new Error(T('这个浏览器没有系统选择器，请用上面的下拉框'))); return; }
+        sinkFill();
+        toast(T('输出设备：') + (r.label || ''));
+      }).catch(function (err) {
+        if (err && err.name !== 'NotAllowedError') toastErr(err);
+      });
+    });
+    const rf = $('btn-sink-refresh');
+    if (rf) rf.addEventListener('click', function () {
+      sinkFill();
+      toast(T('设备列表已刷新'));
+    });
+    M.onDeviceChange(sinkFill);
+  }
+
   /* ── 音效（v1.9.0）─────────────────────────────────
      EQ / 空间音效 / 频谱样式都存在本机；改完立刻作用到当前播放。 */
   function applyAudioSettings() {
@@ -5818,6 +5888,7 @@
         toast(S.space === 'off' ? T('空间音效已关闭') : T('空间音效：') + this.selectedOptions[0].textContent);
       });
     }
+    bindSink();
     if ($('in-viz')) {
       refreshVizSelects();
       $('in-viz').value = S.vizStyle;

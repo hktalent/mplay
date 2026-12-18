@@ -1923,6 +1923,8 @@
     if (!AC) return false;
     try {
       this.ctx = new AC();
+      // 有输出设备选择时，分析用上下文也跟着一起走（本身是静音输出，只是保持一致）
+      if (window.MPSink && window.MPSink.trackCtx) window.MPSink.trackCtx(this.ctx);
       this.anEl = document.createElement('audio');
       this.anEl.preload = 'auto';
       this.anEl.style.cssText = 'position:absolute;left:-9999px;width:0;height:0;opacity:0;pointer-events:none';
@@ -2422,6 +2424,8 @@
     if (this.fx) return true;
     try {
       const ctx = new AC({ latencyHint: 'playback' });
+      // 开启音效后声音从 AudioContext 出去，输出设备必须设在 context 上
+      if (window.MPSink && window.MPSink.trackCtx) window.MPSink.trackCtx(ctx);
       const up = !!this.fxOpts.upsample;
       // v3.4.5：这里只搭链、不碰播放元素。跨域音源一旦被 createMediaElementSource
       // 接管就会被浏览器永久静音——进度条照走、一点声音没有，而且不可撤销。

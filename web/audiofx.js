@@ -95,6 +95,14 @@
       row(T('立体声拓宽（耳机）'), range('fx-widen', 0, 100, 1, fx.widen || 0, '%')) +
       '</div>' +
 
+      (window.MPSink && window.MPSink.ok() ?
+        '<div class="fx-sec"><h3>' + esc(T('输出设备')) + '</h3>' +
+        row(T('音频输出'), '<select id="fx-sink" class="select"><option value="">' +
+          esc(T('跟随系统默认')) + '</option></select>') +
+        '<p class="tiny">' + esc(T('只影响本机播放；开了 EQ / 空间音效时会自动设在音频上下文上')) + '</p>' +
+        '<div class="row end"><button class="mini-btn" id="fx-sink-pick" type="button">' +
+        esc(T('列出全部设备…')) + '</button></div></div>' : '') +
+
       '<div class="fx-sec"><h3>' + esc(T('空间与频谱')) + '</h3>' +
       row(T('空间音效'), '<select id="fx-space" class="select">' +
         Object.keys(SPACE_LABEL).map(function (k) {
@@ -210,6 +218,47 @@
     if (vizColor) vizColor.addEventListener('change', function () {
       B.setVizColor(this.value);
     });
+
+    const sink = $('fx-sink');
+    if (sink && window.MPSink) {
+      const M = window.MPSink;
+      const fill = function () {
+        M.list().then(function (devs) {
+          const opts = ['<option value="">' + esc(T('跟随系统默认')) + '</option>'];
+          devs.forEach(function (d) {
+            opts.push('<option value="' + esc(d.id) + '">' + esc(d.label) + '</option>');
+          });
+          const cur = M.current();
+          if (cur && !devs.some(function (d) { return d.id === cur; })) {
+            opts.push('<option value="' + esc(cur) + '">' +
+              esc(M.currentLabel() || T('已选设备（当前未连接）')) + '</option>');
+          }
+          sink.innerHTML = opts.join('');
+          sink.value = cur;
+        });
+      };
+      fill();
+      sink.addEventListener('change', function () {
+        const v = this.value;
+        const label = v && this.selectedOptions[0] ? this.selectedOptions[0].textContent : '';
+        M.set(v, label).then(function () {
+          B.toast(v ? T('输出设备：') + label : T('已切回系统默认输出'));
+        }).catch(function (err) {
+          B.toast((err && err.name === 'NotAllowedError')
+            ? T('缺少音频输出权限，请先点「系统选择器…」授权')
+            : (err && err.message) || String(err), true);
+          fill();
+        });
+      });
+      const pick = $('fx-sink-pick');
+      if (pick) pick.addEventListener('click', function () {
+        M.pick().then(function (r) {
+          if (Array.isArray(r)) { B.toast(T('这个浏览器没有系统选择器'), true); return; }
+          fill();
+          B.toast(T('输出设备：') + (r.label || ''));
+        }).catch(function () { /* 用户取消选择，不提示 */ });
+      });
+    }
 
     const reset = $('fx-reset');
     if (reset) reset.addEventListener('click', function () {

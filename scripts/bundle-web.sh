@@ -9,7 +9,7 @@ WEB="$ROOT/web"
 cd "$ROOT"
 
 JS_ORDER=(
-  viz/registry.js footer.js thumb.js trackrow.js i18n.js viz3d.js lyrics.js player.js
+  sink.js viz/registry.js footer.js thumb.js trackrow.js i18n.js viz3d.js lyrics.js player.js
   cosmos.js viz/embed-base.js
 )
 
