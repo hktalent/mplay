@@ -260,6 +260,8 @@
     this.t += 0.016;
 
     var info = this.info_(!this.info);
+    /* 一帧只用同一个时刻：时钟、时辰、日期不能在跨秒时对不上 */
+    this.now = new Date();
     g.clearRect(0, 0, w, h);
 
     /* 底 */
@@ -295,6 +297,35 @@
     }
   };
 
+  var MONO = 'ui-monospace,SFMono-Regular,Menlo,Consolas,monospace';
+
+  /* 时分秒占多宽：主串按满宽数字量，秒段按 0.6 倍字号另测 */
+  NianLi.prototype.clockW = function (g, fT) {
+    g.font = '600 ' + fT.toFixed(1) + 'px ' + MONO;
+    var w = g.measureText('00:00').width;
+    g.font = '600 ' + (fT * 0.6).toFixed(1) + 'px ' + MONO;
+    return w + g.measureText(':00').width;
+  };
+
+  /* 时分秒：主串白、秒数金色，返回整体宽度。基线对齐，调用方给 baseline。 */
+  NianLi.prototype.paintClock = function (g, x, y, fT, now) {
+    var hh = pad2(now.getHours()), mm = pad2(now.getMinutes()), ss = pad2(now.getSeconds());
+    var mono = MONO;
+    g.textAlign = 'left';
+    g.textBaseline = 'alphabetic';
+    g.font = '600 ' + fT.toFixed(1) + 'px ' + mono;
+    g.fillStyle = C.ink;
+    var main = hh + ':' + mm;
+    g.fillText(main, x, y);
+    var wMain = g.measureText(main).width;
+    var fS = fT * 0.6;
+    g.font = '600 ' + fS.toFixed(1) + 'px ' + mono;
+    g.fillStyle = C.gold;
+    var sec = ':' + ss;
+    g.fillText(sec, x + wMain, y - fT * 0.06);
+    return wMain + g.measureText(sec).width;
+  };
+
   /* 小尺寸：公历 + 农历 + 星期 + 节气，两行 */
   NianLi.prototype.paintCompact = function (g, w, h, info) {
     var pad = Math.max(10, w * 0.035);
@@ -311,7 +342,21 @@
     var wA = g.measureText(lineA).width;
     g.font = '500 ' + f3.toFixed(1) + 'px -apple-system,"PingFang SC",sans-serif';
     g.fillStyle = C.dim;
-    g.fillText(info.y + '年 · 周' + info.week, pad + wA + f3 * 0.6, pad + f1 - f3 * 0.15);
+    var subA = info.y + '年 · 周' + info.week;
+    var wSub = g.measureText(subA).width;
+    g.fillText(subA, pad + wA + f3 * 0.6, pad + f1 - f3 * 0.15);
+
+    /* 首行右侧的时分秒：按剩余宽度缩字号，实在放不下就不画，绝不压到日期 */
+    var now = this.now || new Date();
+    var clockF = clamp(f1 * 0.92, 12, 42);
+    var edge = pad + wA + f3 * 0.6 + wSub + f3 * 0.8;   /* 已画内容的右边界 */
+    var need = this.clockW(g, clockF);
+    var cg = 0;
+    while (need > (w - pad - edge) && clockF > 10 && cg++ < 30) {
+      clockF *= 0.92;
+      need = this.clockW(g, clockF);
+    }
+    if (need <= (w - pad - edge)) this.paintClock(g, w - pad - need, pad + f1, clockF, now);
 
     g.font = '600 ' + f2.toFixed(1) + 'px -apple-system,"PingFang SC",sans-serif';
     g.fillStyle = C.gold;
@@ -362,19 +407,50 @@
       g.font = '700 ' + fLunar.toFixed(1) + 'px -apple-system,"PingFang SC","Microsoft YaHei",sans-serif';
     }
     var fSmall = clamp(Math.min(h * 0.052, leftW * 0.045), 11, 24);
+    /* 宜 / 忌 要分行排，字大了「宜」一条就吃掉两行，把「忌」整个挤没。
+       这里先缩到两组各占一行（最多再缩 24 次），缩不下去才允许折行。 */
+    var yTry = 0;
+    while (yTry++ < 24 && fSmall > 9 &&
+      this.wrapYiJi(g, info, leftW, fSmall, 99).length > 2) {
+      fSmall *= 0.93;
+    }
+
+    /* 时分秒：整块里最上面一行，跟着秒跳 */
+    var fTime = clamp(Math.min(h * 0.118, leftW * 0.135), 24, 84);
+    var timeH = fTime * 1.06;
 
     /* 纵向居中：先把整块高度算出来 */
     var gzLine = fSmall * 1.7;
     var jqLine = fSmall * 1.75;
     var yiLines = this.wrapYiJi(g, info, leftW, fSmall, 2);
     var yiH = yiLines.length * fSmall * 1.62;
-    var blockH = fDate + fLunar * 1.06 + gzLine + jqLine + yiH;
-    var top = Math.max(pad * 0.6, (h - blockH) / 2);
+    var blockH = timeH + fDate + fLunar * 1.06 + gzLine + jqLine + yiH;
+
+    /* 加了时钟以后整块更高：装不进舞台就整体等比缩，别让「忌」被裁在下面 */
+    var availH = h - pad * 1.2;
+    if (blockH > availH) {
+      var k = availH / blockH;
+      fTime = Math.max(16, fTime * k);
+      timeH = fTime * 1.06;
+      fDate = Math.max(14, fDate * k);
+      fLunar = Math.max(16, fLunar * k);
+      fSmall = Math.max(9, fSmall * k);
+      gzLine = fSmall * 1.7;
+      jqLine = fSmall * 1.75;
+      yiLines = this.wrapYiJi(g, info, leftW, fSmall, 2);
+      yiH = yiLines.length * fSmall * 1.62;
+      blockH = timeH + fDate + fLunar * 1.06 + gzLine + jqLine + yiH;
+    }
+    var top = Math.max(pad * 0.4, (h - blockH) / 2);
+
+    /* ---- 时分秒 ---- */
+    var ty = top + fTime;
+    this.paintClock(g, pad, ty, fTime, this.now || new Date());
 
     /* ---- 公历年月日 + 星期 ---- */
     g.textAlign = 'left';
     g.textBaseline = 'alphabetic';
-    var dy = top + fDate;
+    var dy = ty + timeH * 0.42 + fDate;
     g.fillStyle = C.ink;
     g.font = '600 ' + fDate.toFixed(1) + 'px -apple-system,"PingFang SC","Microsoft YaHei",sans-serif';
     g.fillText(dateTxt, pad, dy);

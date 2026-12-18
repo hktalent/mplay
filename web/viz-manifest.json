@@ -17,7 +17,7 @@
   },
   {
     "id": "nianli",
-    "label": "万年历 · 农历 / 宜忌 / 月历",
+    "label": "万年历 · 时分秒 / 农历 / 宜忌",
     "labelEn": "Perpetual Calendar · Lunar & Almanac",
     "group": "时钟",
     "groupEn": "Clock",

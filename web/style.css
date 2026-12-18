@@ -3467,6 +3467,9 @@ body[data-song-view="list"] #search-results .cards-grid .track-row:hover .track-
 #stage:fullscreen.viz-nianli-on .art::after,
 #stage:-webkit-full-screen.viz-nianli-on .art::after,
 body.viz-focus #stage.viz-nianli-on .art::after { background: none; }
+/* 万年历占满舞台：全屏时那几行歌词/重试提示会压在日期和月历上，整块让位 */
+#stage:fullscreen.viz-nianli-on .viz-focus .vf-center,
+#stage:-webkit-full-screen.viz-nianli-on .viz-focus .vf-center { display: none; }
 
 /* 太阳系 3D 频谱：iframe 占满舞台，封面仍在上层可点击缩小 */
 .stage.viz-solar-on .art-glow { opacity: .04; }
