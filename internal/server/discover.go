@@ -112,6 +112,30 @@ func (s *Server) handleTopPlayed(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"items": items})
 }
 
+// handlePlaysBulk 给「预加载」用：一次问清楚当前列表里每首歌我听了几次。
+// 只读，不写盘；没有账号（单人模式）时按 "local" 那一份算。
+func (s *Server) handlePlaysBulk(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		IDs []string `json:"ids"`
+	}
+	if err := decodeBody(r, &req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "请求体格式错误"})
+		return
+	}
+	if len(req.IDs) > 1200 {
+		req.IDs = req.IDs[:1200]
+	}
+	uid := s.userID(r)
+	if uid == "" {
+		uid = "local"
+	}
+	plays := map[string]int{}
+	if s.prog != nil {
+		plays = s.prog.PlaysFor(uid, req.IDs)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"plays": plays})
+}
+
 func (s *Server) handleTopDownloaded(w http.ResponseWriter, r *http.Request) {
 	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
 	items := s.insights.Downloads(limit)

@@ -20,7 +20,7 @@ mplay 是用 Go 写的本地优先音视频播放器 + 媒体服务器：扫描�
 1. **P2P 自动分享曲库，也能直接听别人的** — 同一枚访问令牌的实例自动组成联合曲库，共享默认常开、在线状态可见。只在对端才有的条目带来源徽标，点播**从有文件那台拉流**（https 对端 302 直连，局域网 http 对端带 Range 代理）。搜索结果永久落盘并同步给对端，离线那台也能看到别人搜到过什么。
 2. **同曲同听：和听同一首的人在线碰面** — 播放页开「聊天」，同曲在线状态按 P2P 广播到对端实例（限跳 3 跳，防环路），谁在听、几个人实时可见，聊完即走不打扰（状态级同听，非文字消息，见限制）。
 3. **歌词与字幕全自动** — 同名 `.lrc/.srt/.vtt/.ass` → 内嵌标签 → 缓存 → LRCLIB → 酷狗 → 网易云（可选）→ 同名借词；支持 LRC 逐字/多时间戳、SRT、VTT、ASS/SSA，编码探测、双语合并、逐字高亮、±0.1 秒校准、大字与桌面歌词小窗。纯音乐标记为「无歌词，纯音乐」而不是硬配；视频另走 OpenSubtitles。
-4. **换歌不断、拖哪播哪** — 下一首预载无缝交接，1–12 秒交叉淡入，EQ/音效链跟着换元素；HTTP Range 流式拖动；浏览器解不了的格式一键服务端转码（mp3/aac/opus），结果按 `id+size+mtime+format+br` 落盘缓存，重复播放与 `206` 拖动即时响应。
+4. **换歌不断、拖哪播哪** — 一直提前备好两首：当前列表顺序播放的下一首，加上这个列表里你听得最多的那首（当前这首就是最多时取第二多的），小文件整段读成 Blob、切歌直接放本地，大文件退回浏览器预缓冲；1–12 秒交叉淡入，EQ/音效链跟着换元素；HTTP Range 流式拖动；浏览器解不了的格式一键服务端转码（mp3/aac/opus），结果按 `id+size+mtime+format+br` 落盘缓存，重复播放与 `206` 拖动即时响应。
 5. **一块二进制跑全部** — Go 单文件、零 CGO、静态资源 embed；网页、三个桌面平台、Android/HarmonyOS、DLNA、Subsonic 共用同一套服务与同一份曲库索引。
 6. **几千首也管得动** — 增量扫描 + `fsnotify`，增删改约 1 秒出现在列表；分页每次 300；批量改标签（只补空、模板）、批量重命名（连带 `.lrc`）、按大小+标题+时长查重并给「建议保留」、清理进 `<缓存>/trash/` 可回滚；智能列表存规则不存快照，可先预演再保存。
 7. **刮削写回文件标签，封面当列表图标** — MusicBrainz 按标签查、可选 AcoustID 指纹；默认只查不写，点「用这条」才写进 MP3/FLAC 自身标签，重扫不会退回文件名。没有内嵌封面就去 Cover Art Archive 取一张存缓存；列表 `div.thumb` 有封面显示封面，没有就用歌名首字/首字母（底色按标题散列），加载失败自动露回首字。
@@ -111,6 +111,7 @@ docker run -p 8737:8737 -v ~/Music:/media mplay
 | GET | `/api/search`、`/api/search/lyrics` | 在线搜歌、歌词片段反查 |
 | GET/POST/DELETE | `/api/playlists`、`/api/favorites`、`/api/smartlists` | 列表、收藏、智能列表 |
 | GET/POST | `/api/scrape/status`、`/api/track/{id}/scrape`、`/api/library/scrape` | MusicBrainz/AcoustID 刮削 |
+| POST | `/api/stats/plays` | 批量查当前账号在一批曲目上的播放次数（前端预加载用） |
 | GET | `/api/transcode/{id}`、`/api/dlna/status` | 转码、DLNA 状态 |
 | GET/POST | `/rest/{method}?f=json` | OpenSubsonic（读写） |
 | GET (WS) | `/api/events?token=` | `hello`、`library-scan`、`chat-state` |

@@ -327,6 +327,7 @@ func New(o Options) *Server {
 	s.mux.HandleFunc("GET /api/stats/top", s.handleTopPlayed)
 	s.mux.HandleFunc("GET /api/stats/downloads", s.handleTopDownloaded)
 	s.mux.HandleFunc("POST /api/stats/play", s.handlePlayStat)
+	s.mux.HandleFunc("POST /api/stats/plays", s.handlePlaysBulk)
 	// 播放列表 + 导入
 	s.mux.HandleFunc("GET /api/crawl/status", s.handleCrawlStatus)
 	s.mux.HandleFunc("POST /api/crawl/start", s.handleCrawlStart)

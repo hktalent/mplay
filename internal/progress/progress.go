@@ -241,6 +241,27 @@ func (s *Store) Recent(userID string, limit int, onlyUnfinished bool) []Record {
 }
 
 // Count 返回某账号的记录数。
+// PlaysFor 批量取某账号若干曲目的播放次数，只用来排序、不参与写盘。
+// 返回的 map 只包含确实有记录的曲目，缺的当 0 处理。
+func (s *Store) PlaysFor(userID string, ids []string) map[string]int {
+	out := make(map[string]int, len(ids))
+	if userID == "" || len(ids) == 0 {
+		return out
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	m := s.data[userID]
+	if m == nil {
+		return out
+	}
+	for _, id := range ids {
+		if r := m[id]; r != nil && r.Plays > 0 {
+			out[id] = r.Plays
+		}
+	}
+	return out
+}
+
 func (s *Store) Count(userID string) int {
 	s.mu.RLock()
 	defer s.mu.RUnlock()

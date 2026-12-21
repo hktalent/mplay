@@ -2110,6 +2110,203 @@
     player.setEQ(S.eq);
   }
 
+  /* ── 预加载（v3.4.37）───────────────────────────────
+     目标：切歌不要卡。一直提前备好两首——
+       1) 当前列表里「顺序播放的下一首」（列表循环回到队首也算）
+       2) 当前列表里「我听得最多的一首」，如果当前这首本身就是最多，就取第二多的
+     备法是主动把文件读成 Blob：真正开播时直接把 src 换成 blob: 地址，
+     不用等网络、不用等服务端转码；超过 16MB 的大文件（无损、视频）不读 Blob，
+     退回隐藏的 <audio preload="auto">，让浏览器先把头部缓冲下来。
+     两首都失败也不影响播放，只是回到原来的按需加载。 */
+  const PRE = (function () {
+    const MAX_BLOB = 16 * 1024 * 1024;   // 只对小文件整段读，避免吃内存
+    const MAX_KEEP = 3;                  // 最多留几个 blob
+    const TTL = 20 * 60 * 1000;
+    const slots = { seq: null, hot: null };
+    const blobs = new Map();             // key -> {url, size, at, use}
+    let plays = Object.create(null);
+    let playsSig = '';
+    let playsAt = 0;
+
+    function keyOf(item) {
+      if (!item) return '';
+      return item.mediaId ? 'm:' + item.mediaId : (item.remoteKey || item.key || item.url || '');
+    }
+
+    function mkEl() {
+      const el = document.createElement('audio');
+      el.preload = 'auto';
+      el.muted = true;
+      el.setAttribute('aria-hidden', 'true');
+      el.style.cssText = 'position:fixed;left:-9999px;top:0;width:1px;height:1px;opacity:0;pointer-events:none';
+      document.body.appendChild(el);
+      return el;
+    }
+
+    function totalOf(range) {
+      // Content-Range: bytes 0-123/4567
+      if (!range) return 0;
+      const m = /\/(\d+)\s*$/.exec(range);
+      return m ? Number(m[1]) || 0 : 0;
+    }
+
+    function trim() {
+      const now = Date.now();
+      for (const [k, v] of blobs) {
+        if (now - v.at > TTL) { blobs.delete(k); try { URL.revokeObjectURL(v.url); } catch (e) {} }
+      }
+      while (blobs.size > MAX_KEEP) {
+        let victim = null;
+        for (const [k, v] of blobs) {
+          if (now - (v.use || 0) < 10 * 60 * 1000) continue;   // 正在播的先留着
+          if (!victim || v.at < victim[1].at) victim = [k, v];
+        }
+        if (!victim) break;
+        blobs.delete(victim[0]);
+        try { URL.revokeObjectURL(victim[1].url); } catch (e) {}
+      }
+    }
+
+    function putBlob(key, blob) {
+      const old = blobs.get(key);
+      if (old) { try { URL.revokeObjectURL(old.url); } catch (e) {} }
+      let url = '';
+      try { url = URL.createObjectURL(blob); } catch (e) { return; }
+      blobs.set(key, { url: url, size: blob.size, at: Date.now(), use: 0 });
+      trim();
+    }
+
+    function releaseSlot(name) {
+      const slot = slots[name];
+      if (!slot) return;
+      if (slot.ctl) { try { slot.ctl.abort(); } catch (e) {} }
+      if (slot.el) {
+        try { slot.el.removeAttribute('src'); slot.el.load(); } catch (e) {}
+      }
+      slots[name] = null;
+    }
+
+    function preload(item, name) {
+      const key = keyOf(item);
+      if (!key || !item.url) { releaseSlot(name); return; }
+      const cur = slots[name];
+      if (cur && cur.key === key) return;         // 已经是它了
+      releaseSlot(name);
+      const slot = { key: key, item: item, el: null, ctl: null };
+      slots[name] = slot;
+      // 已经有现成 blob：直接命中，不用再请隐藏元素
+      if (blobs.has(key)) return;
+      if (/^(blob:|data:)/.test(item.url)) return;
+      const ctl = (typeof AbortController === 'function') ? new AbortController() : null;
+      slot.ctl = ctl;
+      const opts = { credentials: 'same-origin', headers: { Range: 'bytes=0-' + (MAX_BLOB - 1) } };
+      if (ctl) opts.signal = ctl.signal;
+      fetch(item.url, opts).then(function (res) {
+        if (!res.ok) throw new Error('http ' + res.status);
+        const total = totalOf(res.headers.get('Content-Range'));
+        if (total && total > MAX_BLOB) throw new Error('too big');
+        return res.blob();
+      }).then(function (b) {
+        if (b.size > MAX_BLOB) throw new Error('too big');
+        if (slots[name] !== slot || slot.key !== key) return;   // 期间已经换歌
+        putBlob(key, b);
+      }).catch(function (e) {
+        if (e && e.name === 'AbortError') return;
+        // 大文件、跨域不许读、服务端不支持 Range：退回元素预缓冲
+        if (slots[name] !== slot) return;
+        try {
+          if (!slot.el) slot.el = mkEl();
+          if (slot.el.getAttribute('src') !== item.url) {
+            slot.el.src = item.url;
+            slot.el.load();
+          }
+        } catch (err) { /* 预加载失败不该影响播放 */ }
+      });
+    }
+
+    // 次数表按队列签名缓存 60 秒：拖列表、切歌都别反复打接口
+    function loadPlays(queue) {
+      const ids = [];
+      const seen = Object.create(null);
+      for (let i = 0; i < queue.length && ids.length < 800; i++) {
+        const mid = queue[i] && queue[i].mediaId;
+        if (!mid || seen[mid]) continue;
+        seen[mid] = 1;
+        ids.push(mid);
+      }
+      if (!ids.length) return;
+      const sig = ids.length + '|' + ids[0] + '|' + ids[ids.length - 1];
+      const now = Date.now();
+      if (sig === playsSig && now - playsAt < 60000) return;
+      playsSig = sig;
+      playsAt = now;
+      api('/api/stats/plays', { method: 'POST', body: { ids: ids } }).then(function (d) {
+        plays = (d && d.plays) || Object.create(null);
+        planHot();
+      }).catch(function () { /* 老版本服务端没有这个接口就安静跳过 */ });
+    }
+
+    function planHot() {
+      const queue = S.queue || [];
+      if (!queue.length || !S.current) return;
+      const curKey = keyOf(S.current);
+      const seq = slots.seq && slots.seq.item ? keyOf(slots.seq.item) : '';
+      let best = null, bestN = 0, second = null, secondN = 0;
+      for (let i = 0; i < queue.length; i++) {
+        const it = queue[i];
+        if (!it || !it.mediaId) continue;
+        const k = keyOf(it);
+        if (k === curKey) continue;          // 当前这首不用预加载
+        const n = plays[it.mediaId] || 0;
+        if (!n) continue;
+        if (n > bestN) { second = best; secondN = bestN; best = it; bestN = n; }
+        else if (n > secondN) { second = it; secondN = n; }
+      }
+      // 最多的一首如果正好就是「下一首」，就让位给第二多的，别重复备同一首
+      let pick = best;
+      if (pick && keyOf(pick) === seq) pick = second;
+      preload(pick || null, 'hot');
+    }
+
+    function plan() {
+      const queue = S.queue || [];
+      if (!queue.length || !S.current) return;
+      const i = S.qi >= 0 ? S.qi : 0;
+      let seqItem = null;
+      if (queue.length > 1 && !(S.repeat === 'off' && i >= queue.length - 1)) {
+        seqItem = queue[(i + 1) % queue.length];
+      }
+      if (seqItem && keyOf(seqItem) === keyOf(S.current)) seqItem = null;
+      preload(seqItem, 'seq');
+      loadPlays(queue);
+      planHot();
+    }
+
+    // 开播前问一句「这首备好了吗」：有 blob 就换成它，播放端一字节都不用等
+    function consume(item) {
+      const key = keyOf(item);
+      if (!key) return '';
+      const v = blobs.get(key);
+      if (!v) return '';
+      v.use = Date.now();
+      return v.url;
+    }
+
+    function state() {
+      const out = { seq: null, hot: null, blobs: [], plays: 0 };
+      ['seq', 'hot'].forEach(function (n) {
+        const s = slots[n];
+        if (s) out[n] = { id: s.item.mediaId || s.key, title: s.item.title || '', buffered: !!(s.el && s.el.readyState >= 2) };
+      });
+      for (const [k, v] of blobs) out.blobs.push({ key: k, size: v.size });
+      out.plays = Object.keys(plays).length;
+      return out;
+    }
+
+    return { plan: plan, consume: consume, state: state };
+  })();
+  window.MPPRE = PRE;
+
   /* ── 播放 ─────────────────────────────────────────── */
   // opts.keepView：从最小化条切歌时不要跳回播放页（在曲库/搜索页继续待着）
   // v3.5.0 听歌榜：每次开始播放上报一次。播放页内 seek/切音轨不会走这里，
@@ -2141,7 +2338,9 @@
     // 这两步顺序反过来时，封面解码、收藏面板刷新会先占住主线程，
     // 用户听到的「点了没反应」其实是音频要到这些工作之后才开始请求。
     if (!(opts && opts.handoff)) {
-      player.load(item, true);
+      // 预加载命中：直接放本地 blob，切歌不再等网络/转码
+      const pre = PRE.consume(item);
+      player.load(pre ? Object.assign({}, item, { url: pre, preloaded: true }) : item, true);
       setTimeout(loadSeekWave, 300);
     } else {
       player.item = item;
@@ -2207,6 +2406,8 @@
     }
     LS.set('last', item.key);
     saveSession(true);
+    // 队列/当前曲目都就位了，重新排两首预加载（顺序下一首 + 列表里最常听的）
+    PRE.plan();
   }
 
   /* ── 断点续播（v2.2.1）────────────────────────────
