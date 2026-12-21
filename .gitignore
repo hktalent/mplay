@@ -23,3 +23,6 @@
 
 # 频谱嵌入页的压缩产物（scripts/bundle-web.sh 生成）
 /web/viz-dist/
+
+# 临时截图/验证脚本目录
+.shot/
